@@ -1,0 +1,251 @@
+<?php
+
+namespace Modules\BackboneMap\Actions;
+
+use API;
+use Manager;
+use Modules\BackboneMap\Includes\Store;
+
+/**
+ * Estado atual das rotas (pelas portas) e dos pontos (pelo host).
+ */
+class MapStatus extends Base {
+
+	private const STALE_TRAFFIC = 900;
+	private const STALE_STATUS = 86400;
+	private const HIGH_UTILIZATION = 80;
+
+	private const ORDER = ['ok' => 0, 'unknown' => 1, 'high' => 2, 'down' => 3];
+
+	protected function init(): void {
+		$this->disableCsrfValidation();
+	}
+
+	protected function checkInput(): bool {
+		return true;
+	}
+
+	protected function doAction(): void {
+		$objects = Store::getObjects(false);
+		$keys = [];
+		$point_hosts = [];
+
+		foreach ($objects as $object) {
+			if ($object['hostid']) {
+				$point_hosts[$object['hostid']] = true;
+			}
+			foreach ($object['links'] as $link) {
+				foreach ($link as $end) {
+					foreach ($end['keys'] as $key) {
+						$keys[$end['hostid']][$key] = true;
+					}
+				}
+			}
+		}
+
+		[$items, $values, $problems] = $this->loadItems($keys);
+		$hosts = $this->loadHosts(array_keys($point_hosts));
+		$result = [];
+
+		foreach ($objects as $objectid => $object) {
+			if ($object['links']) {
+				$state = null;
+				$links = [];
+
+				foreach ($object['links'] as $link) {
+					$ends = [];
+
+					foreach ($link as $side => $end) {
+						$ends[$side] = $this->endState($end, $items, $values, $problems);
+
+						// Lado sem acesso conta como "sem dado": verde só quando todas as portas foram conferidas.
+						$end_state = $ends[$side]['state'] === 'noaccess' ? 'unknown' : $ends[$side]['state'];
+
+						if ($state === null || self::ORDER[$end_state] > self::ORDER[$state]) {
+							$state = $end_state;
+						}
+					}
+
+					$links[] = $ends;
+				}
+
+				$result[$objectid] = ['state' => $state ?? 'unknown', 'links' => $links];
+			}
+			elseif ($object['hostid']) {
+				$result[$objectid] = $hosts[$object['hostid']] ?? ['state' => 'unknown', 'problems' => []];
+			}
+		}
+
+		$this->json(['time' => date('H:i:s'), 'status' => (object) $result]);
+	}
+
+	private function loadItems(array $keys): array {
+		if (!$keys) {
+			return [[], [], []];
+		}
+
+		$all_keys = [];
+		foreach ($keys as $host_keys) {
+			$all_keys += $host_keys;
+		}
+
+		$found = API::Item()->get([
+			'output' => ['itemid', 'hostid', 'key_', 'value_type', 'units', 'status', 'state'],
+			'hostids' => array_keys($keys),
+			'filter' => ['key_' => array_map('strval', array_keys($all_keys))],
+			'preservekeys' => true
+		]);
+
+		$items = [];
+		$used = [];
+
+		foreach ($found as $itemid => $item) {
+			if (isset($keys[$item['hostid']][$item['key_']])) {
+				$items[$item['hostid']][$item['key_']] = $item;
+				$used[$itemid] = $item;
+			}
+		}
+
+		$values = [];
+		$problems = [];
+
+		if ($used) {
+			foreach (Manager::History()->getLastValues($used, 1, self::STALE_STATUS) as $itemid => $history) {
+				$values[$itemid] = $history[0];
+			}
+
+			$triggers = API::Trigger()->get([
+				'output' => ['triggerid', 'description', 'priority'],
+				'selectItems' => ['itemid'],
+				'itemids' => array_keys($used),
+				'filter' => ['value' => TRIGGER_VALUE_TRUE],
+				'monitored' => true,
+				'skipDependent' => true,
+				'expandDescription' => true
+			]);
+
+			foreach ($triggers as $trigger) {
+				foreach ($trigger['items'] as $item) {
+					$problems[$item['itemid']][$trigger['triggerid']] = [
+						'name' => $trigger['description'],
+						'severity' => (int) $trigger['priority']
+					];
+				}
+			}
+		}
+
+		return [$items, $values, $problems];
+	}
+
+	private function endState(array $end, array $items, array $values, array $problems): array {
+		if (!isset($items[$end['hostid']])) {
+			$visible = API::Host()->get(['output' => ['hostid'], 'hostids' => $end['hostid']]);
+
+			return ['state' => $visible ? 'unknown' : 'noaccess'];
+		}
+
+		$result = ['itemids' => [], 'problems' => []];
+		$raw = [];
+		$newest = 0;
+		$optical_alert = false;
+
+		foreach ($end['keys'] as $role => $key) {
+			if (!isset($items[$end['hostid']][$key])) {
+				continue;
+			}
+
+			$itemid = $items[$end['hostid']][$key]['itemid'];
+			$result['itemids'][$role] = $itemid;
+			$result['problems'] += $problems[$itemid] ?? [];
+
+			if ($role === 'rx' || $role === 'tx') {
+				foreach ($problems[$itemid] ?? [] as $problem) {
+					$optical_alert = $optical_alert || $problem['severity'] >= TRIGGER_SEVERITY_WARNING;
+				}
+			}
+
+			if (isset($values[$itemid])) {
+				$newest = max($newest, (int) $values[$itemid]['clock']);
+				$raw[$role] = (float) $values[$itemid]['value'];
+
+				if ($role !== 'status') {
+					$result[$role] = convertUnits([
+						'value' => $values[$itemid]['value'],
+						'units' => $items[$end['hostid']][$key]['units']
+					]);
+				}
+			}
+		}
+
+		$result['problems'] = array_values($result['problems']);
+		$limit = isset($end['keys']['in']) || isset($end['keys']['out']) ? self::STALE_TRAFFIC : self::STALE_STATUS;
+
+		if (isset($raw['speed']) && $raw['speed'] > 0) {
+			$result['util'] = round(max($raw['in'] ?? 0, $raw['out'] ?? 0) / $raw['speed'] * 100, 1);
+		}
+
+		if (!$newest || time() - $newest > $limit) {
+			$result['state'] = 'unknown';
+			$result['age'] = $newest ? time() - $newest : null;
+		}
+		elseif (isset($raw['status']) && in_array((int) $raw['status'], [2, 6, 7], true)) {
+			$result['state'] = 'down';
+		}
+		elseif (isset($end['keys']['status']) && (!isset($raw['status']) || (int) $raw['status'] !== 1)) {
+			$result['state'] = 'unknown';
+		}
+		else {
+			$result['state'] = ($result['util'] ?? 0) >= self::HIGH_UTILIZATION || $optical_alert ? 'high' : 'ok';
+		}
+
+		return $result;
+	}
+
+	private function loadHosts(array $hostids): array {
+		if (!$hostids) {
+			return [];
+		}
+
+		$hosts = API::Host()->get(['output' => ['hostid', 'status'], 'hostids' => $hostids, 'preservekeys' => true]);
+		$result = [];
+
+		foreach ($hosts as $hostid => $host) {
+			$result[$hostid] = ['state' => $host['status'] == HOST_STATUS_MONITORED ? 'ok' : 'unknown', 'problems' => []];
+		}
+
+		$triggers = $hosts
+			? API::Trigger()->get([
+				'output' => ['triggerid', 'description', 'priority'],
+				'selectHosts' => ['hostid'],
+				'hostids' => array_keys($hosts),
+				'filter' => ['value' => TRIGGER_VALUE_TRUE],
+				'monitored' => true,
+				'skipDependent' => true,
+				'expandDescription' => true,
+				'sortfield' => 'priority',
+				'sortorder' => ZBX_SORT_DOWN
+			])
+			: [];
+
+		foreach ($triggers as $trigger) {
+			foreach ($trigger['hosts'] as $host) {
+				if (!isset($result[$host['hostid']])) {
+					continue;
+				}
+
+				$entry = &$result[$host['hostid']];
+				$entry['problems'][] = ['name' => $trigger['description'], 'severity' => (int) $trigger['priority']];
+
+				if ($trigger['priority'] >= TRIGGER_SEVERITY_HIGH) {
+					$entry['state'] = 'down';
+				}
+				elseif ($trigger['priority'] >= TRIGGER_SEVERITY_WARNING && $entry['state'] !== 'down') {
+					$entry['state'] = 'high';
+				}
+				unset($entry);
+			}
+		}
+
+		return $result;
+	}
+}

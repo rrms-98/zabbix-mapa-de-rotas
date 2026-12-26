@@ -1,0 +1,1243 @@
+'use strict';
+
+/* Mapa de rotas: desenho, importação de KMZ/KML, vínculo com portas e estado ao vivo. */
+(function () {
+	const LINE = 0, POINT = 1, AREA = 2;
+	const STATES = {
+		ok: {color: '#2e9e4f', label: 'No ar'},
+		high: {color: '#e0a100', label: 'Uso alto ou alerta'},
+		down: {color: '#e02f2f', label: 'Caída'},
+		unknown: {color: '#8a8f94', label: 'Sem dado'}
+	};
+	// Fotos da Esri vão até o zoom 17 no interior; acima disso ela devolve um aviso no lugar da imagem.
+	const esri = (path, attribution) => ({native: 17, attribution, url: `https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`});
+	const SATELLITE = esri('World_Imagery', 'Imagens &copy; Esri, Maxar, Earthstar Geographics');
+	// Sem "tiles", usa o mapa configurado no Zabbix, com ou sem filtro de cor.
+	const BASES = {
+		streets: {label: 'Ruas'},
+		light: {label: 'Claro', className: 'bb-tiles-light'},
+		dark: {label: 'Escuro', className: 'bb-tiles-dark'},
+		satellite: {label: 'Satélite', tiles: [SATELLITE]},
+		hybrid: {label: 'Satélite com nomes', tiles: [SATELLITE, esri('Reference/World_Transportation', ''), esri('Reference/World_Boundaries_and_Places', '')]},
+		topo: {label: 'Relevo', tiles: [{native: 17, url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+			attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'}]}
+	};
+	const REFRESH = 30000;
+	const MAX_HANDLES = 250;
+
+	const el = (tag, props = {}, ...children) => {
+		const node = document.createElement(tag);
+		for (const [key, value] of Object.entries(props)) {
+			if (key === 'class') node.className = value;
+			else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+			else if (key in node && key !== 'list') node[key] = value;
+			else node.setAttribute(key, value);
+		}
+		node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+		return node;
+	};
+	const button = (label, onclick, cls = 'btn-alt') => el('button', {type: 'button', class: cls, onclick}, label);
+	const km = (m) => m >= 1000 ? (m / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 2}) + ' km' : Math.round(m) + ' m';
+	const lengthOf = (parts) => parts.reduce((sum, part) => {
+		for (let i = 1; i < part.length; i++) sum += L.latLng(part[i - 1]).distanceTo(part[i]);
+		return sum;
+	}, 0);
+	const clone = (value) => JSON.parse(JSON.stringify(value));
+	const lastFolder = (path) => path.split(' / ').pop();
+	const plural = (n, one, many) => n.toLocaleString('pt-BR') + ' ' + (n === 1 ? one : many);
+
+	/* ---------- KMZ / KML ---------- */
+
+	const Kml = {
+		async read(file) {
+			const buffer = await file.arrayBuffer();
+			const bytes = new Uint8Array(buffer);
+			const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
+			const files = zipped ? await this.unzip(buffer) : [bytes];
+			const result = {name: file.name.replace(/\.km[lz]$/i, ''), items: [], links: 0, skipped: 0};
+			for (const data of files) this.parse(this.decode(data), result);
+			return result;
+		},
+
+		decode(bytes) {
+			const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+			const encoding = (head.match(/encoding=["']([\w-]+)["']/i) || [])[1] || 'utf-8';
+			try { return new TextDecoder(encoding).decode(bytes); }
+			catch (e) { return new TextDecoder().decode(bytes); }
+		},
+
+		async unzip(buffer) {
+			const view = new DataView(buffer);
+			let end = buffer.byteLength - 22;
+			while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+			if (end < 0) throw new Error('O arquivo KMZ está corrompido.');
+
+			const result = [];
+			let pos = view.getUint32(end + 16, true);
+			for (let i = view.getUint16(end + 10, true); i > 0; i--) {
+				if (view.getUint32(pos, true) !== 0x02014b50) throw new Error('O arquivo KMZ está corrompido.');
+				const method = view.getUint16(pos + 10, true), size = view.getUint32(pos + 20, true);
+				const nameLen = view.getUint16(pos + 28, true), local = view.getUint32(pos + 42, true);
+				const name = new TextDecoder().decode(new Uint8Array(buffer, pos + 46, nameLen));
+				pos += 46 + nameLen + view.getUint16(pos + 30, true) + view.getUint16(pos + 32, true);
+				if (!/\.kml$/i.test(name)) continue;
+
+				const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+				const data = new Uint8Array(buffer, start, size);
+				if (method === 0) result.push(data);
+				else if (method === 8) {
+					const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+					result.push(new Uint8Array(await new Response(stream).arrayBuffer()));
+				}
+				else throw new Error('O KMZ usa uma compactação que não é suportada.');
+			}
+			if (!result.length) throw new Error('Não há nenhum KML dentro deste KMZ.');
+			return result;
+		},
+
+		parse(text, result) {
+			// Alguns programas exportam prefixos (gx:) sem declarar; o XML estrito recusaria o arquivo.
+			if (/<\/?gx:/.test(text) && !/xmlns:gx=/.test(text)) {
+				text = text.replace(/<kml\b/, '<kml xmlns:gx="http://www.google.com/kml/ext/2.2"');
+			}
+			const doc = new DOMParser().parseFromString(text.replace(/^\uFEFF/, '').trimStart(), 'text/xml');
+			if (doc.getElementsByTagName('parsererror').length) throw new Error('O KML tem erro de formato e não pôde ser lido.');
+
+			const all = (node, name) => [...node.getElementsByTagNameNS('*', name)];
+			const child = (node, name) => [...node.children].find((c) => c.localName === name);
+			const text_ = (node, name) => (child(node, name)?.textContent || '').trim();
+			const styles = {}, maps = {};
+
+			const readStyle = (node) => {
+				const style = {};
+				for (const [tag, key] of [['LineStyle', 'line'], ['IconStyle', 'icon'], ['PolyStyle', 'poly']]) {
+					const part = child(node, tag);
+					const color = part && text_(part, 'color').match(/^#?[0-9a-f]{2}([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+					if (color) style[key] = ('#' + color[3] + color[2] + color[1]).toLowerCase();
+					if (part && tag === 'LineStyle' && text_(part, 'width')) style.width = parseFloat(text_(part, 'width'));
+				}
+				return style;
+			};
+			for (const node of all(doc, 'Style')) if (node.getAttribute('id')) styles[node.getAttribute('id')] = readStyle(node);
+			for (const node of all(doc, 'StyleMap')) {
+				for (const pair of all(node, 'Pair')) {
+					if (text_(pair, 'key') === 'normal') maps[node.getAttribute('id')] = child(pair, 'Style') ? readStyle(child(pair, 'Style')) : text_(pair, 'styleUrl');
+				}
+			}
+			const resolve = (url, depth = 0) => {
+				const id = url.slice(url.indexOf('#') + 1);
+				if (styles[id]) return styles[id];
+				if (typeof maps[id] === 'object') return maps[id];
+				return maps[id] && depth < 5 ? resolve(maps[id], depth + 1) : {};
+			};
+
+			const coords = (node) => (node?.textContent || '').trim().split(/\s+/).map((c) => c.split(',').map(Number))
+				.filter((c) => c.length >= 2 && Math.abs(c[1]) <= 90 && Math.abs(c[0]) <= 180).map((c) => [c[1], c[0]]);
+
+			const placemark = (node, path) => {
+				const style = {...resolve(text_(node, 'styleUrl')), ...(child(node, 'Style') ? readStyle(child(node, 'Style')) : {})};
+				const html = text_(node, 'description');
+				let descr = html ? new DOMParser().parseFromString(html.replace(/<(br|\/p|\/tr|\/div)\b[^>]*>/gi, '\n$&'), 'text/html').body.textContent : '';
+				for (const data of all(node, 'Data')) descr += '\n' + data.getAttribute('name') + ': ' + text_(data, 'value');
+				for (const data of all(node, 'SimpleData')) descr += '\n' + data.getAttribute('name') + ': ' + data.textContent.trim();
+				descr = descr.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+				const base = {name: text_(node, 'name') || 'Sem nome', grp: path.join(' / ').slice(0, 255), descr};
+
+				const lines = all(node, 'LineString').map((n) => coords(child(n, 'coordinates')));
+				for (const track of all(node, 'Track')) {
+					lines.push([...track.children].filter((c) => c.localName === 'coord').map((c) => c.textContent.trim().split(/\s+/).map(Number))
+						.filter((c) => c.length >= 2 && Math.abs(c[1]) <= 90 && Math.abs(c[0]) <= 180).map((c) => [c[1], c[0]]));
+				}
+				const valid = lines.filter((part) => part.length > 1);
+				const areas = all(node, 'Polygon').map((n) => coords(all(n, 'coordinates')[0])).filter((part) => part.length > 2);
+				const points = all(node, 'Point').map((n) => coords(child(n, 'coordinates'))[0]).filter(Boolean);
+				const width = Math.max(2, Math.min(12, Math.round(style.width || 4)));
+
+				if (valid.length) result.items.push({...base, type: LINE, geom: valid, color: style.line || '#2774a4', width});
+				if (areas.length) result.items.push({...base, type: AREA, geom: areas, color: style.poly || style.line || '#2774a4', width: 2});
+				for (const point of points) result.items.push({...base, type: POINT, geom: point, color: style.icon || '#2774a4', width: 4});
+				if (!valid.length && !areas.length && !points.length) result.skipped++;
+			};
+
+			const walk = (node, path) => {
+				for (const item of node.children) {
+					if (item.localName === 'Placemark') placemark(item, path);
+					else if (item.localName === 'NetworkLink') result.links++;
+					else if (item.localName === 'Folder' || item.localName === 'Document') {
+						const name = text_(item, 'name');
+						walk(item, name && node.localName !== 'kml' ? [...path, name] : path);
+					}
+				}
+			};
+			walk(doc.documentElement, []);
+		}
+	};
+
+	/* ---------- Mapa ---------- */
+
+	class BackboneMap {
+		constructor(root, config) {
+			this.root = root;
+			root.bbmap = this;
+			this.config = config;
+			this.layers = [];
+			this.objects = new Map();
+			this.shapes = new Map();
+			this.status = {};
+			this.selected = null;
+			this.mode = 'view'; // view | draw | form | multi | import
+			this.multi = new Set();
+			this.open = new Set();
+			this.search = '';
+			this.build();
+			this.load(true);
+		}
+
+		build() {
+			const edit = this.config.can_edit;
+			this.fileInput = el('input', {type: 'file', accept: '.kmz,.kml', hidden: true, onchange: () => {
+				const file = this.fileInput.files[0];
+				this.fileInput.value = '';
+				if (file) this.importFile(file);
+			}});
+			this.tools = edit && el('div', {class: 'bb-tools'},
+				button('Desenhar rota', () => this.startDraw(LINE), ''),
+				button('Novo ponto', () => this.startDraw(POINT)),
+				button('Importar KMZ', () => this.guard() && this.fileInput.click()),
+				button('Selecionar várias', () => this.startMulti()),
+				button('Animação geral', () => this.guard() && this.animationForm()),
+				this.fileInput
+			);
+			this.tree = el('div', {class: 'bb-tree'});
+			this.side = el('div', {class: 'bb-side'},
+				this.tools,
+				el('input', {type: 'text', class: 'bb-search', placeholder: 'Buscar rota, ponto ou pasta', 'aria-label': 'Buscar', oninput: (e) => {
+					this.search = e.target.value.trim().toLowerCase();
+					this.renderTree();
+				}}),
+				this.tree
+			);
+			this.canvas = el('div', {class: 'bb-map'});
+			this.panel = el('div', {class: 'bb-panel', hidden: true});
+			this.bar = el('div', {class: 'bb-bar', hidden: true, role: 'status'});
+			this.info = el('span', {class: 'bb-updated'});
+			this.legend = el('div', {class: 'bb-legend'},
+				Object.values(STATES).map((state) => el('span', {}, el('i', {style: 'background:' + state.color}), state.label)),
+				el('span', {}, el('i', {class: 'bb-own'}), 'Sem porta vinculada'),
+				el('label', {class: 'bb-base'}, 'Mapa: ', this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
+					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
+				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'), this.info
+			);
+			this.toggle = button('‹', () => {
+				const closed = this.root.classList.toggle('bb-closed');
+				this.toggle.textContent = closed ? '›' : '‹';
+				this.map.invalidateSize();
+			}, 'bb-toggle');
+			this.toggle.title = 'Mostrar ou esconder a lista';
+			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.toggle, this.bar, this.legend, this.panel));
+
+			this.map = L.map(this.canvas, {preferCanvas: true, doubleClickZoom: false, renderer: L.canvas({tolerance: 6, padding: 0.3})}).setView([-15, -52], 4);
+			this.map.setMaxZoom(19);
+			let base = null;
+			try { base = localStorage.getItem('bbmap.base'); } catch (e) { /* sem armazenamento local */ }
+			this.setBase(BASES[base] ? base : 'streets', false);
+			L.control.scale({imperial: false}).addTo(this.map);
+			this.anim = new RouteAnimation(this.map);
+			let motion = null;
+			try { motion = localStorage.getItem('bbmap.motion'); } catch (e) { /* sem armazenamento local */ }
+			this.setMotion(motion === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : motion === '1', false);
+			this.map.on('click', (e) => this.onMapClick(e));
+			this.map.on('dblclick', (e) => this.mode === 'draw' ? this.finishDraw() : this.mode === 'view' && this.map.setZoomAround(e.latlng, this.map.getZoom() + 1));
+			this.map.on('mousemove', (e) => this.onMapMove(e));
+			this.map.on('moveend', () => this.geomEdit && this.drawHandles());
+			new ResizeObserver(() => this.map.invalidateSize()).observe(this.canvas);
+			document.addEventListener('keydown', (e) => this.onKey(e));
+			setInterval(() => document.hidden || this.loadStatus(), REFRESH);
+			document.addEventListener('visibilitychange', () => document.hidden || this.loadStatus());
+		}
+
+		/* ----- comunicação ----- */
+
+		async request(action, params = {}, body = null) {
+			const url = new URL('zabbix.php', location.href);
+			url.search = new URLSearchParams({action, ...params});
+			let response, data;
+			try {
+				response = await fetch(url, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {});
+			}
+			catch (e) { throw new Error('Sem conexão com o Zabbix.'); }
+			try { data = await response.json(); }
+			catch (e) { throw new Error('O Zabbix recusou o pedido. Recarregue a página e entre de novo.'); }
+			if (data.error) throw new Error(typeof data.error === 'string' ? data.error : data.error.messages?.join(' ') || data.error.title || 'O Zabbix recusou o pedido.');
+			return data;
+		}
+
+		edit(op, payload) {
+			return this.request('bbmap.edit', {}, {op, payload, [this.config.csrf.name]: this.config.csrf.edit});
+		}
+
+		async load(fit = false) {
+			try {
+				const data = await this.request('bbmap.data');
+				this.layers = data.layers;
+				this.animation = {...RouteAnimation.DEFAULTS, ...data.animation};
+				if (fit) this.open = new Set(data.layers.length === 1 ? [data.layers[0].layerid] : []);
+				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
+				this.drawAll();
+				this.renderTree();
+				if (fit) this.fit([...this.shapes.keys()]);
+				await this.loadStatus();
+			}
+			catch (e) { this.message(e.message, true); }
+		}
+
+		async loadStatus() {
+			try {
+				const data = await this.request('bbmap.status');
+				this.status = data.status;
+				this.info.textContent = 'Atualizado às ' + data.time;
+				this.info.classList.remove('bb-error');
+				for (const id of this.shapes.keys()) this.style(id);
+				this.syncAnimation();
+				if (this.mode === 'view') {
+					this.renderTree();
+					if (this.selected) this.showDetails(this.selected);
+				}
+			}
+			catch (e) {
+				this.info.textContent = 'Sem atualização: ' + e.message;
+				this.info.classList.add('bb-error');
+			}
+		}
+
+		/* ----- desenho dos objetos ----- */
+
+		layerVisible(id) {
+			return this.layers.find((layer) => layer.layerid === id)?.visible == 1;
+		}
+
+		drawAll() {
+			for (const shape of this.shapes.values()) shape.remove();
+			this.shapes.clear();
+			const order = {[AREA]: 0, [LINE]: 1, [POINT]: 2};
+			for (const object of [...this.objects.values()].sort((a, b) => order[a.type] - order[b.type])) {
+				if (!this.layerVisible(object.layerid)) continue;
+				const shape = this.shape(object);
+				shape.on('click', () => this.onObjectClick(object.objectid));
+				shape.bindTooltip(() => this.tooltip(object.objectid), {sticky: true});
+				shape.addTo(this.map);
+				this.shapes.set(object.objectid, shape);
+				this.style(object.objectid);
+			}
+			this.syncAnimation();
+		}
+
+		/* ----- mapa de fundo ----- */
+
+		setBase(name, save = true) {
+			const {url, max_zoom, attribution} = this.config.tiles;
+			this.baseLayers?.forEach((layer) => layer.remove());
+			this.baseLayers = (BASES[name].tiles || [{url, native: max_zoom, attribution, className: BASES[name].className}]).map((tile) =>
+				L.tileLayer(tile.url, {maxZoom: 19, maxNativeZoom: tile.native, attribution: tile.attribution, className: tile.className || ''}).addTo(this.map));
+			this.baseSelect.value = name;
+			if (save) try { localStorage.setItem('bbmap.base', name); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		/* ----- animação ----- */
+
+		setMotion(on, save = true) {
+			this.anim.enabled = on;
+			this.animToggle.textContent = 'Animação: ' + (on ? 'ligada' : 'desligada');
+			this.animToggle.title = 'Vale só para este navegador';
+			if (save) try { localStorage.setItem('bbmap.motion', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+			for (const id of this.shapes.keys()) this.style(id);
+			this.anim.draw();
+			this.anim.start();
+		}
+
+		/* Efeito que vale agora para a rota, ou null se ela fica parada. */
+		motionOf(id) {
+			const object = this.objects.get(id), state = this.stateOf(id);
+			if (!object || object.type !== LINE || state === 'unknown' || !this.animation) return null;
+			const cfg = this.animation;
+			// Sem porta vinculada não há estado: só se move se isso for pedido no painel.
+			if (!state && !cfg.unlinked) return null;
+			return cfg[state === 'down' ? 'down' : 'up'] === 'none' ? null : cfg;
+		}
+
+		syncAnimation() {
+			const routes = [];
+			for (const [id, shape] of this.shapes) {
+				const cfg = this.map.hasLayer(shape) && this.motionOf(id);
+				if (!cfg) continue;
+				const object = this.objects.get(id), state = this.stateOf(id);
+				const utils = (this.status[id]?.links || []).flatMap((link) => ['a', 'b'].map((side) => link[side]?.util || 0));
+				routes.push({id, geom: object.geom, width: object.width, color: STATES[state]?.color || object.color, down: state === 'down',
+					util: Math.max(0, ...utils), cfg});
+			}
+			this.anim.set(routes);
+		}
+
+		/* Campos da animação, com prévia. Altera "cfg" direto e avisa em onchange. */
+		animationFields(cfg, onchange) {
+			const select = (field, options) => {
+				const node = el('select', {}, Object.entries(options).map(([value, label]) => el('option', {value, selected: value === String(cfg[field])}, label)));
+				node.addEventListener('change', () => { cfg[field] = field === 'size' ? +node.value : node.value; update(); onchange(); });
+				return node;
+			};
+			const color = el('input', {type: 'color', value: cfg.color, oninput: () => { cfg.color = color.value; onchange(); }});
+			const dir = select('dir', {ab: 'Sentido do desenho', ba: 'Sentido contrário', both: 'Dois sentidos'});
+			const speed = this.field('Velocidade', select('speed', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida', traffic: 'Conforme o tráfego'}));
+			const dirField = this.field('Sentido', dir), colorField = this.field('Cor da animação', color);
+			const downSpeed = this.field('Velocidade', select('down_speed', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida'}));
+			const update = () => {
+				speed.hidden = cfg.up === 'none';
+				dirField.hidden = ['none', 'glow'].includes(cfg.up);
+				colorField.hidden = ['none', 'glow'].includes(cfg.up);
+				downSpeed.hidden = cfg.down === 'none';
+				dir.querySelector('[value=both]').disabled = cfg.up === 'dash';
+				if (cfg.up === 'dash' && cfg.dir === 'both') { cfg.dir = 'ab'; dir.value = 'ab'; }
+			};
+			const preview = (down) => {
+				const canvas = el('canvas', {class: 'bb-preview', 'aria-hidden': 'true'});
+				RouteAnimation.preview(canvas, () => ({cfg, down, util: 40, width: 5, color: down ? STATES.down.color : STATES.ok.color}));
+				return canvas;
+			};
+			const node = el('div', {},
+				el('h5', {}, 'Rota no ar'), preview(false),
+				this.field('Efeito', select('up', {dots: 'Luzes correndo', arrows: 'Setas correndo', dash: 'Traço correndo', glow: 'Brilho', none: 'Sem animação'})),
+				speed, dirField, colorField,
+				el('h5', {}, 'Rota caída'), preview(true),
+				this.field('Efeito', select('down', {blink: 'Piscar', pulse: 'Pulsar', rings: 'Ondas de alerta no meio da rota', dash: 'Traço correndo', none: 'Sem animação'})),
+				downSpeed,
+				this.field('Tamanho dos efeitos', select('size', {1: 'Pequeno', 2: 'Médio', 3: 'Grande'}))
+			);
+			update();
+			return node;
+		}
+
+		animationForm() {
+			this.select(null);
+			this.mode = 'form';
+			const saved = this.animation;
+			this.animation = {...saved};
+			const apply = () => { for (const id of this.shapes.keys()) this.style(id); this.syncAnimation(); };
+			const close = (keep = false) => {
+				if (!keep) { this.animation = saved; apply(); }
+				this.mode = 'view';
+				this.panel.hidden = true;
+				this.panel.replaceChildren();
+			};
+			const unlinked = el('input', {type: 'checkbox', class: 'bb-check', checked: this.animation.unlinked, onchange: () => {
+				this.animation.unlinked = unlinked.checked;
+				apply();
+			}});
+			this.showPanel('Animação das rotas', [
+				el('p', {class: 'bb-muted'}, 'Vale para todas as rotas do mapa, para todos os usuários.'),
+				this.animationFields(this.animation, apply),
+				el('label', {class: 'bb-inline'}, unlinked, 'Animar também as rotas sem porta vinculada'),
+				el('div', {class: 'bb-actions'}, button('Salvar', async () => {
+					try {
+						await this.edit('save_animation', {animation: this.animation});
+						close(true);
+						this.message('Salvo.');
+					}
+					catch (e) { this.message(e.message, true); }
+				}, ''), button('Cancelar', () => close()))
+			], () => close());
+		}
+
+		shape(object) {
+			if (object.type === POINT) return L.circleMarker(object.geom, {radius: 6});
+			return object.type === LINE ? L.polyline(object.geom) : L.polygon(object.geom.map((ring) => [ring]));
+		}
+
+		stateOf(id) {
+			return this.status[id]?.state;
+		}
+
+		style(id) {
+			const object = this.objects.get(id), shape = this.shapes.get(id);
+			if (!object || !shape) return;
+			const state = STATES[this.stateOf(id)];
+			const active = id === this.selected || this.multi.has(id);
+			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
+			if (object.type === POINT) {
+				shape.setStyle({color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: 1, opacity: 1});
+				return;
+			}
+			const down = this.stateOf(id) === 'down';
+			const effect = down && this.anim.enabled ? this.motionOf(id)?.down : null;
+			shape.setStyle({
+				color, weight: object.width + (active ? 4 : 0), opacity: effect === 'blink' ? 0.25 : state || active ? 1 : 0.75,
+				dashArray: down && (!effect || effect === 'rings') ? '10 8' : null, fillOpacity: 0.15
+			});
+			if (this.stateOf(id) === 'down' || active) shape.bringToFront();
+		}
+
+		tooltip(id) {
+			const object = this.objects.get(id), status = this.status[id];
+			const box = el('div', {}, el('b', {}, object?.name || ''));
+			if (object?.type === LINE) box.append(' · ' + km(object.length_m));
+			for (const link of status?.links || []) {
+				const end = ['a', 'b'].map((side) => link[side]).find((e) => e && (e.in || e.out));
+				if (end) box.append(el('div', {}, `↓ ${end.in || '–'}  ↑ ${end.out || '–'}`));
+			}
+			(status?.links || []).forEach((link, index) => {
+				for (const side of ['a', 'b']) {
+					const end = link[side];
+					if (!end?.rx && !end?.tx) continue;
+					const host = object?.links[index]?.[side]?.host_name || 'Lado ' + side.toUpperCase();
+					box.append(el('div', {}, `${host}: RX ${end.rx || '–'} · TX ${end.tx || '–'}`));
+				}
+			});
+			if (this.stateOf(id)) box.append(el('div', {}, STATES[status.state].label));
+			return box;
+		}
+
+		fit(ids) {
+			const bounds = L.latLngBounds([]);
+			for (const id of ids) {
+				const shape = this.shapes.get(id);
+				if (shape) bounds.extend(shape.getBounds ? shape.getBounds() : shape.getLatLng());
+			}
+			if (bounds.isValid()) this.map.fitBounds(bounds, {padding: [40, 40], maxZoom: 16, animate: false});
+		}
+
+		/* ----- lista ----- */
+
+		renderTree() {
+			const scroll = this.tree.scrollTop;
+			const nodes = [];
+			for (const layer of this.layers) {
+				const all = [...this.objects.values()].filter((object) => object.layerid === layer.layerid);
+				const match = this.search ? all.filter((o) => (o.name + ' ' + o.grp).toLowerCase().includes(this.search)) : all;
+				if (this.search && !match.length) continue;
+				const open = this.search || this.open.has(layer.layerid);
+				const check = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1, title: 'Mostrar no mapa', onchange: () => {
+					layer.visible = check.checked ? 1 : 0;
+					this.drawAll();
+				}});
+				nodes.push(el('div', {class: 'bb-layer'}, check,
+					button((open ? '▾ ' : '▸ ') + layer.name, () => this.flip(layer.layerid), 'bb-name'),
+					el('span', {class: 'bb-count'}, String(all.length)),
+					this.config.can_edit && button('⋯', () => this.guard() && this.layerForm(layer), 'bb-more')
+				));
+				if (!open) continue;
+
+				const groups = new Map();
+				for (const object of match) groups.set(object.grp, [...(groups.get(object.grp) || []), object]);
+				for (const [name, objects] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+					const key = layer.layerid + '/' + name;
+					const shown = this.search || !name || this.open.has(key);
+					if (name) nodes.push(el('div', {class: 'bb-group', title: name},
+						button((shown ? '▾ ' : '▸ ') + lastFolder(name), () => this.flip(key), 'bb-name'),
+						el('span', {class: 'bb-count'}, String(objects.length)),
+						this.mode === 'multi' && button('todas', () => this.toggleMulti(objects.filter((o) => o.type === LINE).map((o) => o.objectid)), 'bb-more')
+					));
+					if (!shown) continue;
+					for (const object of objects.slice(0, 300)) {
+						const state = STATES[this.stateOf(object.objectid)];
+						nodes.push(el('button', {
+							type: 'button', class: 'bb-item' + (object.objectid === this.selected || this.multi.has(object.objectid) ? ' bb-on' : ''),
+							onclick: () => this.onObjectClick(object.objectid, true)
+						},
+							el('i', {class: object.type === POINT ? 'bb-dot' : object.type === LINE ? 'bb-dash' : 'bb-box', style: 'background:' + (state?.color || object.color)}),
+							el('span', {}, object.name),
+							object.type === LINE && el('small', {}, km(object.length_m))
+						));
+					}
+					if (objects.length > 300) nodes.push(el('div', {class: 'bb-note'}, `Mais ${objects.length - 300}. Use a busca para achar.`));
+				}
+			}
+			if (!nodes.length) nodes.push(el('div', {class: 'bb-note'}, this.search ? 'Nada encontrado.'
+				: this.config.can_edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.'));
+			this.tree.replaceChildren(...nodes);
+			this.tree.scrollTop = scroll;
+		}
+
+		flip(key) {
+			this.open.has(key) ? this.open.delete(key) : this.open.add(key);
+			this.renderTree();
+		}
+
+		/* ----- interação ----- */
+
+		guard() {
+			if (this.mode === 'view') return true;
+			this.message('Salve ou cancele o que está aberto antes de continuar.', true);
+			return false;
+		}
+
+		message(text, error = false) {
+			clearTimeout(this.messageTimer);
+			this.toast?.remove();
+			this.toast = el('div', {class: 'bb-toast' + (error ? ' bb-error' : ''), role: 'alert'}, text);
+			this.root.append(this.toast);
+			this.messageTimer = setTimeout(() => this.toast.remove(), error ? 8000 : 4000);
+		}
+
+		setBar(...content) {
+			this.bar.replaceChildren(...content);
+			this.bar.hidden = !content.length;
+		}
+
+		onObjectClick(id, zoom = false) {
+			if (this.mode === 'multi') {
+				if (this.objects.get(id).type === LINE) this.toggleMulti([id]);
+				return;
+			}
+			if (this.mode !== 'view') {
+				if (zoom) this.guard();
+				return;
+			}
+			if (zoom) this.fit([id]);
+			this.clickedObject = !zoom;
+			this.select(id);
+		}
+
+		select(id) {
+			const old = this.selected;
+			this.selected = id;
+			if (old) this.style(old);
+			if (id) { this.style(id); this.showDetails(id); }
+			else this.panel.hidden = true;
+			this.renderTree();
+		}
+
+		onMapClick(e) {
+			if (this.mode === 'draw') this.addDrawPoint(e.latlng);
+			else if (this.mode === 'view' && !this.clickedObject && this.selected) this.select(null);
+			this.clickedObject = false;
+		}
+
+		onKey(e) {
+			if (this.mode !== 'draw' || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+			if (e.key === 'Escape') this.cancelDraw();
+			else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') this.finishDraw();
+			else if (e.key === 'Backspace') { e.preventDefault(); this.undoDraw(); }
+		}
+
+		/* ----- desenhar ----- */
+
+		startDraw(type) {
+			if (!this.guard()) return;
+			this.select(null);
+			this.mode = 'draw';
+			this.draft = {type, points: [], line: L.polyline([], {color: '#b100cd', weight: 4, interactive: false}).addTo(this.map),
+				guide: L.polyline([], {color: '#b100cd', weight: 2, dashArray: '4 6', interactive: false}).addTo(this.map)};
+			this.canvas.classList.add('bb-cross');
+			this.drawBar();
+		}
+
+		drawBar() {
+			const {type, points} = this.draft;
+			if (type === POINT) this.setBar('Clique no mapa onde fica o ponto.', button('Cancelar', () => this.cancelDraw()));
+			else this.setBar(
+				points.length ? `${plural(points.length, 'ponto', 'pontos')} · ${km(lengthOf([points]))}` : 'Clique no mapa para começar a rota.',
+				...(points.length ? [button('Desfazer', () => this.undoDraw())] : []),
+				...(points.length > 1 ? [button('Concluir', () => this.finishDraw(), '')] : []),
+				button('Cancelar', () => this.cancelDraw())
+			);
+		}
+
+		snap(latlng) {
+			const at = this.map.latLngToContainerPoint(latlng);
+			let best = 12, found = null;
+			for (const [id, shape] of this.shapes) {
+				if (this.objects.get(id).type !== POINT) continue;
+				const distance = at.distanceTo(this.map.latLngToContainerPoint(shape.getLatLng()));
+				if (distance < best) { best = distance; found = shape.getLatLng(); }
+			}
+			return found || latlng;
+		}
+
+		addDrawPoint(latlng) {
+			const {type, points} = this.draft;
+			const at = this.snap(latlng.wrap());
+			const point = [at.lat, at.lng];
+			if (type === POINT) {
+				this.endDraw();
+				this.objectForm({type: POINT, name: '', grp: '', descr: '', color: '#2774a4', width: 4, geom: point, links: []});
+				return;
+			}
+			// O duplo clique que conclui a rota chega antes como dois cliques no mesmo lugar.
+			const last = points[points.length - 1];
+			if (last && this.map.latLngToContainerPoint(last).distanceTo(this.map.latLngToContainerPoint(point)) < 4) return;
+			points.push(point);
+			this.draft.line.setLatLngs(points);
+			this.drawBar();
+		}
+
+		onMapMove(e) {
+			if (this.mode === 'draw' && this.draft.points.length) {
+				this.draft.guide.setLatLngs([this.draft.points[this.draft.points.length - 1], this.snap(e.latlng)]);
+			}
+		}
+
+		undoDraw() {
+			this.draft.points.pop();
+			this.draft.line.setLatLngs(this.draft.points);
+			this.draft.guide.setLatLngs([]);
+			this.drawBar();
+		}
+
+		endDraw() {
+			this.draft.line.remove();
+			this.draft.guide.remove();
+			this.draft = null;
+			this.mode = 'view';
+			this.canvas.classList.remove('bb-cross');
+			this.setBar();
+		}
+
+		cancelDraw() { this.endDraw(); }
+
+		finishDraw() {
+			const {type, points} = this.draft;
+			if (type !== LINE) return;
+			if (points.length < 2) { this.message('A rota precisa de pelo menos 2 pontos.', true); return; }
+			this.endDraw();
+			this.objectForm({type: LINE, name: '', grp: '', descr: '', color: '#2774a4', width: 4, geom: [points], links: []});
+		}
+
+		/* ----- ajustar o traçado ----- */
+
+		startGeometry(object) {
+			this.geomEdit = {object, handles: L.layerGroup().addTo(this.map),
+				line: object.type === POINT ? null : (object.type === LINE ? L.polyline(object.geom, {color: '#b100cd', weight: 4, interactive: false})
+					: L.polygon(object.geom.map((ring) => [ring]), {color: '#b100cd', weight: 3, interactive: false})).addTo(this.map)};
+			this.shapes.get(object.objectid)?.remove();
+			this.syncAnimation();
+			this.drawHandles();
+		}
+
+		stopGeometry() {
+			this.geomEdit?.handles.remove();
+			this.geomEdit?.line?.remove();
+			this.geomEdit = null;
+			this.setBar();
+		}
+
+		drawHandles() {
+			const {object, handles, line} = this.geomEdit;
+			const icon = (cls) => L.divIcon({className: 'bb-handle ' + cls, iconSize: [14, 14]});
+			handles.clearLayers();
+
+			if (object.type === POINT) {
+				L.marker(object.geom, {icon: icon('bb-main'), draggable: true}).addTo(handles)
+					.on('dragend', (e) => { const p = e.target.getLatLng(); object.geom = [p.lat, p.lng]; });
+				this.setBar('Arraste o ponto para mudar o lugar.');
+				return;
+			}
+			const bounds = this.map.getBounds();
+			const min = object.type === LINE ? 2 : 3;
+			const redraw = () => {
+				line.setLatLngs(object.type === LINE ? object.geom : object.geom.map((ring) => [ring]));
+				if (this.lengthLabel) this.lengthLabel.textContent = km(lengthOf(object.geom));
+			};
+			const visible = [];
+			object.geom.forEach((part, p) => part.forEach((point, i) => bounds.contains(point) && visible.push([p, i])));
+			if (visible.length > MAX_HANDLES) {
+				this.setBar(`Há ${visible.length.toLocaleString('pt-BR')} pontos nesta área. Aproxime o mapa para ajustar o traçado.`);
+				return;
+			}
+			this.setBar('Arraste os pontos. Os círculos menores criam um ponto novo; o botão direito apaga.');
+			for (const [p, i] of visible) {
+				const part = object.geom[p];
+				L.marker(part[i], {icon: icon('bb-main'), draggable: true, zIndexOffset: 100}).addTo(handles)
+					.on('drag', (e) => { const at = e.target.getLatLng(); part[i] = [at.lat, at.lng]; redraw(); })
+					.on('dragend', (e) => { const at = this.snap(e.target.getLatLng()); part[i] = [at.lat, at.lng]; redraw(); this.drawHandles(); })
+					.on('contextmenu', () => {
+						if (part.length > min) part.splice(i, 1);
+						else if (object.geom.length > 1) object.geom.splice(p, 1);
+						else { this.message(`Precisa ter pelo menos ${min} pontos.`, true); return; }
+						redraw();
+						this.drawHandles();
+					});
+				if (i + 1 < part.length) {
+					let added = false;
+					L.marker([(part[i][0] + part[i + 1][0]) / 2, (part[i][1] + part[i + 1][1]) / 2], {icon: icon('bb-mid'), draggable: true}).addTo(handles)
+						.on('drag', (e) => {
+							const at = e.target.getLatLng();
+							if (!added) { part.splice(i + 1, 0, [at.lat, at.lng]); added = true; }
+							part[i + 1] = [at.lat, at.lng];
+							redraw();
+						})
+						.on('dragend', () => this.drawHandles());
+				}
+			}
+		}
+
+		/* ----- painel ----- */
+
+		showPanel(title, content, onclose) {
+			this.panel.replaceChildren(
+				el('div', {class: 'bb-head'}, el('h4', {}, title), el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
+			);
+			this.panel.hidden = false;
+		}
+
+		showDetails(id) {
+			const object = this.objects.get(id);
+			if (!object) { this.select(null); return; }
+			const status = this.status[id], state = STATES[status?.state];
+			const content = [];
+			if (state) content.push(el('p', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), state.label));
+			const facts = [object.type === LINE && km(object.length_m), object.grp].filter(Boolean).join(' · ');
+			if (facts) content.push(el('p', {class: 'bb-muted'}, facts));
+			if (object.descr) content.push(el('p', {class: 'bb-descr'}, object.descr));
+
+			object.links.forEach((link, index) => {
+				for (const side of ['a', 'b']) {
+					if (link[side]) content.push(this.endCard(link[side], status?.links?.[index]?.[side], side));
+				}
+			});
+			if (object.hostid) {
+				content.push(el('div', {class: 'bb-card'}, el('b', {}, object.host_name || 'Host sem acesso'), this.problems(status?.problems),
+					object.host_name && el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes')));
+			}
+			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
+			if (this.config.can_edit) {
+				content.push(el('div', {class: 'bb-actions'}, button('Editar', () => this.objectForm(clone(object)), ''),
+					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
+						await this.edit('delete_objects', {objectids: [id]});
+						this.select(null);
+						await this.load();
+					})));
+			}
+			this.showPanel(object.name, content, () => this.select(null));
+		}
+
+		problems(list) {
+			return list?.length ? el('ul', {class: 'bb-problems'}, list.map((p) => el('li', {}, p.name))) : null;
+		}
+
+		endCard(end, status, side) {
+			if (end.keep !== undefined) return el('div', {class: 'bb-card'}, `Lado ${side.toUpperCase()}: host sem acesso para o seu usuário.`);
+			const state = STATES[status?.state] || STATES.unknown;
+			const rows = [
+				['Entrada', status?.in], ['Saída', status?.out], ['Velocidade', status?.speed],
+				['Uso', status?.util !== undefined ? status.util.toLocaleString('pt-BR') + '%' : null],
+				['Potência RX', status?.rx], ['Potência TX', status?.tx]
+			].filter((row) => row[1]);
+			const graph = ['in', 'out'].map((role) => status?.itemids?.[role]).filter(Boolean);
+			const optical = ['rx', 'tx'].map((role) => status?.itemids?.[role]).filter(Boolean);
+			const chart = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
+			return el('div', {class: 'bb-card'},
+				el('div', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), el('b', {}, end.host_name)),
+				el('div', {class: 'bb-muted'}, `Porta ${end.port} · ${state.label}`),
+				rows.length > 0 && el('dl', {}, rows.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)])),
+				this.problems(status?.problems),
+				graph.length > 0 && el('a', {href: chart(graph), target: '_blank'}, 'Gráfico de tráfego'),
+				optical.length > 0 && el('a', {href: chart(optical), target: '_blank'}, 'Gráfico da potência')
+			);
+		}
+
+		confirmButton(label, question, action) {
+			let armed = false, timer;
+			const node = button(label, async () => {
+				if (!armed) {
+					armed = true;
+					node.textContent = question;
+					timer = setTimeout(() => { armed = false; node.textContent = label; }, 4000);
+					return;
+				}
+				clearTimeout(timer);
+				node.disabled = true;
+				try { await action(); }
+				catch (e) { this.message(e.message, true); }
+				armed = false;
+				node.disabled = false;
+				node.textContent = label;
+			});
+			return node;
+		}
+
+		/* ----- formulários ----- */
+
+		layerSelect(value) {
+			const select = el('select', {}, this.layers.map((layer) => el('option', {value: layer.layerid, selected: layer.layerid === value}, layer.name)),
+				el('option', {value: 'new'}, 'Nova camada…'));
+			const name = el('input', {type: 'text', placeholder: 'Nome da nova camada', maxLength: 255});
+			const update = () => { name.hidden = select.value !== 'new'; };
+			select.addEventListener('change', update);
+			update();
+			return {node: el('div', {}, select, name), get: async () => {
+				if (select.value !== 'new') return select.value;
+				const {layerid} = await this.edit('save_layer', {name: name.value.trim() || 'Backbone'});
+				this.layers.push({layerid, name: name.value.trim() || 'Backbone', visible: 1});
+				select.prepend(el('option', {value: layerid}, name.value.trim() || 'Backbone'));
+				select.value = layerid;
+				update();
+				this.open.add(layerid);
+				return layerid;
+			}, setName: (text) => { name.value = text; }};
+		}
+
+		field(label, node) { return el('label', {class: 'bb-field'}, el('span', {}, label), node); }
+
+		layerForm(layer) {
+			this.select(null);
+			this.mode = 'form';
+			const name = el('input', {type: 'text', value: layer.name, maxLength: 255});
+			const visible = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1});
+			const count = [...this.objects.values()].filter((o) => o.layerid === layer.layerid).length;
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; };
+			this.showPanel('Camada', [
+				this.field('Nome', name),
+				el('label', {class: 'bb-inline'}, visible, 'Aparece ao abrir o mapa, para todos'),
+				el('div', {class: 'bb-actions'},
+					button('Salvar', async () => {
+						try {
+							await this.edit('save_layer', {layerid: layer.layerid, name: name.value, visible: visible.checked});
+							close();
+							await this.load();
+						}
+						catch (e) { this.message(e.message, true); }
+					}, ''),
+					button('Cancelar', close),
+					this.confirmButton('Apagar camada', `Apagar com ${plural(count, 'item', 'itens')}?`, async () => {
+						await this.edit('delete_layer', {layerid: layer.layerid});
+						close();
+						await this.load();
+					}))
+			], close);
+		}
+
+		objectForm(object, replaced = []) {
+			this.mode = 'form';
+			this.setBar();
+			const names = {[LINE]: 'rota', [POINT]: 'ponto', [AREA]: 'área'};
+			const layer = this.layerSelect(object.layerid || this.lastLayer || this.layers[0]?.layerid);
+			const name = el('input', {type: 'text', value: object.name, maxLength: 255});
+			const grp = el('input', {type: 'text', value: object.grp, maxLength: 255});
+			const descr = el('textarea', {value: object.descr, rows: 3, maxLength: 4000});
+			const color = el('input', {type: 'color', value: object.color});
+			const width = el('input', {type: 'range', min: 1, max: 12, value: object.width});
+			const content = [this.field('Nome', name), this.field('Camada', layer.node), this.field('Pasta', grp)];
+			let host = null;
+
+			if (object.type === LINE) {
+				this.lengthLabel = el('span', {}, km(lengthOf(object.geom)));
+				content.push(el('p', {class: 'bb-muted'}, 'Distância: ', this.lengthLabel));
+				const list = el('div');
+				const draw = () => {
+					list.replaceChildren(...object.links.map((link, index) => el('div', {class: 'bb-card'},
+						this.endPicker(link, 'a'), this.endPicker(link, 'b'),
+						button('Remover vínculo', () => { object.links.splice(index, 1); draw(); }, 'btn-link'))));
+				};
+				draw();
+				content.push(el('h5', {}, 'Portas vinculadas'), list, button('Vincular portas', () => { object.links.push({}); draw(); }));
+			}
+			else if (object.type === POINT) {
+				host = {a: object.hostid ? {hostid: object.hostid, host_name: object.host_name || 'Host sem acesso'} : undefined};
+				content.push(this.endPicker(host, 'a', false));
+			}
+			content.push(this.field('Cor do desenho', color), object.type !== POINT && this.field('Espessura', width));
+			content.push(this.field('Observações', descr));
+
+			const close = () => {
+				this.stopGeometry();
+				this.lengthLabel = null;
+				this.preview?.remove();
+				this.mode = 'view';
+				this.panel.hidden = true;
+				this.panel.replaceChildren();
+				this.drawAll();
+			};
+			const save = button('Salvar', async () => {
+				if (!name.value.trim()) { name.focus(); this.message('Dê um nome.', true); return; }
+				const incomplete = object.links.some((link) => ['a', 'b'].some((s) => link[s] && link[s].keep === undefined && !link[s].keys));
+				if (incomplete) { this.message('Escolha a porta do host, ou limpe esse lado.', true); return; }
+				save.disabled = true;
+				try {
+					const data = {...object, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
+						hostid: host ? host.a?.hostid || null : null, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
+					const result = await this.edit(replaced.length ? 'replace_objects' : 'save_objects', {objects: [data], objectids: replaced});
+					this.lastLayer = data.layerid;
+					close();
+					await this.load();
+					this.select(result.objectids[0]);
+					this.message('Salvo.');
+				}
+				catch (e) { this.message(e.message, true); }
+				save.disabled = false;
+			}, '');
+			content.push(el('div', {class: 'bb-actions'}, save, button('Cancelar', () => { close(); this.select(object.objectid || null); })));
+			this.showPanel((object.objectid ? 'Editar ' : 'Nova ').replace('Nova ', object.type === POINT ? 'Novo ' : 'Nova ') + names[object.type],
+				content.filter(Boolean), () => { close(); this.select(object.objectid || null); });
+			this.startGeometry(object);
+			if (!object.objectid) name.focus();
+		}
+
+		/* Escolha de host e porta. Grava direto em link[side]. */
+		endPicker(link, side, with_port = true) {
+			const box = el('div', {class: 'bb-end'});
+			const title = with_port ? 'Lado ' + side.toUpperCase() : 'Host deste ponto';
+
+			const pickHost = () => {
+				const results = el('div', {class: 'bb-results'});
+				let timer, turn = 0;
+				const find = async () => {
+					const mine = ++turn;
+					try {
+						const {hosts} = await this.request('bbmap.ports', {search: input.value.trim()});
+						if (mine !== turn) return;
+						results.replaceChildren(...(hosts.length ? hosts.map((host) => button(host.name, () => {
+							link[side] = {hostid: host.hostid, host_name: host.name};
+							draw();
+						}, 'bb-result')) : [el('div', {class: 'bb-note'}, 'Nenhum host com esse nome.')]));
+					}
+					catch (e) { this.message(e.message, true); }
+				};
+				const input = el('input', {type: 'text', placeholder: 'Buscar host', 'aria-label': title + ': buscar host', onfocus: find,
+					oninput: () => { clearTimeout(timer); timer = setTimeout(find, 250); }});
+				box.replaceChildren(el('span', {class: 'bb-muted'}, title), input, results);
+			};
+
+			const pickPort = async (end) => {
+				const select = el('select', {'aria-label': title + ': porta'}, el('option', {value: ''}, 'Carregando portas…'));
+				const signal = el('div');
+				box.append(select, signal);
+				try {
+					const {ports, optical} = await this.request('bbmap.ports', {hostid: end.hostid});
+					const label = (port) => {
+						const text = port.label.replace(/\s*\(\s*\)$/, '').replace(/(\S)\(/, '$1 (');
+						return text.toLowerCase().includes(port.port.toLowerCase()) ? text : `${port.port} · ${text}`;
+					};
+					select.replaceChildren(el('option', {value: ''}, ports.length ? 'Escolha a porta' : 'Este host não tem portas monitoradas'),
+						...ports.map((port, i) => el('option', {value: i, selected: port.port === end.port}, label(port))));
+					if (end.keys && !ports.some((port) => port.port === end.port)) {
+						select.prepend(el('option', {value: 'old', selected: true}, end.port + ' (não encontrada agora)'));
+					}
+					const drawSignal = () => {
+						signal.replaceChildren();
+						if (!end.keys) return;
+						if (!optical.length && !end.keys.rx && !end.keys.tx) {
+							signal.append(el('p', {class: 'bb-muted'}, 'Este host não tem potência óptica (dBm) monitorada.'));
+							return;
+						}
+						for (const [role, title] of [['rx', 'Potência RX'], ['tx', 'Potência TX']]) {
+							const items = optical.filter((item) => item.role === role);
+							const choice = el('select', {}, el('option', {value: ''}, 'Não mostrar'),
+								...items.map((item) => el('option', {value: item.key, selected: item.key === end.keys[role]}, item.name)));
+							if (end.keys[role] && !items.some((item) => item.key === end.keys[role])) {
+								choice.append(el('option', {value: end.keys[role], selected: true}, 'Item atual (não encontrado agora)'));
+							}
+							choice.addEventListener('change', () => {
+								if (choice.value) end.keys[role] = choice.value;
+								else delete end.keys[role];
+							});
+							signal.append(this.field(title, choice));
+						}
+					};
+					drawSignal();
+					select.addEventListener('change', () => {
+						if (select.value === 'old') return;
+						const port = ports[select.value];
+						if (port) { end.port = port.port; end.keys = {...port.keys}; }
+						else { delete end.port; delete end.keys; }
+						drawSignal();
+					});
+				}
+				catch (e) { this.message(e.message, true); }
+			};
+
+			const draw = () => {
+				const end = link[side];
+				if (!end) { pickHost(); return; }
+				box.replaceChildren(el('span', {class: 'bb-muted'}, title), el('div', {class: 'bb-chosen'},
+					el('b', {}, end.keep !== undefined ? 'Host sem acesso (mantido)' : end.host_name),
+					button('Trocar', () => { delete link[side]; draw(); }, 'btn-link')));
+				if (with_port && end.keep === undefined) pickPort(end);
+			};
+			draw();
+			return box;
+		}
+
+		/* ----- seleção múltipla ----- */
+
+		startMulti() {
+			if (!this.guard()) return;
+			this.select(null);
+			this.mode = 'multi';
+			this.renderTree();
+			this.multiBar();
+		}
+
+		toggleMulti(ids) {
+			const remove = ids.every((id) => this.multi.has(id));
+			for (const id of ids) {
+				remove ? this.multi.delete(id) : this.multi.add(id);
+				this.style(id);
+			}
+			this.renderTree();
+			this.multiBar();
+		}
+
+		multiBar() {
+			const count = this.multi.size;
+			const total = [...this.multi].reduce((sum, id) => sum + this.objects.get(id).length_m, 0);
+			this.setBar(
+				count ? `${plural(count, 'rota', 'rotas')} · ${km(total)}` : 'Clique nas rotas, no mapa ou na lista.',
+				...(count > 1 ? [button('Juntar em uma', () => this.join(), '')] : []),
+				...(count ? [this.confirmButton('Apagar', `Apagar ${plural(count, 'rota', 'rotas')}?`, async () => {
+					await this.edit('delete_objects', {objectids: [...this.multi]});
+					this.endMulti();
+					await this.load();
+				})] : []),
+				button('Sair', () => this.endMulti())
+			);
+		}
+
+		endMulti() {
+			const ids = [...this.multi];
+			this.multi.clear();
+			this.mode = 'view';
+			ids.forEach((id) => this.style(id));
+			this.setBar();
+			this.renderTree();
+		}
+
+		join() {
+			const objects = [...this.multi].map((id) => this.objects.get(id));
+			if (objects.some((o) => o.links.some((link) => ['a', 'b'].some((s) => link[s]?.keep !== undefined)))) {
+				this.message('Uma das rotas tem porta de um host que você não vê. Peça a quem tem acesso para juntar.', true);
+				return;
+			}
+			const ids = [...this.multi], first = objects.reduce((a, b) => a.length_m >= b.length_m ? a : b);
+			const links = objects.flatMap((o) => clone(o.links));
+			if (links.length > 20) { this.message('A rota final passaria de 20 vínculos.', true); return; }
+			this.endMulti();
+			ids.forEach((id) => this.shapes.get(id)?.remove());
+			this.objectForm({type: LINE, layerid: first.layerid, name: first.name, grp: first.grp, color: first.color, width: first.width,
+				descr: first.descr, geom: BackboneMap.chain(objects.flatMap((o) => clone(o.geom))), links}, ids);
+		}
+
+		/* Emenda trechos cujas pontas se tocam (até 2 m), virando-os quando preciso. */
+		static chain(parts) {
+			const near = (a, b) => Math.abs(a[0] - b[0]) < 0.0001 && L.latLng(a).distanceTo(b) <= 2;
+			const result = [];
+			while (parts.length) {
+				let line = parts.shift(), changed = true;
+				while (changed) {
+					changed = false;
+					for (let i = 0; i < parts.length; i++) {
+						const part = parts[i], start = line[0], end = line[line.length - 1];
+						if (near(end, part[0])) line = line.concat(part.slice(1));
+						else if (near(end, part[part.length - 1])) line = line.concat(part.slice(0, -1).reverse());
+						else if (near(start, part[part.length - 1])) line = part.concat(line.slice(1));
+						else if (near(start, part[0])) line = part.slice(1).reverse().concat(line);
+						else continue;
+						parts.splice(i, 1);
+						changed = true;
+						break;
+					}
+				}
+				result.push(line);
+			}
+			return result;
+		}
+
+		/* ----- importação ----- */
+
+		async importFile(file) {
+			let data;
+			this.message('Lendo ' + file.name + '…');
+			try { data = await Kml.read(file); }
+			catch (e) { this.message(e.message, true); return; }
+			if (!data.items.length) {
+				this.message(data.links ? 'O arquivo só tem um link para outro mapa. No Google Earth, salve o conteúdo e não o link.' : 'Não há rotas nem pontos neste arquivo.', true);
+				return;
+			}
+			this.toast?.remove();
+			this.select(null);
+			this.mode = 'import';
+
+			const groups = new Map();
+			for (const item of data.items) groups.set(item.grp, [...(groups.get(item.grp) || []), item]);
+			const on = new Set(groups.keys());
+			const types = {[LINE]: true, [POINT]: true, [AREA]: true};
+			const chosen = () => data.items.filter((item) => on.has(item.grp) && types[item.type]);
+			const summary = el('p'), layer = this.layerSelect('new');
+			layer.setName(data.name);
+			layer.node.firstChild.value = 'new';
+			layer.node.firstChild.dispatchEvent(new Event('change'));
+			this.preview = L.layerGroup().addTo(this.map);
+			const total = (type) => data.items.filter((item) => item.type === type).length;
+
+			const refresh = () => {
+				const items = chosen();
+				this.preview.clearLayers();
+				for (const item of items) {
+					this.shape(item).setStyle(item.type === POINT ? {color: '#fff', weight: 1, fillColor: item.color, fillOpacity: 1}
+						: {color: item.color, weight: item.width, fillOpacity: 0.15}).bindTooltip(document.createTextNode(item.name).textContent.replace(/[<>&]/g, ' '), {sticky: true}).addTo(this.preview);
+				}
+				const lines = items.filter((item) => item.type === LINE);
+				summary.textContent = `${plural(items.length, 'item', 'itens')} para importar · ${km(lines.reduce((sum, item) => sum + lengthOf(item.geom), 0))} de rota`;
+				save.disabled = !items.length;
+			};
+			const close = () => { this.preview.remove(); this.mode = 'view'; this.panel.hidden = true; };
+			const save = button('Importar', async () => {
+				save.disabled = cancel.disabled = true;
+				const items = chosen(), created = [], known = this.layers.length;
+				let layerid = null;
+				try {
+					layerid = await layer.get();
+					for (let i = 0; i < items.length;) {
+						// Lotes por quantidade e por pontos, para caber no limite de envio do Zabbix.
+						const batch = [];
+						for (let points = 0; i < items.length && batch.length < 200 && points < 50000; i++) {
+							batch.push({...items[i], layerid, links: []});
+							points += items[i].type === POINT ? 1 : items[i].geom.reduce((sum, part) => sum + part.length, 0);
+						}
+						created.push(...(await this.edit('save_objects', {objects: batch})).objectids);
+						summary.textContent = `Gravando ${created.length} de ${items.length}…`;
+					}
+					close();
+					await this.load();
+					this.fit(created);
+					this.message(`${plural(created.length, 'item importado', 'itens importados')}.`);
+				}
+				catch (e) {
+					// Desfaz o que entrou, para não ficar importação pela metade.
+					try {
+						if (this.layers.length > known && layerid) {
+							await this.edit('delete_layer', {layerid});
+						}
+						else if (created.length) await this.edit('delete_objects', {objectids: created});
+						this.message('Nada foi importado: ' + e.message, true);
+					}
+					catch (undo) { this.message(`A importação parou no meio: ${e.message} Confira a camada criada.`, true); }
+					close();
+					await this.load();
+				}
+			}, '');
+			const cancel = button('Cancelar', close);
+			const check = (label, checked, change, title = '') => {
+				const box = el('input', {type: 'checkbox', class: 'bb-check', checked, onchange: () => { change(box.checked); refresh(); }});
+				return el('label', {class: 'bb-inline', title}, box, label);
+			};
+			this.showPanel('Importar ' + data.name, [
+				summary,
+				this.field('Gravar em', layer.node),
+				el('h5', {}, 'O que trazer'),
+				...[[LINE, 'Rotas'], [POINT, 'Pontos'], [AREA, 'Áreas']].filter(([type]) => total(type))
+					.map(([type, label]) => check(`${label} (${total(type)})`, true, (value) => { types[type] = value; })),
+				groups.size > 1 && el('h5', {}, 'Pastas'),
+				groups.size > 1 && el('div', {class: 'bb-folders'}, [...groups].map(([name, items]) =>
+					check(`${name ? lastFolder(name) : 'Fora de pasta'} (${items.length})`, true, (value) => { value ? on.add(name) : on.delete(name); }, name))),
+				data.links > 0 && el('p', {class: 'bb-muted'}, `${plural(data.links, 'link', 'links')} para outros mapas ficaram de fora.`),
+				data.skipped > 0 && el('p', {class: 'bb-muted'}, `${plural(data.skipped, 'item sem desenho ficou', 'itens sem desenho ficaram')} de fora.`),
+				el('div', {class: 'bb-actions'}, save, cancel)
+			].filter(Boolean), close);
+			refresh();
+			const bounds = L.latLngBounds(data.items.flatMap((item) => item.type === POINT ? [item.geom] : item.geom.flat()));
+			this.map.fitBounds(bounds, {padding: [40, 40], maxZoom: 16, animate: false});
+		}
+	}
+
+	window.BackboneMap = BackboneMap;
+	window.BackboneMapKml = Kml;
+})();

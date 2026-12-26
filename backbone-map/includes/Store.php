@@ -1,0 +1,366 @@
+<?php
+
+namespace Modules\BackboneMap\Includes;
+
+use Exception;
+
+/**
+ * Tabelas do módulo (bbmap_*), no mesmo banco do Zabbix mas fora do esquema dele.
+ */
+class Store {
+
+	public const TYPE_LINE = 0;
+	public const TYPE_POINT = 1;
+	public const TYPE_AREA = 2;
+
+	public const ROLES = ['status', 'in', 'out', 'speed', 'rx', 'tx'];
+
+	private const MAX_POINTS = 200000;
+	private const MAX_LINKS = 20;
+
+	private const ANIMATION = [
+		'up' => ['none', 'dots', 'arrows', 'dash', 'glow'],
+		'speed' => ['slow', 'normal', 'fast', 'traffic'],
+		'dir' => ['ab', 'ba', 'both'],
+		'size' => [1, 2, 3],
+		'down' => ['none', 'blink', 'pulse', 'rings', 'dash'],
+		'down_speed' => ['slow', 'normal', 'fast'],
+		'unlinked' => [false, true]
+	];
+
+	public static function ensureTables(): void {
+		global $DB;
+
+		$text = $DB['TYPE'] === ZBX_DB_MYSQL ? 'LONGTEXT' : 'TEXT';
+
+		DBexecute('CREATE TABLE IF NOT EXISTS bbmap_layer ('.
+			'layerid BIGINT NOT NULL,name VARCHAR(255) NOT NULL,visible INTEGER DEFAULT 1 NOT NULL,PRIMARY KEY (layerid))'
+		);
+		DBexecute('CREATE TABLE IF NOT EXISTS bbmap_object ('.
+			'objectid BIGINT NOT NULL,layerid BIGINT NOT NULL,type INTEGER NOT NULL,name VARCHAR(255) NOT NULL,'.
+			'grp VARCHAR(255) NOT NULL,descr '.$text.' NOT NULL,color VARCHAR(7) NOT NULL,width INTEGER NOT NULL,'.
+			'hostid BIGINT NULL,length_m BIGINT NOT NULL,geom '.$text.' NOT NULL,links '.$text.' NOT NULL,'.
+			'PRIMARY KEY (objectid))'
+		);
+		DBexecute('CREATE TABLE IF NOT EXISTS bbmap_config ('.
+			'name VARCHAR(64) NOT NULL,value '.$text.' NOT NULL,PRIMARY KEY (name))'
+		);
+	}
+
+	public static function getLayers(): array {
+		return DBfetchArray(DBselect('SELECT layerid,name,visible FROM bbmap_layer ORDER BY name,layerid'));
+	}
+
+	public static function getObjects(bool $with_geom = true): array {
+		$objects = [];
+		$fields = $with_geom
+			? 'objectid,layerid,type,name,grp,descr,color,width,hostid,length_m,geom,links'
+			: 'objectid,type,hostid,links';
+		$cursor = DBselect('SELECT '.$fields.' FROM bbmap_object ORDER BY name,objectid');
+
+		while ($row = DBfetch($cursor, false)) {
+			$row['links'] = json_decode($row['links'], true) ?: [];
+
+			if ($with_geom) {
+				$row['geom'] = json_decode($row['geom'], true) ?: [];
+			}
+
+			$objects[$row['objectid']] = $row;
+		}
+
+		return $objects;
+	}
+
+	/**
+	 * Animação padrão do mapa, ou null enquanto ninguém mudou a de fábrica.
+	 */
+	public static function getAnimation(): ?array {
+		$row = DBfetch(DBselect("SELECT value FROM bbmap_config WHERE name='animation'"));
+
+		return $row ? json_decode($row['value'], true) : null;
+	}
+
+	public static function saveAnimation($animation): void {
+		if (!is_array($animation)) {
+			throw new Exception('Opção de animação inválida.');
+		}
+
+		// Página aberta antes de uma atualização pode não mandar as opções novas: mantém o valor atual delas.
+		$animation += (self::getAnimation() ?? []) + ['unlinked' => false];
+		$value = zbx_dbstr(json_encode(self::animation($animation)));
+
+		self::exec("DELETE FROM bbmap_config WHERE name='animation'");
+		self::exec("INSERT INTO bbmap_config (name,value) VALUES ('animation',".$value.')');
+	}
+
+	private static function animation($animation): array {
+		$result = [];
+
+		foreach (self::ANIMATION as $field => $allowed) {
+			if (!is_array($animation) || !in_array($animation[$field] ?? null, $allowed, true)) {
+				throw new Exception('Opção de animação inválida.');
+			}
+
+			$result[$field] = $animation[$field];
+		}
+
+		if (!is_string($animation['color'] ?? null) || !preg_match('/^#[0-9a-f]{6}$/i', $animation['color'])) {
+			throw new Exception('Cor da animação inválida.');
+		}
+
+		return $result + ['color' => strtolower($animation['color'])];
+	}
+
+	private static function nextId(string $table, string $field): int {
+		$row = DBfetch(DBselect('SELECT MAX('.$field.') AS maxid FROM '.$table));
+
+		return $row && $row['maxid'] ? (int) $row['maxid'] + 1 : 1;
+	}
+
+	private static function layerExists(string $layerid): bool {
+		return (bool) DBfetch(DBselect('SELECT layerid FROM bbmap_layer WHERE layerid='.self::id($layerid)));
+	}
+
+	public static function saveLayer(?string $layerid, string $name, bool $visible = true): string {
+		$name = self::text($name, 255);
+
+		if ($name === '') {
+			throw new Exception('Dê um nome para a camada.');
+		}
+
+		if ($layerid === null) {
+			$layerid = (string) self::nextId('bbmap_layer', 'layerid');
+			self::exec('INSERT INTO bbmap_layer (layerid,name,visible) VALUES ('.$layerid.','.zbx_dbstr($name).','.(int) $visible.')');
+		}
+		else {
+			self::exec('UPDATE bbmap_layer SET name='.zbx_dbstr($name).',visible='.(int) $visible.' WHERE layerid='.self::id($layerid));
+		}
+
+		return $layerid;
+	}
+
+	public static function deleteLayer(string $layerid): void {
+		self::exec('DELETE FROM bbmap_object WHERE layerid='.self::id($layerid));
+		self::exec('DELETE FROM bbmap_layer WHERE layerid='.self::id($layerid));
+	}
+
+	public static function deleteObjects(array $objectids): void {
+		foreach ($objectids as $objectid) {
+			self::exec('DELETE FROM bbmap_object WHERE objectid='.self::id($objectid));
+		}
+	}
+
+	/**
+	 * Grava objetos na camada. Objetos sem objectid são criados.
+	 */
+	public static function saveObjects(array $objects): array {
+		$ids = [];
+		$next = null;
+
+		foreach ($objects as $object) {
+			if (!is_array($object)) {
+				throw new Exception('Objeto inválido.');
+			}
+
+			$layerid = self::id($object['layerid'] ?? '');
+
+			if (!self::layerExists($layerid)) {
+				throw new Exception('A camada não existe mais. Recarregue a página.');
+			}
+
+			$objectid = isset($object['objectid']) ? self::id($object['objectid']) : null;
+			$old_links = [];
+
+			if ($objectid !== null) {
+				$row = DBfetch(DBselect('SELECT links FROM bbmap_object WHERE objectid='.$objectid), false);
+
+				if (!$row) {
+					throw new Exception('Este item foi apagado por outra pessoa. Recarregue a página.');
+				}
+
+				$old_links = json_decode($row['links'], true) ?: [];
+			}
+
+			$type = (int) ($object['type'] ?? -1);
+
+			if (!in_array($type, [self::TYPE_LINE, self::TYPE_POINT, self::TYPE_AREA], true)) {
+				throw new Exception('Tipo de objeto inválido.');
+			}
+
+			$geom = self::geometry($type, $object['geom'] ?? null);
+			$color = is_string($object['color'] ?? null) && preg_match('/^#[0-9a-f]{6}$/i', $object['color'])
+				? strtolower($object['color'])
+				: '#2774a4';
+			$values = [
+				'layerid' => $layerid,
+				'type' => $type,
+				'name' => zbx_dbstr(self::text($object['name'] ?? '', 255) ?: 'Sem nome'),
+				'grp' => zbx_dbstr(self::text($object['grp'] ?? '', 255)),
+				'descr' => zbx_dbstr(self::text($object['descr'] ?? '', 4000)),
+				'color' => zbx_dbstr($color),
+				'width' => max(1, min(12, (int) ($object['width'] ?? 4))),
+				'hostid' => empty($object['hostid']) ? 'NULL' : self::id($object['hostid']),
+				'length_m' => $type == self::TYPE_LINE ? self::length($geom) : 0,
+				'geom' => zbx_dbstr(json_encode($geom)),
+				'links' => zbx_dbstr(json_encode(
+					$type == self::TYPE_LINE ? self::links($object['links'] ?? [], $old_links) : []
+				))
+			];
+
+			if ($objectid === null) {
+				$next = $next === null ? self::nextId('bbmap_object', 'objectid') : $next + 1;
+				$objectid = (string) $next;
+				self::exec('INSERT INTO bbmap_object (objectid,'.implode(',', array_keys($values)).')'.
+					' VALUES ('.$objectid.','.implode(',', $values).')'
+				);
+			}
+			else {
+				$set = [];
+				foreach ($values as $field => $value) {
+					$set[] = $field.'='.$value;
+				}
+				self::exec('UPDATE bbmap_object SET '.implode(',', $set).' WHERE objectid='.$objectid);
+			}
+
+			$ids[] = $objectid;
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Linha: [[[lat, lng], ...], ...] (vários trechos). Área: igual, um anel por item. Ponto: [lat, lng].
+	 */
+	private static function geometry(int $type, $geom): array {
+		if (!is_array($geom)) {
+			throw new Exception('Desenho vazio.');
+		}
+
+		if ($type == self::TYPE_POINT) {
+			return self::point($geom);
+		}
+
+		$min = $type == self::TYPE_LINE ? 2 : 3;
+		$total = 0;
+		$result = [];
+
+		foreach ($geom as $part) {
+			if (!is_array($part) || count($part) < $min) {
+				continue;
+			}
+
+			$total += count($part);
+
+			if ($total > self::MAX_POINTS) {
+				throw new Exception('Desenho grande demais (mais de '.self::MAX_POINTS.' pontos).');
+			}
+
+			$result[] = array_map([self::class, 'point'], array_values($part));
+		}
+
+		if (!$result) {
+			throw new Exception($type == self::TYPE_LINE ? 'A rota precisa de pelo menos 2 pontos.' : 'A área precisa de pelo menos 3 pontos.');
+		}
+
+		return $result;
+	}
+
+	private static function point($point): array {
+		if (!is_array($point) || !isset($point[0], $point[1]) || !is_numeric($point[0]) || !is_numeric($point[1])
+				|| abs($point[0]) > 90 || abs($point[1]) > 180) {
+			throw new Exception('Coordenada inválida.');
+		}
+
+		return [round((float) $point[0], 6), round((float) $point[1], 6)];
+	}
+
+	private static function length(array $parts): int {
+		$meters = 0;
+
+		foreach ($parts as $part) {
+			for ($i = 1, $count = count($part); $i < $count; $i++) {
+				[$lat1, $lng1] = array_map('deg2rad', $part[$i - 1]);
+				[$lat2, $lng2] = array_map('deg2rad', $part[$i]);
+				$h = sin(($lat2 - $lat1) / 2) ** 2 + cos($lat1) * cos($lat2) * sin(($lng2 - $lng1) / 2) ** 2;
+				$meters += 12742000 * asin(min(1, sqrt($h)));
+			}
+		}
+
+		return (int) round($meters);
+	}
+
+	/**
+	 * Cada vínculo tem os lados a e b. Lado com "keep" é de um host que o usuário não vê: mantém o que já estava gravado.
+	 */
+	private static function links($links, array $old_links): array {
+		$result = [];
+
+		if (!is_array($links) || count($links) > self::MAX_LINKS) {
+			throw new Exception('Vínculos inválidos (máximo de '.self::MAX_LINKS.' por rota).');
+		}
+
+		foreach ($links as $link) {
+			$clean = [];
+
+			foreach (['a', 'b'] as $side) {
+				$end = $link[$side] ?? null;
+
+				if (!is_array($end)) {
+					continue;
+				}
+
+				if (isset($end['keep'])) {
+					$old = $old_links[(int) $end['keep']][$side] ?? null;
+
+					if ($old !== null) {
+						$clean[$side] = $old;
+					}
+
+					continue;
+				}
+
+				$keys = [];
+				foreach (self::ROLES as $role) {
+					if (isset($end['keys'][$role]) && is_string($end['keys'][$role]) && $end['keys'][$role] !== '') {
+						$keys[$role] = mb_substr($end['keys'][$role], 0, 2048);
+					}
+				}
+
+				if ($keys) {
+					$clean[$side] = [
+						'hostid' => self::id($end['hostid'] ?? ''),
+						'port' => self::text($end['port'] ?? '', 255),
+						'keys' => $keys
+					];
+				}
+			}
+
+			if ($clean) {
+				$result[] = $clean;
+			}
+		}
+
+		return $result;
+	}
+
+	public static function id($value): string {
+		if ((!is_string($value) && !is_int($value)) || !preg_match('/^[0-9]{1,19}$/', (string) $value)) {
+			throw new Exception('Identificador inválido.');
+		}
+
+		return (string) $value;
+	}
+
+	private static function text($value, int $length): string {
+		$value = is_scalar($value) ? (string) $value : '';
+		$value = mb_convert_encoding($value, 'UTF-8', 'UTF-8');
+
+		return trim(mb_substr(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', $value), 0, $length));
+	}
+
+	private static function exec(string $sql): void {
+		if (!DBexecute($sql)) {
+			throw new Exception('Falha ao gravar no banco.');
+		}
+	}
+}
