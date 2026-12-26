@@ -347,3 +347,31 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-report ol { margin: 8px 0 0; padding: 8px 0 0; border-top: 1px solid var(--bb-line); list-style: none; }
 .bb-report li { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; font-variant-numeric: tabular-nums; }
 .leaflet-gl-layer { position: absolute; overflow: hidden; }
+/* Formulário de rota, ponto e área */
+#bbmap .bb-panel.bb-edit { width: 400px; }
+#bbmap .bb-panel.bb-edit-route { width: clamp(400px, 58%, 680px); }
+#bbmap .bb-panel.bb-edit.bb-folded { width: auto; min-width: 280px; }
+.bb-folded > .bb-form { display: none; }
+.bb-edit > .bb-head { align-items: center; }
+.bb-edit .bb-field { margin: 0 0 10px; }
+#bbmap .bb-edit .bb-field input, #bbmap .bb-edit .bb-field textarea { margin-bottom: 0; }
+#bbmap .bb-edit .bb-hint { margin: -6px 0 10px; }
+.bb-edit .bb-form { padding-top: 12px; }
+#bbmap .bb-edit h5 { margin: 6px 0 10px; padding-top: 12px; font-weight: bold; }
+.bb-edit .bb-card { margin: 0 0 10px; padding: 12px; border-radius: 10px; }
+.bb-edit .bb-end:not(:empty) { margin: 0; }
+.bb-edit .bb-sides > .bb-end + .bb-end:not(:empty) { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bb-line); }
+.bb-edit .bb-card > button { margin-top: 10px; }
+.bb-edit .bb-chosen { margin: 0 0 3px; }
+.bb-host-name { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
+#bbmap .bb-edit input[type=range] { box-sizing: border-box; width: 100%; margin: 4px 0 0; }
+.bb-edit .bb-end .bb-field { margin: 8px 0 0; }
+@container (min-width: 830px) {
+	.bb-stage:has(> .bb-edit-route:not(.bb-folded):not([hidden])) .bb-bar { max-width: calc(100% - clamp(400px, 58%, 680px) - 80px); box-sizing: border-box; }
+	.bb-edit-route .bb-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+	.bb-edit-route .bb-pair > *, .bb-edit-route .bb-end { min-width: 0; }
+	/* As duas pontas do enlace lado a lado, como na rota. */
+	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) { display: grid; grid-template-columns: 1fr 1fr; }
+	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end:first-child { padding-right: 16px; }
+	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end + .bb-end { margin: 0; padding: 0 0 0 16px; border-top: 0; border-left: 1px solid var(--bb-line); }
+}

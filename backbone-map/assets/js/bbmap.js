@@ -1567,7 +1567,7 @@
 
 		showPanel(title, content, onclose, extra = null) {
 			this.panel.classList.toggle('bb-detail', extra !== null);
-			this.panel.classList.remove('bb-wide');
+			this.panel.classList.remove('bb-wide', 'bb-edit', 'bb-edit-route', 'bb-folded');
 			this.panel.replaceChildren(
 				el('div', {class: 'bb-head'}, el('h4', {}, title), extra, el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
 			);
@@ -1756,21 +1756,23 @@
 			const descr = el('textarea', {value: object.descr, rows: 3, maxLength: 4000});
 			const color = BbUi.palette({label: 'Cor do desenho', value: object.color, colors: {'#2774a4': 'Azul', '#00a3a3': 'Turquesa', '#7e57c2': 'Roxo', '#c2185b': 'Magenta', '#8d5a2b': 'Marrom', '#37474f': 'Grafite'}});
 			const width = el('input', {type: 'range', min: 1, max: 12, value: object.width});
-			const content = [this.field('Nome', name), this.field('Camada', layer.node), this.field('Pasta', grp)];
+			const pair = (...nodes) => el('div', {class: 'bb-pair'}, nodes);
+			const content = [pair(this.field('Nome', name), this.field('Camada', layer.node))];
 			const fiber = el('input', {type: 'text', inputMode: 'decimal', value: object.info?.fiber_m ? inKm(object.info.fiber_m) : '', placeholder: 'Ex.: 68,2'});
 			let host = null;
 
 			if (object.type === LINE) {
 				this.lengthLabel = el('span', {}, km(lengthOf(object.geom)));
-				content.push(el('p', {class: 'bb-muted'}, 'Distância: ', this.lengthLabel));
-				content.push(this.field('Comprimento da fibra em km (opcional)', fiber), el('p', {class: 'bb-muted bb-hint'}, 'Medido no OTDR com a rota inteira. Conta a sobra de cabo ao localizar um rompimento.'));
+				content.push(pair(this.field('Pasta', grp), el('div', {}, this.field('Comprimento da fibra em km (opcional)', fiber),
+					el('p', {class: 'bb-muted bb-hint'}, 'Desenho no mapa: ', this.lengthLabel, '. Com a fibra medida no OTDR, a sobra de cabo entra na conta do rompimento.'))));
 				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
 				host = {a: object.hostid ? {hostid: object.hostid, host_name: object.host_name || 'Host sem acesso'} : undefined};
-				content.push(this.endPicker(host, 'a', false));
+				content.push(this.field('Pasta', grp), this.endPicker(host, 'a', false));
 			}
-			content.push(this.field('Cor do desenho', color), object.type !== POINT && this.field('Espessura', width));
+			else content.push(this.field('Pasta', grp));
+			content.push(el('h5', {}, 'Aparência'), pair(this.field('Cor do desenho', color), object.type !== POINT && this.field('Espessura', width)));
 			content.push(this.field('Observações', descr));
 
 			const close = () => {
@@ -1810,11 +1812,27 @@
 				catch (e) { this.leave = leave; this.message(e.message, true); }
 				save.disabled = false;
 			}, '');
-			content.push(el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel)));
+			const fold = button('Ver o mapa', () => {
+				const folded = this.panel.classList.toggle('bb-folded');
+				fold.textContent = folded ? 'Voltar ao formulário' : 'Ver o mapa';
+				fold.setAttribute('aria-expanded', String(!folded));
+			}, 'btn-link');
+			fold.title = 'Recolhe o formulário para ajustar o traçado. O que você preencheu fica guardado.';
+			fold.setAttribute('aria-expanded', 'true');
 			this.showPanel((object.objectid ? 'Editar ' : 'Nova ').replace('Nova ', object.type === POINT ? 'Novo ' : 'Nova ') + names[object.type],
-				content.filter(Boolean), cancel);
+				[el('div', {class: 'bb-form'}, content.filter(Boolean)), el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel))], cancel, fold);
+			this.panel.classList.add('bb-edit');
+			this.panel.classList.toggle('bb-edit-route', object.type === LINE);
 			this.startGeometry(object);
+			this.clearPanel(object);
 			if (!object.objectid) name.focus();
+		}
+
+		/* Afasta o mapa quando o formulário cobre o traçado, se ainda sobrar espaço útil ao lado dele. */
+		clearPanel({type, geom}) {
+			const bounds = L.latLngBounds(type === POINT ? [geom] : geom.flat()), size = this.map.getSize(), cover = this.panel.offsetWidth + 20;
+			if (size.x - cover < 200 || this.map.latLngToContainerPoint(bounds.getNorthEast()).x < size.x - cover) return;
+			this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [cover + 20, 50], maxZoom: this.map.getZoom(), animate: false});
 		}
 
 		/* Pares de portas da rota. O que já está vinculado fica pronto para ajustar; um par novo só aparece se for pedido. */
@@ -1839,7 +1857,7 @@
 					sync();
 				};
 				const a = this.endPicker(link, 'a', true, change), b = this.endPicker(link, 'b', true, change);
-				const card = el('div', {class: 'bb-card'}, a, b, remove);
+				const card = el('div', {class: 'bb-card'}, el('div', {class: 'bb-sides'}, a, b), remove);
 				card.sync = () => {
 					remove.textContent = filled(link) ? 'Remover vínculo' : 'Cancelar';
 					remove.hidden = !filled(link) && links.length === 1;
@@ -1944,10 +1962,10 @@
 					else pickHost();
 					return;
 				}
-				box.replaceChildren(el('span', {class: 'bb-muted'}, title), el('div', {class: 'bb-chosen'},
-					el('b', {}, end.keep !== undefined ? 'Host sem acesso (mantido)' : end.host_name),
+				box.replaceChildren(el('div', {class: 'bb-chosen'}, el('span', {class: 'bb-muted'}, title),
 					button('Trocar', () => pickHost(draw), 'btn-link'),
-					button('Remover', () => { delete link[side]; draw(); onchange(); }, 'btn-link')));
+					button('Remover', () => { delete link[side]; draw(); onchange(); }, 'btn-link')),
+					el('b', {class: 'bb-host-name'}, end.keep !== undefined ? 'Host sem acesso (mantido)' : end.host_name));
 				if (with_port && end.keep === undefined) pickPort(end);
 			};
 			box.refresh = () => { if (!link[side]) draw(); };
