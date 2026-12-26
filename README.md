@@ -13,7 +13,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
-- **Tela cheia** para NOC.
+- **Tela cheia** para NOC, com painel de rotas que recolhe.
 
 ## Cores da rota
 
@@ -27,7 +27,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.5 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
+- **Zabbix 7.0 ou mais novo.** A versão 1.6 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 

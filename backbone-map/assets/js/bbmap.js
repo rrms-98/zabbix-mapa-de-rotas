@@ -44,6 +44,22 @@
 		for (let i = 1; i < part.length; i++) sum += L.latLng(part[i - 1]).distanceTo(part[i]);
 		return sum;
 	}, 0);
+	const ICONS = {
+		route: '<circle cx="4" cy="16" r="1.8"/><circle cx="16" cy="4" r="1.8"/><path d="M5.8 16H12a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h6.2"/>',
+		pin: '<path d="M10 18s6-5.4 6-10a6 6 0 1 0-12 0c0 4.6 6 10 6 10z"/><circle cx="10" cy="8" r="2"/>',
+		import: '<path d="M10 3v9M6.5 8.5 10 12l3.5-3.500M3 13v4h14v-4"/>',
+		check: '<path d="M3 5.5 4.5 7 7 4M3 13.5 4.5 15 7 12M10.5 5.500H17M10.5 13.500H17"/>',
+		motion: '<path d="M2 10h4M7.5 5l5 5-5 5M13 5l5 5-5 5"/>',
+		sound: '<path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/>',
+		collapse: '<path d="M10 5l-5 5 5 5M16 5l-5 5 5 5"/>',
+		panel: '<rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M8 4v12M11.5 8l2 2-2 2"/>',
+		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
+	};
+	const icon = (name) => {
+		const node = el('span', {class: 'bb-svg', 'aria-hidden': 'true'});
+		node.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+		return node;
+	};
 	const clone = (value) => JSON.parse(JSON.stringify(value));
 	const lastFolder = (path) => path.split(' / ').pop();
 	const plural = (n, one, many) => n.toLocaleString('pt-BR') + ' ' + (n === 1 ? one : many);
@@ -203,22 +219,33 @@
 				this.fileInput.value = '';
 				if (file) this.importFile(file);
 			}});
+			const tool = (name, label, title, action) => el('button', {type: 'button', class: 'bb-tool', title, 'aria-pressed': 'false', onclick: (e) => {
+				const node = e.currentTarget;
+				action();
+				// O bloco fica marcado enquanto a ferramenta estiver aberta.
+				if (this.mode !== 'view') node.setAttribute('aria-pressed', 'true');
+			}}, icon(name), el('span', {}, label));
 			this.tools = edit && el('div', {class: 'bb-tools'},
-				button('Desenhar rota', () => this.startDraw(LINE), ''),
-				button('Novo ponto', () => this.startDraw(POINT)),
-				button('Importar KMZ', () => this.guard() && this.fileInput.click()),
-				button('Selecionar várias', () => this.startMulti()),
-				button('Animação geral', () => this.guard() && this.animationForm()),
-				button('Sons 8-bit', () => this.guard() && this.soundForm()),
+				tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
+				tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
+				tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.guard() && this.fileInput.click()),
+				tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti()),
+				tool('motion', 'Animação', 'Animação geral das rotas', () => this.guard() && this.animationForm()),
+				tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.guard() && this.soundForm()),
 				this.fileInput
 			);
 			this.tree = el('div', {class: 'bb-tree'});
-			this.side = el('div', {class: 'bb-side'},
+			this.summary = el('div', {class: 'bb-summary'});
+			this.side = el('div', {class: 'bb-side', id: 'bb-side'},
+				el('div', {class: 'bb-top'},
+					el('div', {}, el('h2', {}, 'Rotas'), this.summary),
+					this.closeSide = el('button', {type: 'button', class: 'bb-icon', title: 'Recolher painel', 'aria-label': 'Recolher painel', 'aria-controls': 'bb-side',
+						onclick: () => { this.toggleSide(false); this.openSide.focus(); }}, icon('collapse'))),
 				this.tools,
-				el('input', {type: 'text', class: 'bb-search', placeholder: 'Buscar rota, ponto ou pasta', 'aria-label': 'Buscar', oninput: (e) => {
+				el('div', {class: 'bb-search'}, icon('search'), el('input', {type: 'text', placeholder: 'Buscar rota, ponto ou pasta', 'aria-label': 'Buscar', oninput: (e) => {
 					this.search = e.target.value.trim().toLowerCase();
 					this.renderTree();
-				}}),
+				}})),
 				this.tree
 			);
 			this.canvas = el('div', {class: 'bb-map'});
@@ -236,14 +263,14 @@
 				this.muteButton = button('Silenciar alarme', () => this.silence()), this.info
 			);
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
-			this.toggle = button('‹', () => {
-				const closed = this.root.classList.toggle('bb-closed');
-				this.toggle.textContent = closed ? '›' : '‹';
-				this.map.invalidateSize();
-			}, 'bb-toggle');
-			this.toggle.title = 'Mostrar ou esconder a lista';
-			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.toggle, this.bar, this.alarm, this.legend, this.panel));
+			this.openSide = el('button', {type: 'button', title: 'Mostrar painel de rotas', 'aria-label': 'Mostrar painel de rotas', 'aria-controls': 'bb-side',
+				onclick: () => { this.toggleSide(true); this.closeSide.focus(); }}, icon('panel'));
+			this.corner = el('div', {class: 'bb-corner'}, this.openSide);
+			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.corner, this.bar, this.alarm, this.legend, this.panel));
 
+			let side = null;
+			try { side = localStorage.getItem('bbmap.side'); } catch (e) { /* sem armazenamento local */ }
+			this.toggleSide(side !== '0', false);
 			this.map = L.map(this.canvas, {preferCanvas: true, doubleClickZoom: false, renderer: L.canvas({tolerance: 6, padding: 0.3})}).setView([-15, -52], 4);
 			this.map.setMaxZoom(19);
 			let base = null;
@@ -300,22 +327,33 @@
 			document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', footer) : footer();
 		}
 
+		toggleSide(open, save = true) {
+			this.root.classList.toggle('bb-closed', !open);
+			this.openSide.hidden = open;
+			if (save) try { localStorage.setItem('bbmap.side', open ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		get mode() { return this.currentMode; }
+
+		set mode(value) {
+			this.currentMode = value;
+			if (value === 'view') this.tools?.querySelectorAll?.('[aria-pressed=true]').forEach((node) => node.setAttribute('aria-pressed', 'false'));
+		}
+
 		/* Recolhe a faixa do título e traz para o mapa os botões que ficam nela. */
 		moveHeader() {
 			const header = document.querySelector('.header-title')?.closest('header');
 			if (!header) return;
 			const full = header.querySelector('button.layout-mode'), menu = header.querySelector('#sidebar-button-toggle');
-			const corner = el('div', {class: 'bb-corner'});
-			if (full) corner.append(full);
+			if (full) this.corner.append(full);
 			if (menu) {
-				corner.append(menu);
+				this.corner.append(menu);
 				// Só faz falta quando o menu do Zabbix está no modo escondido.
 				const sidebar = document.querySelector('aside.sidebar');
 				const update = () => { menu.hidden = !sidebar?.classList.contains('is-hidden'); };
 				update();
 				if (sidebar) new MutationObserver(update).observe(sidebar, {attributes: true, attributeFilter: ['class']});
 			}
-			this.canvas.parentElement.append(corner);
 			header.classList.add('bb-header');
 		}
 
@@ -758,7 +796,23 @@
 
 		/* ----- lista ----- */
 
+		renderSummary() {
+			const count = {};
+			let total = 0;
+			for (const [id, object] of this.objects) {
+				if (object.type !== LINE) continue;
+				total++;
+				const state = this.stateOf(id);
+				if (state) count[state] = (count[state] || 0) + 1;
+			}
+			const names = {down: ['caída', 'caídas'], high: ['em alerta', 'em alerta'], ok: ['no ar', 'no ar'], unknown: ['sem dado', 'sem dado']};
+			const parts = Object.entries(names).filter(([state]) => count[state]).map(([state, [one, many]]) =>
+				el('span', {}, el('i', {style: 'background:' + STATES[state].color}), `${count[state]} ${count[state] === 1 ? one : many}`));
+			this.summary.replaceChildren(...(parts.length ? parts : [total ? plural(total, 'rota', 'rotas') : 'Nenhuma rota']));
+		}
+
 		renderTree() {
+			this.renderSummary();
 			const scroll = this.tree.scrollTop;
 			const nodes = [];
 			for (const layer of this.layers) {
@@ -973,11 +1027,11 @@
 
 		drawHandles() {
 			const {object, handles, line} = this.geomEdit;
-			const icon = (cls) => L.divIcon({className: 'bb-handle ' + cls, iconSize: [14, 14]});
+			const handle = (cls) => L.divIcon({className: 'bb-handle ' + cls, iconSize: [14, 14]});
 			handles.clearLayers();
 
 			if (object.type === POINT) {
-				L.marker(object.geom, {icon: icon('bb-main'), draggable: true}).addTo(handles)
+				L.marker(object.geom, {icon: handle('bb-main'), draggable: true}).addTo(handles)
 					.on('dragend', (e) => { const p = e.target.getLatLng(); object.geom = [p.lat, p.lng]; });
 				this.setBar('Arraste o ponto para mudar o lugar.');
 				return;
@@ -997,7 +1051,7 @@
 			this.setBar('Arraste os pontos. Os círculos menores criam um ponto novo; o botão direito apaga.');
 			for (const [p, i] of visible) {
 				const part = object.geom[p];
-				L.marker(part[i], {icon: icon('bb-main'), draggable: true, zIndexOffset: 100}).addTo(handles)
+				L.marker(part[i], {icon: handle('bb-main'), draggable: true, zIndexOffset: 100}).addTo(handles)
 					.on('drag', (e) => { const at = e.target.getLatLng(); part[i] = [at.lat, at.lng]; redraw(); })
 					.on('dragend', (e) => { const at = this.snap(e.target.getLatLng()); part[i] = [at.lat, at.lng]; redraw(); this.drawHandles(); })
 					.on('contextmenu', () => {
@@ -1009,7 +1063,7 @@
 					});
 				if (i + 1 < part.length) {
 					let added = false;
-					L.marker([(part[i][0] + part[i + 1][0]) / 2, (part[i][1] + part[i + 1][1]) / 2], {icon: icon('bb-mid'), draggable: true}).addTo(handles)
+					L.marker([(part[i][0] + part[i + 1][0]) / 2, (part[i][1] + part[i + 1][1]) / 2], {icon: handle('bb-mid'), draggable: true}).addTo(handles)
 						.on('drag', (e) => {
 							const at = e.target.getLatLng();
 							if (!added) { part.splice(i + 1, 0, [at.lat, at.lng]); added = true; }
