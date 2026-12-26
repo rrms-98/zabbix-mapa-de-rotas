@@ -15,7 +15,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Tour pelos enlaces:** passa sozinho por cada rota com porta vinculada, com o painel e o gráfico abertos. O tempo por enlace é configurável, de 5 segundos a 2 minutos, em cada navegador. Pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
 - **Localiza rompimentos:** digite a distância medida no OTDR e o módulo mostra o ponto na rota, com coordenadas e link para o Google Maps. Conta a sobra de cabo quando o comprimento da fibra é informado.
 - **Avisa quando o sinal piora:** guarda a potência RX normal de cada porta e deixa a rota amarela quando ela cai, por exemplo, 3 dB. O painel mostra a potência em gráfico de até 30 dias.
-- **Serviços (L2VC, L3VPN e transportes):** arcos por cima das rotas, com o número do serviço, porta vinculada, tráfego, estado e histórico. Dá para ligar e desligar todos, um tipo ou um só.
+- **Serviços (L2VC, L3VPN e transportes):** arcos por cima das rotas, com o número do serviço, porta vinculada, tráfego, estado e histórico. Dá para ligar e desligar todos, um tipo ou um só. No L2VC, o VC ID é sugerido pelas VLANs dos hosts.
 - **Tráfego no mapa:** escreve em cada rota e serviço a porta e quanto está passando.
 - **Enlaces protegidos (LAG):** junta as rotas por onde uma entrega passa e diz se ela continua no ar quando uma cai. Avisa quando a capacidade que sobra não basta, quando os caminhos passam juntos pelo mesmo trecho e quando uma porta parece fora do LAG.
 - **Relatório de quedas:** disponibilidade, número de quedas e tempo fora de cada rota em 7, 30 ou 90 dias, com planilha. Usa o histórico e os alertas de link que o Zabbix já guarda.
@@ -55,7 +55,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.29 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
+- **Zabbix 7.0 ou mais novo.** A versão 1.30 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 

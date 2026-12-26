@@ -1914,9 +1914,56 @@
 			const name = el('input', {type: 'text', value: object.name, maxLength: 255, placeholder: 'Ex.: Cliente, Sede x POP Norte'});
 			const code = el('input', {type: 'text', value: object.info.code || '', maxLength: 60});
 			const descr = el('textarea', {value: object.descr, rows: 2, maxLength: 4000});
-			const codeField = this.field('', code), colorBox = el('div'), list = el('div'), folds = this.foldList(list), more = button('+ Outro local', () => { sites.push({at: null, name: '', link: {}}); draw(); }, 'btn-link');
+			const vlans = el('div', {class: 'bb-results bb-vlans'}), codeField = el('div', {class: 'bb-code-field'}, this.field('', code), vlans), colorBox = el('div'), list = el('div'), folds = this.foldList(list), more = button('+ Outro local', () => { sites.push({at: null, name: '', link: {}}); draw(); }, 'btn-link');
 			this.shapes.get(object.objectid)?.remove();
 			const layer = L.layerGroup().addTo(this.map);
+
+			/* VC ID e VLAN andam juntos: a porta escolhida sugere o número, e o número escolhido marca a porta nas pontas. */
+			const guess = {value: '', site: null};
+			const fromPort = (site, port) => {
+				const vlan = kind === 'l2vc' && port ? BbService.vlanOf(port) : null, mine = guess.site === site && code.value === guess.value;
+				if (!vlan || code.value.trim() && !mine) return;
+				const before = guess.value;
+				Object.assign(guess, {value: vlan, site});
+				code.value = vlan;
+				// A outra ponta acompanha se estava na VLAN de antes.
+				for (const other of used()) if (other !== site) matchPort(other, !!before && portVlan(other) === before);
+			};
+			const portVlan = ({picker, link: {a: end}}) => BbService.vlanOf(picker?.ports?.find(({port}) => port === end?.port) || {});
+			const matchPort = (site, force = false) => {
+				const {picker, link: {a: end}} = site, vlan = code.value.trim();
+				if (kind !== 'l2vc' || !vlan || !picker?.ports || !end) return;
+				// Porta física escolhida à mão continua como está.
+				if (end.keys && !(force && portVlan(site) !== null)) return;
+				const port = picker.ports.find((one) => BbService.vlanOf(one) === vlan);
+				if (port && port.port !== end.port) picker.choose(port);
+			};
+			const showVlans = () => {
+				if (kind !== 'l2vc') { vlans.replaceChildren(); return; }
+				const found = new Map(), hosts = used().filter(({picker}) => picker?.ports);
+				for (const site of hosts) for (const port of site.picker.ports) {
+					const vlan = BbService.vlanOf(port);
+					if (!vlan) continue;
+					const row = found.get(vlan) || {vlan, sites: new Set(), note: ''};
+					row.sites.add(site);
+					row.note ||= portLabel(port.label).match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
+					found.set(vlan, row);
+				}
+				const typed = code.value.trim() === guess.value ? '' : code.value.trim().toLowerCase();
+				const rows = [...found.values()].filter(({vlan, note}) => (vlan + ' ' + note.toLowerCase()).includes(typed)).sort((a, b) => b.sites.size - a.sites.size || a.vlan - b.vlan);
+				vlans.replaceChildren(...rows.slice(0, 100).map(({vlan, sites, note}) => button(el('span', {}, el('b', {}, vlan), el('span', {class: 'bb-muted'},
+					[sites.size > 1 ? 'nas duas pontas' : 'só em ' + [...sites][0].link.a.host_name, note].filter(Boolean).join(' · '))), () => {
+					code.value = vlan;
+					Object.assign(guess, {value: vlan, site: null});
+					vlans.replaceChildren();
+					for (const site of used()) matchPort(site, true);
+				}, 'bb-result')));
+				if (!rows.length && !typed) vlans.append(el('div', {class: 'bb-note'}, hosts.length ? 'Nenhuma VLAN monitorada nestes hosts.' : 'Escolha os hosts abaixo para ver as VLANs deles.'));
+			};
+			code.addEventListener('focus', showVlans);
+			code.addEventListener('input', showVlans);
+			code.addEventListener('keydown', (e) => { if (e.key === 'Escape') vlans.replaceChildren(); });
+			codeField.addEventListener('focusout', (e) => { if (!codeField.contains(e.relatedTarget)) vlans.replaceChildren(); });
 
 			const lines = () => {
 				layer.arcs?.forEach((line) => line.remove());
@@ -1942,7 +1989,7 @@
 				return [+p.lat.toFixed(6), +p.lng.toFixed(6)];
 			};
 			const draw = () => {
-				codeField.firstChild.textContent = KINDS[kind].code;
+				codeField.querySelector('span').textContent = KINDS[kind].code;
 				code.placeholder = KINDS[kind].hint;
 				const palette = BbUi.palette({label: 'Cor no mapa', value: color, colors: {'#a855f7': 'Roxo', '#f08a24': 'Laranja', '#12a594': 'Turquesa', '#2774a4': 'Azul', '#c2185b': 'Magenta', '#64748b': 'Cinza'}, onchange: (value) => { color = value ?? palette.value; markers(); }});
 				colorBox.replaceChildren(this.field('Cor no mapa', palette));
@@ -1968,7 +2015,9 @@
 						site.note();
 					};
 					site.host = site.link.a?.hostid;
-					const picker = this.endPicker(site.link, 'a', true, change, false, label(i));
+					const picker = site.picker = this.endPicker(site.link, 'a', true, change, false, label(i));
+					picker.onport = (port) => fromPort(site, port);
+					picker.onports = () => matchPort(site);
 					change();
 					return folds.add(site, () => label(i), () => this.endText(site.link.a) || site.name.trim(), picker, own, where, kind === 'vpn' && i > 0 && sites.length > 2 && button('Remover local', () => { sites.splice(i, 1); draw(); }, 'btn-link'));
 				}));
@@ -2022,6 +2071,7 @@
 					BbUi.choices({label: 'Tipo', kind: 'segments', value: kind, options: Object.fromEntries(Object.entries(KINDS).map(([key, {label}]) => [key, label])), onchange: (value) => {
 						if (color === KINDS[kind].color) color = KINDS[value].color;
 						kind = value;
+						vlans.replaceChildren();
 						draw();
 					}}),
 					el('div', {class: 'bb-pair'}, this.field('Nome', name), codeField),
@@ -2571,6 +2621,12 @@
 						}
 					};
 					drawSignal();
+					if (link[side] !== end) return;
+					box.ports = ports;
+					box.choose = (port) => {
+						select.value = String(ports.indexOf(port));
+						select.dispatchEvent(new Event('change', {bubbles: true}));
+					};
 					select.addEventListener('change', () => {
 						if (select.value === 'old') return;
 						const port = ports[select.value];
@@ -2582,13 +2638,16 @@
 						}
 						else { delete end.port; delete end.keys; }
 						drawSignal();
+						box.onport?.(port);
 					});
+					box.onports?.();
 				}
 				catch (e) { this.message(e.message, true); }
 			};
 
 			const draw = () => {
 				const end = link[side], other = link[side === 'a' ? 'b' : 'a'];
+				box.ports = null;
 				if (!end) {
 					// O segundo lado é opcional: vira um botão, e só depois que o primeiro foi escolhido.
 					if (with_port && other) box.replaceChildren(button(`+ Adicionar lado ${side.toUpperCase()}`, () => pickHost(draw), 'btn-link'));

@@ -74,5 +74,14 @@
 	};
 	const flow = (end) => end?.bps && (end.bps.in !== undefined || end.bps.out !== undefined) && end.state !== 'unknown' ? `↓${short(end.bps.in)} ↑${short(end.bps.out)}` : '';
 
-	window.BbService = {KINDS, arc, fan, spots, place, flow};
+	/* VLAN de uma porta: Vlanif1042, Vlan-interface10 ou subinterface 100GE0/0/1.310. A descrição não conta: pode citar outra. */
+	const vlanOf = ({port, label}) => {
+		for (const text of [String(port ?? ''), String(label ?? '').split('(')[0]]) {
+			const found = text.match(/\bvlan(?:if|-?interface)?[\s-]*(\d{1,4})\b/i) || text.match(/[a-z][a-z-]*\d+(?:\/\d+)*\.(\d{1,4})\s*$/i);
+			if (found && +found[1] >= 1 && +found[1] <= 4094) return String(+found[1]);
+		}
+		return null;
+	};
+
+	window.BbService = {vlanOf, KINDS, arc, fan, spots, place, flow};
 })();

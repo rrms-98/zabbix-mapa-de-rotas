@@ -434,3 +434,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-lag-head + .bb-routes-head { margin-top: 4px; }
 #bbmap .bb-routes-head .bb-count { margin-right: 31px; }
 #bbmap .bb-routes-head ~ .bb-layer { padding-left: 12px; }
+.bb-vlans .bb-result b { display: inline-block; min-width: 42px; margin-right: 8px; }
+/* Flutua: ao fechar, o formulário não anda e o clique não se perde. */
+.bb-code-field { position: relative; }
+.bb-code-field .bb-vlans:not(:empty) { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; background: var(--bb-bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
