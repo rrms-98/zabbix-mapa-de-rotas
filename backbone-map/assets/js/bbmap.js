@@ -1111,10 +1111,10 @@
 			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
 			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
 				.map((problem) => problem.name.replace(/\s*\(\s*\)/g, '')))];
-			return el('div', {class: 'bb-tip'},
-				el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name),
-					state && el('span', {class: 'bb-chip', style: `--chip: ${state.color}`}, state.label)),
-				facts && el('div', {class: 'bb-muted'}, facts),
+			return el('div', {class: 'bb-tip' + (links.length ? ' bb-tip-route' : '')},
+				el('div', {class: 'bb-tip-top', style: state ? `--chip: ${state.color}` : ''},
+					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), state && el('span', {class: 'bb-chip'}, state.label)),
+					facts && el('div', {class: 'bb-muted'}, facts)),
 				links.slice(0, 2),
 				links.length > 2 && el('div', {class: 'bb-tip-part bb-muted'}, `Mais ${plural(links.length - 2, 'vínculo', 'vínculos')}. Clique para ver.`),
 				object.hostid && el('div', {class: 'bb-tip-part'}, object.host_name || 'Host sem acesso'),
@@ -1128,22 +1128,48 @@
 			const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
 			const sides = ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'));
 			const from = sides.find((side) => status?.[side]?.in || status?.[side]?.out), end = status?.[from];
-			const flow = (arrow, label, value) => el('div', {}, el('span', {class: 'bb-muted'}, `${arrow} ${label}`), el('b', {}, value || '–'));
+			const flow = (role, label) => {
+				const chart = BbSpark.node();
+				return {chart, node: el('div', {class: 'bb-flow-' + role}, el('span', {class: 'bb-muted'}, label), el('b', {}, end[role] || '–'), chart)};
+			};
+			const flows = end && {in: flow('in', '↓ Download'), out: flow('out', '↑ Upload')};
+			if (flows && (end.itemids?.in || end.itemids?.out)) this.drawSparks(flows, end.itemids);
+			const states = sides.map((side) => status?.[side]?.state || 'unknown');
+			const state = ['down', 'high', 'unknown', 'ok'].find((name) => states.includes(name));
+
 			return el('div', {class: 'bb-tip-part'},
-				sides.map((side) => {
+				end && el('div', {class: 'bb-tip-flow'}, flows.in.node, flows.out.node),
+				end?.util !== undefined && this.useBar(end),
+				el('div', {class: 'bb-tip-ends' + (state === 'down' ? ' bb-tip-cut' : ''), style: '--rail:' + STATES[state].color}, sides.map((side) => {
 					const now = status?.[side], age = now?.state === 'unknown' && now.age ? Math.round(now.age / 60) : 0;
 					const light = [['RX', now?.rx], ['TX', now?.tx]].filter(([, value]) => value);
 					return el('div', {class: 'bb-tip-end'},
 						el('i', {style: 'background:' + (STATES[now?.state] || STATES.unknown).color}),
-						el('span', {}, link[side].host_name || 'Host sem acesso'),
-						link[side].port && el('span', {class: 'bb-muted'}, portName(link[side], now)),
-						light.length > 0 && el('div', {class: 'bb-tip-light'}, light.map(([name, value]) => el('span', {}, el('small', {}, name), ' ' + value))),
-						now?.rx_loss !== undefined && el('div', {class: 'bb-tip-light bb-loss'}, `Sinal ${now.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal`),
-						age > 0 && el('div', {class: 'bb-tip-light bb-muted'}, `Último dado há ${age < 120 ? age + ' min' : age < 2880 ? Math.round(age / 60) + ' h' : Math.round(age / 1440) + ' dias'}`));
-				}),
-				end && el('div', {class: 'bb-tip-flow'}, flow('↓', 'Entrada', end.in), flow('↑', 'Saída', end.out)),
-				end?.util !== undefined && this.useBar(end),
+						el('b', {}, link[side].host_name || 'Host sem acesso'),
+						el('div', {class: 'bb-tip-light'},
+							link[side].port && el('span', {class: 'bb-muted'}, portName(link[side], now)),
+							light.map(([name, value]) => el('span', {}, el('small', {}, name), ' ' + value))),
+						now?.rx_loss !== undefined && el('div', {class: 'bb-loss'}, `Sinal ${now.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal`),
+						age > 0 && el('div', {class: 'bb-muted'}, `Último dado há ${age < 120 ? age + ' min' : age < 2880 ? Math.round(age / 60) + ' h' : Math.round(age / 1440) + ' dias'}`));
+				})),
 				end && sides.length > 1 && el('div', {class: 'bb-muted bb-tip-from'}, `Tráfego visto de ${link[from].host_name || 'um dos lados'}`));
+		}
+
+		/* Miniaturas das últimas 6 horas. Só busca se o mouse parar na rota, e guarda por um minuto. */
+		drawSparks(flows, {in: input, out: output}) {
+			const ids = Object.fromEntries(Object.entries({in: input, out: output}).filter(([, id]) => id)), key = JSON.stringify(ids);
+			this.sparks ??= new Map();
+			const draw = (data) => { for (const role of ['in', 'out']) BbSpark.draw(flows[role].chart, data[role], data.from, data.to); };
+			const saved = this.sparks.get(key);
+			if (saved?.data) draw(saved.data);
+			if (saved && Date.now() - saved.time < 60000) { if (!saved.data) saved.wait.then((data) => data && draw(data)); return; }
+			setTimeout(() => {
+				if (!flows.in.chart.isConnected) return;
+				// Sem miniatura o cartão continua completo: não vale interromper com um erro.
+				const next = {time: Date.now(), data: saved?.data, wait: this.request('bbmap.history', {...ids, hours: 6}).catch(() => null)};
+				this.sparks.set(key, next);
+				next.wait.then((data) => { if (data) { next.data = data; draw(data); } });
+			}, 180);
 		}
 
 		fit(ids) {

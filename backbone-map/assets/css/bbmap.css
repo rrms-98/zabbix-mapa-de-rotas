@@ -220,23 +220,38 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-card-tip { padding: 0; background: var(--bb-bg); color: var(--bb-text); border: 1px solid var(--bb-line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); white-space: normal; font: inherit; }
 #bbmap .bb-card-tip::before { display: none; }
 .bb-cross .bb-card-tip { display: none; }
-.bb-tip { box-sizing: border-box; width: max-content; min-width: 200px; max-width: 290px; padding: 12px 14px; line-height: 18px; }
+.bb-tip { box-sizing: border-box; width: max-content; min-width: 200px; max-width: 306px; padding-bottom: 12px; line-height: 18px; }
+.bb-tip-route { width: 306px; }
+.bb-tip-top { padding: 11px 14px 10px; border-radius: 9px 9px 0 0; background: linear-gradient(100deg, color-mix(in srgb, var(--chip, transparent) 5%, transparent), color-mix(in srgb, var(--chip, transparent) 24%, transparent)); }
+.bb-tip-top .bb-chip { background: var(--bb-bg); }
 .bb-tip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.bb-tip-head strong { font-size: 14px; overflow-wrap: anywhere; }
+.bb-tip-head strong { font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
 .bb-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 9px; background: color-mix(in srgb, var(--chip) 20%, transparent); white-space: nowrap; }
 .bb-chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--chip); }
-.bb-tip-part { margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--bb-line); overflow-wrap: anywhere; }
-.bb-tip-end { display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 0 8px; }
-.bb-tip-end + .bb-tip-end { margin-top: 6px; }
-.bb-tip-end i { width: 8px; height: 8px; border-radius: 50%; }
-.bb-tip-light { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; }
+.bb-tip-part { margin: 12px 14px 0; overflow-wrap: anywhere; }
+.bb-tip-part + .bb-tip-part { padding-top: 12px; border-top: 1px solid var(--bb-line); }
+.bb-tip-flow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bb-tip-flow > div { min-width: 0; border-radius: 10px; overflow: hidden; background: linear-gradient(160deg, color-mix(in srgb, var(--flow) 18%, transparent), color-mix(in srgb, var(--flow) 5%, transparent)); }
+.bb-tip-flow span, .bb-tip-flow b { display: block; padding: 0 10px; white-space: nowrap; }
+.bb-tip-flow span { padding-top: 7px; }
+.bb-tip-flow b { font-size: 17px; line-height: 23px; font-variant-numeric: tabular-nums; }
+.bb-spark { display: block; width: 100%; height: 30px; }
+.bb-spark-area { fill: var(--flow); opacity: .22; }
+.bb-spark-line { fill: none; stroke: var(--flow); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.bb-tip .bb-tip-use { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; font-size: 11px; }
+.bb-tip .bb-tip-bar { margin: 0; }
+.bb-tip-ends { display: grid; gap: 10px; margin-top: 12px; }
+.bb-tip-end { position: relative; padding-left: 22px; }
+.bb-tip-end > i { position: absolute; z-index: 1; left: 1px; top: 4px; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 3px var(--bb-bg); }
+.bb-tip-end:not(:last-child)::before { content: ''; position: absolute; left: 4px; top: 9px; bottom: -19px; border-left: 4px solid var(--rail); opacity: .45; }
+.bb-tip-cut .bb-tip-end::before { border-left-style: dotted; opacity: 1; }
+.bb-tip-end > b { display: block; }
+.bb-tip-light { display: flex; flex-wrap: wrap; gap: 0 12px; font-variant-numeric: tabular-nums; }
 .bb-tip-light small { color: var(--bb-muted); }
-.bb-tip-flow { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
-.bb-tip-flow b { display: block; font-size: 15px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bb-tip-use { margin-top: 8px; }
 .bb-tip-bar { height: 6px; margin-bottom: 4px; border-radius: 3px; background: var(--bb-line); overflow: hidden; }
 .bb-tip-bar i { display: block; height: 100%; border-radius: 3px; }
-.bb-tip-from { margin-top: 4px; }
+.bb-tip-from { margin-top: 10px; font-size: 11px; line-height: 15px; }
 .bb-tip-alerts { list-style: none; }
 .bb-tip-alerts li { position: relative; padding-left: 16px; }
 .bb-tip-alerts li::before { content: ''; position: absolute; left: 0; top: 5px; width: 8px; height: 8px; border-radius: 2px; background: #e02f2f; transform: rotate(45deg) scale(.85); }
