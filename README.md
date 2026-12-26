@@ -138,3 +138,15 @@ Ruas, claro e escuro usam o provedor configurado no Zabbix (OpenStreetMap por pa
 ## Licença
 
 [AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela. As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt).
+
+## Apoie o projeto
+
+O módulo é gratuito. Se ele te ajudou e você quiser pagar um café, o Pix é de valor livre:
+
+<img src="docs/pix-gorjeta.png" alt="QR code do Pix para apoiar o projeto" width="320">
+
+Pix Copia e Cola:
+
+```
+00020126580014br.gov.bcb.pix013627e99853-c2d7-46cd-b004-d3ea2b9dbad75204000053039865802BR5913MAPA DE ROTAS6006BRASIL62070503***6304E888
+```
