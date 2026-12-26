@@ -17,6 +17,24 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
 - **Tela cheia** para NOC, com painel de rotas que recolhe.
 
+## Telas
+
+**Painel da rota,** com gráfico de download e upload, uso e potência óptica de cada ponta:
+
+![Mapa com o painel da rota aberto](docs/painel-da-rota.png)
+
+**Cartão ao passar o mouse** na rota:
+
+![Cartão com estado, portas, potência e tráfego da rota](docs/cartao-ao-passar-o-mouse.png)
+
+**Edição da rota:** ajuste do traçado e vínculo com as portas dos dois lados:
+
+![Rota em edição, com os pontos do traçado e as portas vinculadas](docs/editar-rota.png)
+
+**Sons 8-bit** para queda, volta e uso alto:
+
+![Painel de configuração dos sons](docs/sons.png)
+
 ## Cores da rota
 
 | Cor | Significado |
