@@ -39,6 +39,18 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ![Rota em edição, com os pontos do traçado e as portas vinculadas](docs/editar-rota.png)
 
+**Serviços** L2VC e VPLS desenhados por cima das rotas:
+
+![Mapa com os arcos dos serviços e o número de cada um](docs/servicos.png)
+
+**Rompimento:** a distância medida no OTDR vira um ponto no mapa:
+
+![Rota com o ponto aproximado do rompimento marcado](docs/rompimento.png)
+
+**Animação das rotas** no ar e caídas:
+
+![Painel de configuração da animação das rotas](docs/animacao.png)
+
 **Sons 8-bit** para queda, volta e uso alto:
 
 ![Painel de configuração dos sons](docs/sons.png)
