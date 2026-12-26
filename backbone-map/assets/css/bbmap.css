@@ -371,7 +371,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-edit-route .bb-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
 	.bb-edit-route .bb-pair > *, .bb-edit-route .bb-end { min-width: 0; }
 	/* As duas pontas do enlace lado a lado, como na rota. */
-	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) { display: grid; grid-template-columns: 1fr 1fr; }
+	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end:first-child { padding-right: 16px; }
 	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end + .bb-end { margin: 0; padding: 0 0 0 16px; border-top: 0; border-left: 1px solid var(--bb-line); }
 }
@@ -438,3 +438,6 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 /* Flutua: ao fechar, o formulário não anda e o clique não se perde. */
 .bb-code-field { position: relative; }
 .bb-code-field .bb-vlans:not(:empty) { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; background: var(--bb-bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
+.bb-service-sites > .bb-card { min-width: 0; }
+.bb-mesh { margin: 10px 0 14px; }
+.bb-label > .bb-label-flow > b { margin-left: 0; }

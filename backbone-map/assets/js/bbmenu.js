@@ -39,6 +39,7 @@
 		const sync = () => {
 			const option = select.selectedOptions[0];
 			text.replaceChildren(...swatch(option), option ? option.textContent : '');
+			open.title = option ? option.textContent : ''; // nome comprido aparece cortado
 			open.disabled = select.disabled;
 			if (label) open.setAttribute('aria-label', `${label}: ${option ? option.textContent : ''}`);
 		};

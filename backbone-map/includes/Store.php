@@ -136,10 +136,11 @@ class Store {
 
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
 		if (array_key_exists('kind', $info)) {
-			if (!in_array($info['kind'], ['l2vc', 'vpn', 'trans'], true)) {
+			if (!in_array($info['kind'], ['l2vc', 'vpls', 'vpn', 'trans'], true)) {
 				throw new Exception('Tipo de serviço inválido.');
 			}
 			$result['kind'] = $info['kind'];
+			$result['mesh'] = !empty($info['mesh']);
 			$result['code'] = self::text($info['code'] ?? '', 60);
 			$result['sites'] = array_map(static fn($site): string => self::text($site, 255),
 				array_slice(array_values((array) ($info['sites'] ?? [])), 0, self::MAX_SITES + 1)

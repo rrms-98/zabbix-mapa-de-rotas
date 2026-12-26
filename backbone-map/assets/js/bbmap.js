@@ -1217,7 +1217,9 @@
 			if (object.type === POINT) return L.circleMarker(object.geom, {radius: 6});
 			if (object.type === SERVICE) {
 				const arcs = this.arcsOf(object);
-				this.labelSpots.set(object.objectid, arcs.map((arc) => BbService.spots([arc])));
+				const spots = arcs.map((arc) => BbService.spots([arc]));
+				if (BbService.isMesh(object)) spots.center = [arcs[0][0], ...spots.flatMap((list) => list.slice(-4))];
+				this.labelSpots.set(object.objectid, spots);
 				return L.featureGroup(arcs.map((arc) => L.polyline(arc)));
 			}
 			return object.type === LINE ? L.polyline(object.geom) : L.polygon(object.geom.map((ring) => [ring]));
@@ -1706,7 +1708,7 @@
 			if (focus?.isConnected) focus.focus({preventScroll: true});
 		}
 
-		/* ----- serviços (L2VC, L3VPN, transporte) ----- */
+		/* ----- serviços (L2VC, VPLS, L3VPN, transporte) ----- */
 
 		get services() {
 			return [...this.objects.values()].filter(({type}) => type === SERVICE)
@@ -1736,17 +1738,20 @@
 			this.drawLabels();
 		}
 
-		arcsOf({objectid, geom}) {
+		arcsOf(object) {
+			const {objectid, geom} = object;
+			if (BbService.isMesh(object)) return BbService.star(this.map, [geom[0][0], ...geom.map(([, at]) => at)]).arcs;
 			return geom.map(([a, b], i) => BbService.arc(this.map, a, b, ...(this.fan.get(`${objectid}/${i}`) || [])));
 		}
 
 		/* Estado de cada arco e do serviço todo. Num L3VPN, um local fora não é o serviço fora. */
 		serviceNow(object) {
 			const links = this.status[object.objectid]?.links || [], linked = object.links.some((link) => link.a || link.b);
-			const hub = links[0]?.a?.state === 'down';
-			const down = object.geom.map((arc, i) => hub || links[i]?.b?.state === 'down'), count = down.filter(Boolean).length;
+			const mesh = BbService.isMesh(object), hub = links[0]?.a?.state === 'down';
+			// Sem principal, cada local cai sozinho. Com menos de dois no ar não sobra com quem falar.
+			const down = mesh ? [hub, ...object.geom.map((arc, i) => links[i]?.b?.state === 'down')] : object.geom.map((arc, i) => hub || links[i]?.b?.state === 'down'), count = down.filter(Boolean).length;
 			if (!linked) return {down, linked, label: '', color: object.color};
-			if (count && count < down.length) return {down, linked, label: `${count} de ${down.length} fora`, color: '#e8710a'};
+			if (count && count < down.length - (mesh ? 1 : 0)) return {down, linked, label: `${count} de ${down.length} fora`, color: '#e8710a'};
 			const state = count ? 'down' : this.stateOf(object.objectid) || 'unknown';
 			return {down, linked, label: state === 'down' ? 'Fora do ar' : STATES[state].label, color: STATES[state].color};
 		}
@@ -1766,7 +1771,7 @@
 			const add = (id, spots, text, flow, color, cls) => {
 				const at = BbService.place(this.map, spots, (text.length + flow.length) * 6.6 + (text && flow ? 26 : 20), taken);
 				if (!at) return;
-				const mark = L.marker(at, {keyboard: false, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: cls, style: `--label: ${color}`}, text, flow && el('b', {}, flow))}), riseOnHover: true});
+				const mark = L.marker(at, {keyboard: false, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: cls + (text ? '' : ' bb-label-flow'), style: `--label: ${color}`}, text, flow && el('b', {}, flow))}), riseOnHover: true});
 				mark.on('click', () => this.onObjectClick(id));
 				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => this.tooltip(id)));
 				this.labels.addLayer(mark);
@@ -1774,7 +1779,17 @@
 			const shown = [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object && !this.dimmed(object.objectid));
 			for (const object of shown.filter(({type, objectid}) => type === SERVICE && (!chosen || objectid === chosen))) {
 				const {down} = this.serviceNow(object), links = this.status[object.objectid]?.links || [];
-				this.labelSpots.get(object.objectid).forEach((spots, i) => {
+				const spots = this.labelSpots.get(object.objectid);
+				if (spots.center) {
+					const now = this.serviceNow(object);
+					add(object.objectid, spots.center, (object.info.code || object.name).slice(0, 24), '', now.down.some(Boolean) ? now.color : object.color, 'bb-label-service');
+					if (this.trafficOn) spots.forEach((list, i) => {
+						const flow = BbService.flow(i ? links[i - 1]?.b : links[0]?.a);
+						if (flow) add(object.objectid, list, '', flow, down[i] ? STATES.down.color : object.color, 'bb-label-service');
+					});
+					continue;
+				}
+				spots.forEach((spots, i) => {
 					const flow = this.trafficOn ? (links.length === 1 && BbService.flow(links[0].a)) || BbService.flow(links[i]?.b) : '';
 					add(object.objectid, spots, (object.info.code || object.name).slice(0, 24), flow, down[i] ? STATES.down.color : object.color, 'bb-label-service');
 				});
@@ -1807,7 +1822,7 @@
 			const flip = (key) => (shown) => { shown.off.has(key) ? shown.off.delete(key) : shown.off.add(key); };
 			const nodes = [el('div', {class: 'bb-layer bb-lag-head'},
 				all.length > 0 && check(on, 'todos os serviços', (shown) => { shown.on = !shown.on; }),
-				all.length ? this.sectionName('services', 'Serviços (L2VC, L3VPN)') : el('span', {class: 'bb-name bb-muted'}, 'Serviços (L2VC, L3VPN)'),
+				all.length ? this.sectionName('services', 'Serviços (L2VC, VPLS, L3VPN)') : el('span', {class: 'bb-name bb-muted'}, 'Serviços (L2VC, VPLS, L3VPN)'),
 				all.length > 0 && el('span', {class: 'bb-count'}, String(all.length)),
 				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo serviço', 'aria-label': 'Novo serviço', onclick: () => this.guard(add) && add()}, '+'))];
 			if (!this.sectionOpen('services')) return nodes;
@@ -1903,25 +1918,25 @@
 			return inventory ? {at: inventory, from: 'pelo inventário do Zabbix'} : null;
 		}
 
-		serviceForm(object = {type: SERVICE, layerid: '0', name: '', grp: '', descr: '', color: BbService.KINDS.l2vc.color, width: 3, geom: [], links: [], info: {kind: 'l2vc', code: '', sites: []}}) {
+		serviceForm(object = {type: SERVICE, layerid: '0', name: '', grp: '', descr: '', color: BbService.KINDS.l2vc.color, width: 3, geom: [], links: [], info: {kind: 'l2vc', code: '', sites: [], mesh: true}}) {
 			this.select(null);
 			this.dismissFocus(false);
 			const KINDS = BbService.KINDS;
-			let kind = kindOf(object), color = object.color;
+			let kind = kindOf(object), color = object.color, mesh = !!object.info.mesh || !KINDS[kindOf(object)].multi;
 			const count = Math.max(2, object.geom.length + 1);
 			const sites = Array.from({length: count}, (none, i) => ({at: (i ? object.geom[i - 1]?.[1] : object.geom[0]?.[0]) || null, name: object.info.sites?.[i] || '', link: {a: i ? object.links[i - 1]?.b : object.links[0]?.a}}));
-			const used = () => kind === 'vpn' ? sites : sites.slice(0, 2);
+			const used = () => KINDS[kind].multi ? sites : sites.slice(0, 2);
 			const name = el('input', {type: 'text', value: object.name, maxLength: 255, placeholder: 'Ex.: Cliente, Sede x POP Norte'});
 			const code = el('input', {type: 'text', value: object.info.code || '', maxLength: 60});
 			const descr = el('textarea', {value: object.descr, rows: 2, maxLength: 4000});
-			const vlans = el('div', {class: 'bb-results bb-vlans'}), codeField = el('div', {class: 'bb-code-field'}, this.field('', code), vlans), colorBox = el('div'), list = el('div'), folds = this.foldList(list), more = button('+ Outro local', () => { sites.push({at: null, name: '', link: {}}); draw(); }, 'btn-link');
+			const vlans = el('div', {class: 'bb-results bb-vlans'}), codeField = el('div', {class: 'bb-code-field'}, this.field('', code), vlans), colorBox = el('div'), list = el('div'), folds = this.foldList(list), meshBox = el('div', {class: 'bb-mesh'}, this.field('Como os locais se falam', BbUi.choices({label: 'Como os locais se falam', kind: 'segments', value: mesh ? 'mesh' : 'hub', options: {mesh: 'Todos entre si', hub: 'Só com o principal'}, onchange: (value) => { mesh = value === 'mesh'; draw(); }}))), more = button('+ Outro local', () => { sites.push({at: null, name: '', link: {}}); draw(); }, 'btn-link');
 			this.shapes.get(object.objectid)?.remove();
 			const layer = L.layerGroup().addTo(this.map);
 
 			/* VC ID e VLAN andam juntos: a porta escolhida sugere o número, e o número escolhido marca a porta nas pontas. */
 			const guess = {value: '', site: null};
 			const fromPort = (site, port) => {
-				const vlan = kind === 'l2vc' && port ? BbService.vlanOf(port) : null, mine = guess.site === site && code.value === guess.value;
+				const vlan = KINDS[kind].vlan && port ? BbService.vlanOf(port) : null, mine = guess.site === site && code.value === guess.value;
 				if (!vlan || code.value.trim() && !mine) return;
 				const before = guess.value;
 				Object.assign(guess, {value: vlan, site});
@@ -1932,14 +1947,14 @@
 			const portVlan = ({picker, link: {a: end}}) => BbService.vlanOf(picker?.ports?.find(({port}) => port === end?.port) || {});
 			const matchPort = (site, force = false) => {
 				const {picker, link: {a: end}} = site, vlan = code.value.trim();
-				if (kind !== 'l2vc' || !vlan || !picker?.ports || !end) return;
+				if (!KINDS[kind].vlan || !vlan || !picker?.ports || !end) return;
 				// Porta física escolhida à mão continua como está.
 				if (end.keys && !(force && portVlan(site) !== null)) return;
 				const port = picker.ports.find((one) => BbService.vlanOf(one) === vlan);
 				if (port && port.port !== end.port) picker.choose(port);
 			};
 			const showVlans = () => {
-				if (kind !== 'l2vc') { vlans.replaceChildren(); return; }
+				if (!KINDS[kind].vlan) { vlans.replaceChildren(); return; }
 				const found = new Map(), hosts = used().filter(({picker}) => picker?.ports);
 				for (const site of hosts) for (const port of site.picker.ports) {
 					const vlan = BbService.vlanOf(port);
@@ -1952,7 +1967,7 @@
 				const typed = code.value.trim() === guess.value ? '' : code.value.trim().toLowerCase();
 				const rows = [...found.values()].filter(({vlan, note}) => (vlan + ' ' + note.toLowerCase()).includes(typed)).sort((a, b) => b.sites.size - a.sites.size || a.vlan - b.vlan);
 				vlans.replaceChildren(...rows.slice(0, 100).map(({vlan, sites, note}) => button(el('span', {}, el('b', {}, vlan), el('span', {class: 'bb-muted'},
-					[sites.size > 1 ? 'nas duas pontas' : 'só em ' + [...sites][0].link.a.host_name, note].filter(Boolean).join(' · '))), () => {
+					[sites.size > 1 ? kind === 'l2vc' ? 'nas duas pontas' : `em ${sites.size} locais` : 'só em ' + [...sites][0].link.a.host_name, note].filter(Boolean).join(' · '))), () => {
 					code.value = vlan;
 					Object.assign(guess, {value: vlan, site: null});
 					vlans.replaceChildren();
@@ -1967,15 +1982,15 @@
 
 			const lines = () => {
 				layer.arcs?.forEach((line) => line.remove());
-				const [hub, ...rest] = used();
-				layer.arcs = rest.filter(({at}) => at && hub.at).map(({at}) => L.polyline(BbService.arc(this.map, hub.at, at), {color, weight: 4, dashArray: KINDS[kind].dash, interactive: false}).addTo(this.map));
+				const [hub, ...rest] = used(), placed = used().filter(({at}) => at).map(({at}) => at);
+				layer.arcs = KINDS[kind].multi && mesh && placed.length > 2 ? BbService.star(this.map, placed).arcs.map((arc) => L.polyline(arc, {color, weight: 4, dashArray: KINDS[kind].dash, interactive: false}).addTo(this.map)) : rest.filter(({at}) => at && hub.at).map(({at}) => L.polyline(BbService.arc(this.map, hub.at, at), {color, weight: 4, dashArray: KINDS[kind].dash, interactive: false}).addTo(this.map));
 			};
-			const label = (i) => kind === 'vpn' ? (i ? `Local ${i + 1}` : 'Local principal') : `Ponta ${'AB'[i]}`;
+			const label = (i) => KINDS[kind].multi ? (i || mesh ? `Local ${i + 1}` : 'Local principal') : `Ponta ${'AB'[i]}`;
 			const markers = () => {
 				layer.clearLayers();
 				used().forEach((site, i) => {
 					if (!site.at) return;
-					const mark = L.marker(site.at, {draggable: true, title: `${label(i)}: arraste para mudar o lugar`, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: 'bb-label-site', style: `--label: ${color}`}, kind === 'vpn' ? String(i + 1) : 'AB'[i])})});
+					const mark = L.marker(site.at, {draggable: true, title: `${label(i)}: arraste para mudar o lugar`, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: 'bb-label-site', style: `--label: ${color}`}, KINDS[kind].multi ? String(i + 1) : 'AB'[i])})});
 					mark.on('drag', () => { const {lat, lng} = mark.getLatLng(); site.at = [+lat.toFixed(6), +lng.toFixed(6)]; lines(); });
 					mark.on('dragend', () => { site.from = 'onde você colocou'; site.note?.(); });
 					layer.addLayer(mark);
@@ -1991,10 +2006,11 @@
 			const draw = () => {
 				codeField.querySelector('span').textContent = KINDS[kind].code;
 				code.placeholder = KINDS[kind].hint;
-				const palette = BbUi.palette({label: 'Cor no mapa', value: color, colors: {'#a855f7': 'Roxo', '#f08a24': 'Laranja', '#12a594': 'Turquesa', '#2774a4': 'Azul', '#c2185b': 'Magenta', '#64748b': 'Cinza'}, onchange: (value) => { color = value ?? palette.value; markers(); }});
+				const palette = BbUi.palette({label: 'Cor no mapa', value: color, colors: {'#a855f7': 'Roxo', '#f08a24': 'Laranja', '#12a594': 'Turquesa', '#2774a4': 'Azul', '#ec4899': 'Rosa', '#64748b': 'Cinza'}, onchange: (value) => { color = value ?? palette.value; markers(); }});
 				colorBox.replaceChildren(this.field('Cor no mapa', palette));
-				more.hidden = kind !== 'vpn' || sites.length > 60;
-				list.className = 'bb-service-sites' + (kind === 'vpn' ? '' : ' bb-sides');
+				meshBox.hidden = !KINDS[kind].multi || sites.length < 3;
+				more.hidden = !KINDS[kind].multi || sites.length > 60;
+				list.className = 'bb-service-sites' + (KINDS[kind].multi ? '' : ' bb-sides');
 				list.replaceChildren(...used().map((site, i) => {
 					const where = el('div', {class: 'bb-muted bb-hint'}), own = el('div');
 					site.note = () => where.replaceChildren(site.at ? `No mapa ${site.from || 'no lugar gravado'}. Arraste o marcador para mudar.` : 'Ainda sem lugar no mapa. ',
@@ -2019,12 +2035,12 @@
 					picker.onport = (port) => fromPort(site, port);
 					picker.onports = () => matchPort(site);
 					change();
-					return folds.add(site, () => label(i), () => this.endText(site.link.a) || site.name.trim(), picker, own, where, kind === 'vpn' && i > 0 && sites.length > 2 && button('Remover local', () => { sites.splice(i, 1); draw(); }, 'btn-link'));
+					return folds.add(site, () => label(i), () => this.endText(site.link.a) || site.name.trim(), picker, own, where, KINDS[kind].multi && (i > 0 || mesh) && sites.length > 2 && button('Remover local', () => { sites.splice(i, 1); draw(); }, 'btn-link'));
 				}));
 				folds.sync();
 				markers();
 			};
-			const values = () => JSON.stringify([kind, color, name.value, code.value, descr.value, used().map(({at, name, link}) => [at, name, link.a])]);
+			const values = () => JSON.stringify([kind, mesh, color, name.value, code.value, descr.value, used().map(({at, name, link}) => [at, name, link.a])]);
 			const close = () => {
 				layer.arcs?.forEach((line) => line.remove());
 				layer.remove();
@@ -2049,7 +2065,7 @@
 					const [hub, ...rest] = all;
 					const {objectids} = await this.edit('save_objects', {objects: [{...object, layerid: '0', name: name.value, descr: descr.value, color, geom: rest.map(({at}) => [hub.at, at]),
 						links: rest.map(({link}, i) => ({...(!i && hub.link.a && {a: hub.link.a}), ...(link.a && {b: link.a})})),
-						info: {kind, code: code.value.trim(), sites: all.map(({link, name: text}) => link.a ? '' : text.trim())}}]});
+						info: {kind, mesh: !!KINDS[kind].multi && mesh, code: code.value.trim(), sites: all.map(({link, name: text}) => link.a ? '' : text.trim())}}]});
 					close();
 					this.showServices((shown) => { shown.on = true; shown.off.delete(kind); shown.off.delete(objectids[0]); });
 					this.open.add('service-' + kind);
@@ -2077,7 +2093,7 @@
 					el('div', {class: 'bb-pair'}, this.field('Nome', name), codeField),
 					el('h5', {}, 'Locais e portas'),
 					el('p', {class: 'bb-muted bb-hint'}, 'Vincule a porta de onde sai o tráfego do serviço: a Vlanif, a subinterface ou a porta do cliente.'),
-					el('div', {class: 'bb-fold-all'}, folds.all), list, more,
+					el('div', {class: 'bb-fold-all'}, folds.all), list, more, meshBox,
 					el('div', {class: 'bb-pair'}, colorBox, this.field('Observações', descr))),
 				el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel))
 			], cancel, fold);
