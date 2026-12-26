@@ -52,7 +52,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.23 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
+- **Zabbix 7.0 ou mais novo.** A versão 1.24 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 
@@ -128,8 +128,10 @@ Ficam no banco do Zabbix, em tabelas próprias: `bbmap_layer`, `bbmap_object` e 
 
 ## Mapas de fundo
 
+"Ruas suave", "Cinza claro" e "Azul noite" vêm do [OpenFreeMap](https://openfreemap.org), gratuito e sem chave. São desenhados no navegador com o [MapLibre](https://maplibre.org), que vem junto com o módulo, então ficam nítidos em qualquer zoom, mas pedem um navegador com WebGL 2 e acesso a `tiles.openfreemap.org`. Se o serviço falhar, o mapa volta sozinho para um dos fundos comuns e tenta de novo a cada 10 minutos.
+
 Ruas, claro e escuro usam o provedor configurado no Zabbix (OpenStreetMap por padrão). O satélite vem da Esri e o relevo do OpenTopoMap. Confira os termos de uso de cada um antes de usar em ambiente comercial.
 
 ## Licença
 
-[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela.
+[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela. As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt).

@@ -12,9 +12,17 @@
 	// Fotos da Esri vão até o zoom 17 no interior; acima disso ela devolve um aviso no lugar da imagem.
 	const esri = (path, attribution) => ({native: 17, attribution, url: `https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`});
 	const SATELLITE = esri('World_Imagery', 'Imagens &copy; Esri, Maxar, Earthstar Geographics');
-	// Sem "tiles", usa o mapa configurado no Zabbix, com ou sem filtro de cor.
+	// Sem "tiles", usa o mapa configurado no Zabbix, com ou sem filtro de cor. "vector" é desenhado no navegador;
+	// se não der, entra o mapa de "backup".
 	const BASES = {
 		streets: {label: 'Ruas', back: '#f2efe9'},
+		soft: {label: 'Ruas suave', back: '#f8f4f0', vector: 'liberty', backup: 'streets'},
+		clean: {label: 'Cinza claro', back: '#f2f3f0', vector: 'positron', backup: 'light'},
+		night: {label: 'Azul noite', back: '#45516e', vector: 'fiord', backup: 'dark', colors: {
+			// O estilo original quase esconde as estradas e as cidades pequenas.
+			highway_major_subtle: 'hsl(222,26%,54%)', highway_major_inner: 'hsl(222,26%,54%)', highway_motorway_subtle: 'hsl(222,32%,62%)', highway_motorway_inner: 'hsl(222,32%,62%)',
+			waterway: 'hsl(205,38%,46%)', place_village: 'hsl(195,28%,72%)', place_suburb: 'hsl(195,28%,72%)'
+		}},
 		light: {label: 'Claro', back: '#f2f2f2', className: 'bb-tiles-light'},
 		dark: {label: 'Escuro', back: '#1b1a18', className: 'bb-tiles-dark'},
 		satellite: {label: 'Satélite', back: '#3b4436', tiles: [SATELLITE]},
@@ -22,6 +30,9 @@
 		topo: {label: 'Relevo', back: '#dfe8cf', tiles: [{native: 17, url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
 			attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'}]}
 	};
+	const VECTOR_BY = '<a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>';
+	const VECTOR_WAIT = 20000; // sem resposta neste tempo, usa o outro mapa
+	const VECTOR_RETRY = 600000;
 	const REFRESH = 30000;
 	const FOCUS_TURN = 15000; // tempo em cada rota quando há mais de uma caída
 	const FOCUS_IDLE = 20000; // não puxa o mapa de quem mexeu nele há menos que isso
@@ -599,14 +610,91 @@
 		/* ----- mapa de fundo ----- */
 
 		setBase(name, save = true) {
-			const {url, max_zoom, attribution} = this.config.tiles;
-			this.baseLayers?.forEach((layer) => layer.remove());
-			this.baseLayers = (BASES[name].tiles || [{url, native: max_zoom, attribution, className: BASES[name].className}]).map((tile) =>
-				L.tileLayer(tile.url, {maxZoom: 19, maxNativeZoom: tile.native, attribution: tile.attribution, className: tile.className || ''}).addTo(this.map));
-			// Mesma cor do mapa por trás dele: sem isso as emendas e o carregamento aparecem como um quadriculado.
-			this.canvas.style.background = BASES[name].back;
+			clearTimeout(this.baseRetry);
+			this.baseTurn = {};
+			if (BASES[name].vector) this.drawVector(name, this.baseTurn);
+			else this.drawTiles(name);
 			this.baseSelect.value = name;
 			if (save) try { localStorage.setItem('bbmap.base', name); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		clearBase(name) {
+			this.baseLayers?.forEach((layer) => layer.remove());
+			this.baseLayers = [];
+			// Mesma cor do mapa por trás dele: sem isso as emendas e o carregamento aparecem como um quadriculado.
+			this.canvas.style.background = BASES[name].back;
+		}
+
+		drawTiles(name) {
+			const {url, max_zoom, attribution} = this.config.tiles;
+			this.clearBase(name);
+			this.baseLayers = (BASES[name].tiles || [{url, native: max_zoom, attribution, className: BASES[name].className}]).map((tile) =>
+				L.tileLayer(tile.url, {maxZoom: 19, maxNativeZoom: tile.native, attribution: tile.attribution, className: tile.className || ''}).addTo(this.map));
+		}
+
+		/* Mapa desenhado no navegador. Qualquer falha cai no mapa parecido do Zabbix, e tenta de novo mais tarde. */
+		async drawVector(name, turn) {
+			const base = BASES[name];
+			const fail = (text, retry = true) => {
+				if (this.baseTurn !== turn) return;
+				this.baseTurn = {};
+				this.drawTiles(base.backup);
+				if (this.baseWarned !== name) this.message(`${text} Usando o mapa "${BASES[base.backup].label}".`, true);
+				this.baseWarned = name;
+				if (retry) this.baseRetry = setTimeout(() => this.setBase(name, false), VECTOR_RETRY);
+			};
+			this.clearBase(name);
+			const probe = document.createElement('canvas').getContext('webgl2');
+			if (!probe) { fail('Este navegador não consegue desenhar este mapa.', false); return; }
+			probe.getExtension('WEBGL_lose_context')?.loseContext();
+
+			let style;
+			try {
+				const stop = new AbortController();
+				let timer;
+				[style] = await Promise.race([
+					Promise.all([
+						fetch(`https://tiles.openfreemap.org/styles/${base.vector}`, {signal: stop.signal}).then((response) => {
+							if (!response.ok) throw new Error('HTTP ' + response.status);
+							return response.json();
+						}),
+						this.loadVector()
+					]),
+					new Promise((resolve, reject) => { timer = setTimeout(() => { stop.abort(); reject(new Error('demorou')); }, VECTOR_WAIT); })
+				]).finally(() => clearTimeout(timer));
+			}
+			catch (e) { fail('O mapa não respondeu.'); return; }
+			if (this.baseTurn !== turn) return;
+
+			for (const layer of style.layers) {
+				const color = base.colors?.[layer.id];
+				if (color) layer.paint[layer.type === 'symbol' ? 'text-color' : 'line-color'] = color;
+				// Os estilos dão preferência ao nome em inglês.
+				const text = layer.layout?.['text-field'];
+				if (text) layer.layout['text-field'] = JSON.parse(JSON.stringify(text).replaceAll('"name_en"', '"name:pt"'));
+			}
+			const layer = L.maplibreGL({style, attributionControl: {customAttribution: VECTOR_BY}, fadeDuration: 0});
+			try { layer.addTo(this.map); }
+			catch (e) {
+				try { layer.remove(); } catch (again) { /* parou antes de ficar pronto */ }
+				fail('Este navegador não consegue desenhar este mapa.', false);
+				return;
+			}
+			this.baseLayers = [layer];
+			const gl = layer.getMaplibreMap();
+			let errors = 0, lost;
+			gl.on('error', () => { if (++errors === 12) fail('O mapa parou de responder.'); });
+			gl.on('data', (e) => { if (e.dataType === 'source' && e.tile) { errors = 0; this.baseWarned = null; } });
+			gl.on('styleimagemissing', ({id}) => { if (!gl.hasImage(id)) gl.addImage(id, {width: 1, height: 1, data: new Uint8Array(4)}); });
+			gl.on('webglcontextlost', () => { lost = setTimeout(() => fail('A placa de vídeo parou de desenhar o mapa.'), 10000); });
+			gl.on('webglcontextrestored', () => clearTimeout(lost));
+		}
+
+		loadVector() {
+			this.vectorReady ??= this.config.vector_js.reduce((before, src) => before.then(() => new Promise((resolve, reject) => {
+				document.head.append(el('script', {src, onload: resolve, onerror: () => reject(new Error(src))}));
+			})), Promise.resolve()).catch((e) => { this.vectorReady = null; throw e; });
+			return this.vectorReady;
 		}
 
 		/* ----- foco na rota caída ----- */

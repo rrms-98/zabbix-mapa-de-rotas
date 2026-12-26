@@ -38,5 +38,10 @@ foreach (['bbanim.js', 'bbsound.js', 'bblanes.js', 'bbmenu.js', 'bbchart.js', 'b
 		->show();
 }
 
+// Só são baixados por quem escolhe um mapa desenhado no navegador.
+$data['config']['vector_js'] = array_map(static fn(string $file): string => $version($assets.'/js/vendor/'.$file),
+	['maplibre-gl.js', 'leaflet-maplibre-gl.js']
+);
+
 (new CScriptTag('new BackboneMap(document.getElementById("bbmap"), '.json_encode($data['config'], JSON_HEX_TAG).');'))
 	->show();
