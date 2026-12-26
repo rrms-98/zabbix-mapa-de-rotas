@@ -178,7 +178,10 @@ class MapStatus extends Base {
 				$newest = max($newest, (int) $values[$itemid]['clock']);
 				$raw[$role] = (float) $values[$itemid]['value'];
 
-				if ($role !== 'status') {
+				if ($role === 'rx' || $role === 'tx') {
+					$result[$role] = number_format($raw[$role], 1, '.', '').' dBm';
+				}
+				elseif ($role !== 'status') {
 					$result[$role] = convertUnits([
 						'value' => $values[$itemid]['value'],
 						'units' => $items[$end['hostid']][$key]['units']

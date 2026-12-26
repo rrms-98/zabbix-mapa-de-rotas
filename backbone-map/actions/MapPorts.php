@@ -126,7 +126,7 @@ class MapPorts extends Base {
 		$text = $key.' '.mb_strtolower($item['name']);
 
 		if (strcasecmp(ltrim($item['units'], '!'), 'dBm') == 0) {
-			if (preg_match('/(limit|limiar|thresh|alarm|warn|min|max)/', $key)) {
+			if (preg_match('/(limit|limiar|thresh|alarm|warn|min|max|[._](low|high)\b)/', $key)) {
 				return null;
 			}
 			if (preg_match('/(\brx|rx\b|rxpower|receb|recep)/', $text)) {
