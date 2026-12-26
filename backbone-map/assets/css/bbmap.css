@@ -375,3 +375,26 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end:first-child { padding-right: 16px; }
 	.bb-edit-route .bb-sides:not(:has(> .bb-end:empty)) > .bb-end + .bb-end { margin: 0; padding: 0 0 0 16px; border-top: 0; border-left: 1px solid var(--bb-line); }
 }
+/* Enlaces protegidos (LAG) */
+.bb-lag-head { margin-bottom: 2px; }
+.bb-lag-head > span.bb-name { flex: 1; padding: 3px 4px; font-weight: normal; }
+#bbmap .bb-lag-head .bb-more { min-width: 26px; font-size: 17px; text-align: center; color: var(--bb-link); }
+#bbmap .bb-lag-item { padding-left: 22px; }
+#bbmap .bb-lag-item + .bb-layer { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--bb-line); }
+/* Dois caminhos entre as mesmas pontas. */
+.bb-item i.bb-lag-icon { box-sizing: border-box; width: 18px; height: 10px; border: 3px solid currentColor; border-radius: 6px; }
+.bb-lag-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bb-lag-line > :first-child { min-width: 0; overflow-wrap: anywhere; font-weight: bold; }
+.bb-lag-line .bb-chip { line-height: 20px; border-radius: 10px; }
+.bb-lag-of { display: grid; gap: 4px; justify-items: start; }
+.bb-lag-of > div { width: 100%; }
+#bbmap .bb-panel .bb-lag-text { margin: 2px 0 10px; font-size: 13px; line-height: 19px; }
+.bb-lag-notes { display: grid; gap: 6px; border-color: var(--bb-warn); color: var(--bb-warn); list-style: none; }
+.bb-panel .bb-lag-notes { margin: 10px 0; padding: 10px 12px; border-radius: 10px; }
+.bb-lag-route { margin-top: 6px; overflow-wrap: anywhere; }
+.bb-lag-load { margin-top: 6px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.bb-lag-member { display: grid; gap: 6px; margin-bottom: 8px; justify-items: start; }
+.bb-lag-member > .bb-menu { width: 100%; }
+.bb-lag-member + .bb-lag-member { padding-top: 8px; border-top: 1px dashed var(--bb-line); }
+#bbmap .bb-edit h5 + .bb-hint { margin: 0 0 10px; }
+.bb-alarm-lag { margin-top: 2px; }

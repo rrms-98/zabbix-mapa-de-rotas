@@ -17,6 +17,7 @@ class Store {
 
 	private const MAX_POINTS = 200000;
 	private const MAX_LINKS = 20;
+	private const MAX_PATHS = 16;
 
 	private const ANIMATION = [
 		'up' => ['none', 'dots', 'arrows', 'dash', 'glow'],
@@ -146,6 +147,133 @@ class Store {
 	}
 
 	/**
+	 * Enlaces protegidos (LAG): a porta agregada, opcional, e os caminhos por onde a entrega passa. Um registro por
+	 * enlace em bbmap_config. O par de portas de um caminho é guardado pela porta, porque a posição dele na rota muda.
+	 */
+	public static function getGroups(): array {
+		$result = [];
+		$cursor = DBselect('SELECT name,value FROM bbmap_config WHERE name LIKE '.zbx_dbstr('lag:%'));
+
+		while ($row = DBfetch($cursor, false)) {
+			$result[substr($row['name'], 4)] = json_decode($row['value'], true);
+		}
+
+		return array_filter($result);
+	}
+
+	/** Pares de portas da rota usados por este trecho do caminho: [posição => par]. Sem par escolhido, usa todos. */
+	public static function memberLinks(array $member, array $links): array {
+		if (!isset($member['pair'])) {
+			return $links;
+		}
+
+		foreach ($links as $index => $link) {
+			foreach ($link as $end) {
+				if ($end['hostid'] == $member['pair']['hostid'] && $end['port'] === $member['pair']['port']) {
+					return [$index => $link];
+				}
+			}
+		}
+
+		return [];
+	}
+
+	public static function saveGroup(?string $groupid, array $group): string {
+		$groups = self::getGroups();
+
+		if ($groupid !== null && !isset($groups[$groupid])) {
+			throw new Exception('Este enlace foi apagado por outra pessoa. Recarregue a página.');
+		}
+
+		$name = self::text($group['name'] ?? '', 255);
+
+		if ($name === '') {
+			throw new Exception('Dê um nome para o enlace.');
+		}
+
+		$paths = [];
+
+		foreach ((array) ($group['paths'] ?? []) as $path) {
+			$members = [];
+
+			foreach ((array) $path as $member) {
+				$route = self::id($member['route'] ?? '');
+				$row = DBfetch(DBselect('SELECT type,links FROM bbmap_object WHERE objectid='.$route), false);
+
+				if (!$row || $row['type'] != self::TYPE_LINE) {
+					throw new Exception('Uma das rotas não existe mais. Recarregue a página.');
+				}
+
+				$clean = ['route' => $route];
+
+				if (isset($member['pair'])) {
+					$link = (json_decode($row['links'], true) ?: [])[(int) $member['pair']] ?? null;
+
+					if ($link === null) {
+						throw new Exception('Escolha de novo as portas de um dos caminhos.');
+					}
+
+					$clean['pair'] = array_intersect_key($link['a'] ?? $link['b'], ['hostid' => true, 'port' => true]);
+				}
+
+				$members[] = $clean;
+			}
+
+			if ($members) {
+				$paths[] = $members;
+			}
+		}
+
+		if (count($paths) < 2 || count($paths) > self::MAX_PATHS || max(array_map('count', $paths)) > self::MAX_LINKS) {
+			throw new Exception('O enlace precisa de 2 a '.self::MAX_PATHS.' caminhos.');
+		}
+
+		$links = self::links([(array) ($group['lag'] ?? [])], [$groupid === null ? [] : $groups[$groupid]['lag']]);
+		$groupid ??= (string) (max([0, ...array_map('intval', array_keys($groups))]) + 1);
+		self::saveConfig('lag:'.$groupid, ['name' => $name, 'lag' => $links[0] ?? [], 'paths' => $paths]);
+
+		return $groupid;
+	}
+
+	public static function deleteGroup(string $groupid): void {
+		self::exec('DELETE FROM bbmap_config WHERE name='.zbx_dbstr('lag:'.self::id($groupid)));
+	}
+
+	/** Troca rotas dentro dos enlaces protegidos, ou tira de lá as apagadas (sem "to"). */
+	public static function moveRoutes(array $objectids, ?string $to = null): void {
+		foreach (self::getGroups() as $groupid => $group) {
+			$paths = [];
+
+			foreach ($group['paths'] as $path) {
+				$members = [];
+
+				foreach ($path as $member) {
+					if (in_array($member['route'], $objectids)) {
+						if ($to === null) {
+							continue;
+						}
+						$member['route'] = $to;
+					}
+					if (!in_array($member, $members)) {
+						$members[] = $member;
+					}
+				}
+
+				if ($members) {
+					$paths[] = $members;
+				}
+			}
+
+			if (!$paths) {
+				self::deleteGroup((string) $groupid);
+			}
+			elseif ($paths !== $group['paths']) {
+				self::saveConfig('lag:'.$groupid, ['paths' => $paths] + $group);
+			}
+		}
+	}
+
+	/**
 	 * Grava a potência RX normal de várias portas, sem tocar no resto da rota.
 	 */
 	public static function saveRefs($refs): int {
@@ -216,7 +344,12 @@ class Store {
 	public static function saveSound($sound): void {
 		$result = [];
 
-		foreach (['down', 'back', 'high'] as $event) {
+		// Página aberta antes de uma atualização não manda o som das entregas protegidas.
+		if (is_array($sound)) {
+			$sound += ['lag' => self::getConfig('sound')['lag'] ?? 'boss'];
+		}
+
+		foreach (['down', 'back', 'high', 'lag'] as $event) {
 			if (!is_array($sound) || !in_array($sound[$event] ?? null, self::SOUNDS, true)) {
 				throw new Exception('Opção de som inválida.');
 			}
@@ -288,6 +421,10 @@ class Store {
 			self::exec('DELETE FROM bbmap_object WHERE objectid='.self::id($objectid));
 			// O número pode ser reaproveitado por uma rota nova.
 			self::deleteInfo((string) $objectid);
+		}
+
+		if ($objectids) {
+			self::moveRoutes($objectids);
 		}
 	}
 

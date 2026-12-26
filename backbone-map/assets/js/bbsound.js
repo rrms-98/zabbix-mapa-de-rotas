@@ -2,7 +2,7 @@
 
 /* Sons 8-bit gerados na hora com onda quadrada, triangular e ruído. Melodias próprias, sem arquivos de áudio. */
 (function () {
-	const DEFAULTS = {down: 'ship', back: 'powerup', high: 'none', repeat: 60};
+	const DEFAULTS = {down: 'ship', back: 'powerup', high: 'none', lag: 'boss', repeat: 60};
 
 	/* Notas: [frequência ou [de, até], início, duração, onda, força]. Onda "noise" usa a frequência como ritmo do ruído. */
 	const run = (notes, step, wave = 'square', force = 1, length = step) => notes.map((note, i) => [note, i * step, length, wave, force]);

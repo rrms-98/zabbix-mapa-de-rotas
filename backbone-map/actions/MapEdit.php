@@ -18,7 +18,7 @@ class MapEdit extends Base {
 
 	protected function checkInput(): bool {
 		$ret = $this->validateInput([
-			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound,save_info,save_refs,find_hosts',
+			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound,save_info,save_refs,find_hosts,save_group,delete_group',
 			'payload' => 'required|array'
 		]);
 
@@ -66,6 +66,16 @@ class MapEdit extends Base {
 					Store::saveInfo(Store::id($payload['objectid'] ?? ''), $info);
 					break;
 
+				case 'save_group':
+					$result['groupid'] = Store::saveGroup(
+						isset($payload['groupid']) ? Store::id($payload['groupid']) : null, $payload
+					);
+					break;
+
+				case 'delete_group':
+					Store::deleteGroup(Store::id($payload['groupid'] ?? ''));
+					break;
+
 				case 'save_refs':
 					$result['count'] = Store::saveRefs($payload['refs'] ?? null);
 					break;
@@ -92,7 +102,12 @@ class MapEdit extends Base {
 				// Juntar rotas: grava a rota final e apaga as que foram incorporadas, ou nada.
 				case 'replace_objects':
 					$result['objectids'] = Store::saveObjects($payload['objects'] ?? []);
-					Store::deleteObjects(array_diff($payload['objectids'] ?? [], $result['objectids']));
+					$gone = array_values(array_diff($payload['objectids'] ?? [], $result['objectids']));
+
+					if ($gone && $result['objectids']) {
+						Store::moveRoutes($gone, $result['objectids'][0]);
+					}
+					Store::deleteObjects($gone);
 					break;
 			}
 

@@ -25,7 +25,12 @@ class MapBackup extends Base {
 	protected function doAction(): void {
 		$objects = Store::getObjects();
 		$infos = Store::getInfos();
+		$groups = Store::getGroups();
 		$hostids = [];
+
+		foreach ($groups as $group) {
+			array_push($hostids, ...array_values(array_column($group['lag'], 'hostid')));
+		}
 
 		foreach ($objects as $object) {
 			$hostids[] = $object['hostid'];
@@ -80,6 +85,36 @@ class MapBackup extends Base {
 			];
 		}
 
+		// As rotas de cada caminho vão pela posição na lista de cima: os números mudam ao restaurar.
+		$places = array_flip(array_map('strval', array_keys($objects)));
+
+		foreach ($groups as &$group) {
+			foreach ($group['lag'] as $side => &$end) {
+				if (isset($hosts[$end['hostid']])) {
+					$end = ['host' => $hosts[$end['hostid']]['host']] + array_diff_key($end, ['hostid' => true]);
+				}
+				else {
+					unset($group['lag'][$side]);
+					$hidden++;
+				}
+			}
+			unset($end);
+
+			foreach ($group['paths'] as &$path) {
+				foreach ($path as &$member) {
+					$pair = isset($member['pair'])
+						? ['pair' => array_key_first(Store::memberLinks($member, $objects[$member['route']]['links'] ?? [])) ?? -1]
+						: [];
+					$member = ['object' => $places[$member['route']] ?? null] + $pair;
+				}
+				unset($member);
+			}
+			unset($path);
+
+			$group['lag'] = (object) $group['lag'];
+		}
+		unset($group);
+
 		$this->json([
 			'format' => 'bbmap-backup',
 			'version' => 1,
@@ -87,6 +122,7 @@ class MapBackup extends Base {
 			'hidden' => $hidden,
 			'layers' => Store::getLayers(),
 			'objects' => $result,
+			'groups' => array_values($groups),
 			'animation' => Store::getConfig('animation'),
 			'sound' => Store::getConfig('sound')
 		]);

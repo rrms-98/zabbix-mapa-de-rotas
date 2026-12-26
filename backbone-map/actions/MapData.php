@@ -21,7 +21,12 @@ class MapData extends Base {
 	protected function doAction(): void {
 		$objects = Store::getObjects();
 		$infos = Store::getInfos();
+		$groups = Store::getGroups();
 		$hostids = [];
+
+		foreach ($groups as $group) {
+			$hostids += array_fill_keys(array_column($group['lag'], 'hostid'), true);
+		}
 
 		foreach ($objects as $object) {
 			if ($object['hostid']) {
@@ -37,6 +42,27 @@ class MapData extends Base {
 		$hosts = $hostids
 			? API::Host()->get(['output' => ['hostid', 'name'], 'hostids' => array_keys($hostids), 'preservekeys' => true])
 			: [];
+
+		// Do caminho sai só a posição do par de portas na rota: o host pode ser um que o usuário não vê.
+		$lags = [];
+		foreach ($groups as $groupid => $group) {
+			foreach ($group['lag'] as &$end) {
+				$end = isset($hosts[$end['hostid']]) ? $end + ['host_name' => $hosts[$end['hostid']]['name']] : ['keep' => 0];
+			}
+			unset($end);
+
+			foreach ($group['paths'] as &$path) {
+				foreach ($path as &$member) {
+					if (isset($member['pair'])) {
+						$member['pair'] = array_key_first(Store::memberLinks($member, $objects[$member['route']]['links'] ?? [])) ?? -1;
+					}
+				}
+				unset($member);
+			}
+			unset($path);
+
+			$lags[] = ['groupid' => (string) $groupid, 'lag' => (object) $group['lag']] + $group;
+		}
 
 		foreach ($objects as $objectid => &$object) {
 			$object['info'] = (object) ($infos[$objectid] ?? []);
@@ -60,6 +86,6 @@ class MapData extends Base {
 		}
 		unset($object);
 
-		$this->json(['animation' => Store::getConfig('animation'), 'sound' => Store::getConfig('sound'), 'layers' => Store::getLayers(), 'objects' => array_values($objects)]);
+		$this->json(['animation' => Store::getConfig('animation'), 'sound' => Store::getConfig('sound'), 'layers' => Store::getLayers(), 'objects' => array_values($objects), 'groups' => $lags]);
 	}
 }

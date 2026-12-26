@@ -43,6 +43,16 @@ class MapStatus extends Base {
 			}
 		}
 
+		$groups = Store::getGroups();
+
+		foreach ($groups as $group) {
+			foreach ($group['lag'] as $end) {
+				foreach ($end['keys'] as $key) {
+					$keys[$end['hostid']][$key] = true;
+				}
+			}
+		}
+
 		[$items, $values, $problems] = $this->loadItems($keys);
 		$hosts = $this->loadHosts(array_keys($point_hosts));
 		$result = [];
@@ -76,7 +86,14 @@ class MapStatus extends Base {
 			}
 		}
 
-		$this->json(['time' => date('H:i:s'), 'status' => (object) $result]);
+		$lags = [];
+		foreach ($groups as $groupid => $group) {
+			$lags[$groupid] = (object) array_map(
+				fn(array $end): array => $this->endState($end, $items, $values, $problems), $group['lag']
+			);
+		}
+
+		$this->json(['time' => date('H:i:s'), 'status' => (object) $result, 'lags' => (object) $lags]);
 	}
 
 	private function loadItems(array $keys): array {
@@ -197,6 +214,7 @@ class MapStatus extends Base {
 		}
 
 		$result['problems'] = array_values($result['problems']);
+		$result['bps'] = (object) array_intersect_key($raw, ['in' => true, 'out' => true, 'speed' => true]);
 		$limit = isset($end['keys']['in']) || isset($end['keys']['out']) ? self::STALE_TRAFFIC : self::STALE_STATUS;
 
 		if (isset($raw['speed']) && $raw['speed'] > 0) {

@@ -265,6 +265,9 @@
 			this.multi = new Set();
 			this.open = new Set();
 			this.search = '';
+			this.groups = [];
+			this.lags = {};
+			this.lagKnown = new Map();
 			this.build();
 			this.fillPage();
 			this.load(true);
@@ -436,6 +439,7 @@
 		/* Entra num modo. "cancel" sai dele sem gravar e "dirty" diz se há algo que se perderia. */
 		enter(mode, tool, cancel, dirty = () => false) {
 			this.mode = mode;
+			this.lag = null;
 			this.leave = {cancel, dirty};
 			this.toolNodes[tool]?.setAttribute('aria-pressed', 'true');
 		}
@@ -501,6 +505,8 @@
 				if (this.mode === 'view') this.soundConfig = {...RouteSound.DEFAULTS, ...data.sound};
 				if (fit) this.open = new Set(data.layers.length === 1 ? [data.layers[0].layerid] : []);
 				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
+				this.groups = (data.groups || []).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
+				this.sharedPaths = new Map();
 				this.drawAll();
 				this.renderTree();
 				if (fit) this.fit([...this.shapes.keys()]);
@@ -513,6 +519,7 @@
 			try {
 				const data = await this.request('bbmap.status');
 				this.status = data.status;
+				this.lags = data.lags || {};
 				this.info.textContent = data.time;
 				this.info.title = 'Atualizado às ' + data.time;
 				this.info.classList.remove('bb-error');
@@ -525,6 +532,7 @@
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
+					else if (this.lag) this.showLag(this.lag);
 				}
 			}
 			catch (e) {
@@ -742,7 +750,7 @@
 
 		nextFocus() {
 			const {list, current} = this.focus;
-			if (list.length < 2 || this.mode !== 'view' || this.selected || document.hidden || Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
+			if (list.length < 2 || this.mode !== 'view' || this.selected || this.lag || document.hidden || Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
 			this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length]);
 		}
 
@@ -767,8 +775,10 @@
 			const {list, current} = this.focus, object = this.objects.get(current);
 			const ports = object.links.flatMap((link, index) => ['a', 'b'].filter((side) => this.status[current]?.links?.[index]?.[side]?.state === 'down')
 				.map((side) => `${link[side].host_name}, ${portName(link[side], this.status[current].links[index][side]).replace(/^Porta /, 'porta ')}`));
+			const groups = this.groupsOf(current).map((group) => ({name: group.name, now: this.lagState(group)}));
 			this.alarm.replaceChildren(
-				el('div', {}, el('strong', {}, 'Rota caída: ' + object.name), ports.length > 0 && el('div', {}, 'Sem link: ' + ports.join(' · '))),
+				el('div', {}, el('strong', {}, 'Rota caída: ' + object.name), ports.length > 0 && el('div', {}, 'Sem link: ' + ports.join(' · ')),
+					groups.map(({name, now}) => el('div', {class: 'bb-alarm-lag'}, el('b', {}, `${name}: ${now.label}. `), now.text))),
 				...(list.length > 1 ? [button(`${list.indexOf(current) + 1} de ${list.length} ›`, () =>
 					this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length], true))] : []),
 				button('Localizar rompimento', () => { const go = () => this.faultForm(current); if (this.guard(go)) go(); }),
@@ -987,9 +997,18 @@
 			}
 			const quiet = !this.alarmed.size;
 			for (const id of this.alarmed) if (!down.has(id)) this.alarmed.delete(id);
-			const event = ['down', 'back', 'high'].find((name) => events.has(name) && this.soundConfig[name] !== 'none');
+			this.lagDown = false;
+			for (const group of this.groups) {
+				if (!group.paths.flat().some(({route}) => this.shapes.has(route))) continue;
+				const {state} = this.lagState(group), old = this.lagKnown.get(group.groupid);
+				this.lagDown ||= state === 'down';
+				if (state === 'unknown') continue;
+				this.lagKnown.set(group.groupid, state);
+				if (state === 'down' && old && old !== 'down') events.add('lag');
+			}
+			const event = ['lag', 'down', 'back', 'high'].find((name) => events.has(name) && this.soundConfig[name] !== 'none');
 			if (event) this.sound.play(this.soundConfig[event]);
-			if (event === 'down' || quiet || !this.lastAlarm) this.lastAlarm = Date.now();
+			if (event === 'down' || event === 'lag' || quiet || !this.lastAlarm) this.lastAlarm = Date.now();
 			this.drawSound();
 		}
 
@@ -1000,7 +1019,7 @@
 		repeatAlarm() {
 			if (!this.repeating || Date.now() - this.lastAlarm < this.soundConfig.repeat * 1000) return;
 			this.lastAlarm = Date.now();
-			this.sound.play(this.soundConfig.down);
+			this.sound.play(this.lagDown && this.soundConfig.lag !== 'none' ? this.soundConfig.lag : this.soundConfig.down);
 		}
 
 		/* Para de repetir o som das quedas atuais. Uma queda nova volta a tocar. */
@@ -1044,6 +1063,7 @@
 					el('h5', {}, 'Para todos os usuários'),
 					choice('down', 'Rota caiu'),
 					this.field('Repetir enquanto estiver caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
+					choice('lag', 'Entrega protegida fora do ar (todos os caminhos)'),
 					choice('back', 'Rota voltou'),
 					choice('high', 'Uso alto ou alerta')
 				] : []),
@@ -1176,7 +1196,7 @@
 			const object = this.objects.get(id), shape = this.shapes.get(id);
 			if (!object || !shape) return;
 			const state = STATES[this.stateOf(id)];
-			const active = id === this.selected || this.multi.has(id);
+			const active = id === this.selected || this.multi.has(id) || !!this.lag && this.lagRoutes(this.lag).includes(id);
 			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
 			if (object.type === POINT) {
 				shape.setStyle({color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
@@ -1205,6 +1225,7 @@
 					facts && el('div', {class: 'bb-muted'}, facts)),
 				links.slice(0, 2),
 				links.length > 2 && el('div', {class: 'bb-tip-part bb-muted'}, `Mais ${plural(links.length - 2, 'vínculo', 'vínculos')}. Clique para ver.`),
+				this.groupsOf(id).map((group) => this.lagLine(group, 'bb-tip-part')),
 				object.hostid && el('div', {class: 'bb-tip-part'}, object.host_name || 'Host sem acesso'),
 				object.type === LINE && !links.length && el('div', {class: 'bb-tip-part bb-muted'}, 'Nenhuma porta vinculada'),
 				alerts.length > 0 && el('ul', {class: 'bb-tip-part bb-tip-alerts'}, alerts.slice(0, 3).map((name) => el('li', {}, name)),
@@ -1332,7 +1353,7 @@
 			}
 			if (!nodes.length) nodes.push(el('div', {class: 'bb-note'}, this.search ? 'Nada encontrado.'
 				: this.config.can_edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.'));
-			this.tree.replaceChildren(...nodes);
+			this.tree.replaceChildren(...this.lagTree(), ...nodes);
 			this.tree.scrollTop = scroll;
 		}
 
@@ -1389,8 +1410,10 @@
 		}
 
 		select(id) {
-			const old = this.selected;
+			const old = this.selected, lag = this.lag;
 			this.selected = id;
+			this.lag = null;
+			if (lag) this.restyle();
 			if (old) this.style(old);
 			if (id) { this.style(id); this.showDetails(id); }
 			else this.panel.hidden = true;
@@ -1401,7 +1424,7 @@
 
 		onMapClick(e) {
 			if (this.mode === 'draw') this.addDrawPoint(e.latlng);
-			else if (this.mode === 'view' && !this.clickedObject && this.selected) this.select(null);
+			else if (this.mode === 'view' && !this.clickedObject && (this.selected || this.lag)) this.select(null);
 			this.clickedObject = false;
 		}
 
@@ -1591,6 +1614,9 @@
 				return ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'))
 					.map((side) => ({key: `${index}${side}`, side, end: link[side], now: status?.links?.[index]?.[side]}));
 			});
+			for (const group of this.groupsOf(id)) {
+				content.push(el('div', {class: 'bb-card bb-lag-of'}, this.lagLine(group), button('Ver enlace', () => this.selectLag(group.groupid), 'btn-link')));
+			}
 			if (object.info?.fault) content.push(this.faultCard(object));
 			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
 			if (flows.length) content.push(this.trafficBlock(id, flows));
@@ -1614,6 +1640,176 @@
 				state ? el('span', {class: 'bb-chip', style: `--chip: ${state.color}`}, state.label) : '');
 			this.panel.scrollTop = scroll;
 			if (focus?.isConnected) focus.focus({preventScroll: true});
+		}
+
+		/* ----- enlaces protegidos (LAG) ----- */
+
+		lagRoutes(id) { return this.groups.find(({groupid}) => groupid === id)?.paths.flat().map(({route}) => route) || []; }
+		groupsOf(id) { return this.groups.filter(({groupid}) => this.lagRoutes(groupid).includes(id)); }
+		lagState(group) { return BbLag.inspect(group, this.objects, this.status, this.lags[group.groupid]); }
+
+		lagLine(group, cls = '') {
+			const now = this.lagState(group);
+			return el('div', {class: cls}, el('div', {class: 'bb-lag-line'}, el('span', {}, group.name), el('span', {class: 'bb-chip', style: `--chip: ${now.color}`}, now.label)),
+				now.state !== 'ok' && el('div', {class: 'bb-muted'}, now.text));
+		}
+
+		lagTree() {
+			const edit = this.config.can_edit && this.objects.size > 0;
+			const match = this.groups.filter(({name}) => name.toLowerCase().includes(this.search));
+			if (this.mode === 'multi' || (this.search ? !match.length : !this.groups.length && !edit)) return [];
+			const open = this.search || !this.open.has('lag-closed');
+			const add = () => this.lagForm({name: '', lag: {}, paths: []});
+			return [el('div', {class: 'bb-layer bb-lag-head'},
+				this.groups.length ? button((open ? '▾ ' : '▸ ') + 'Enlaces protegidos (LAG)', () => this.flip('lag-closed'), 'bb-name') : el('span', {class: 'bb-name bb-muted'}, 'Enlaces protegidos (LAG)'),
+				this.groups.length > 0 && el('span', {class: 'bb-count'}, String(this.groups.length)),
+				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo enlace protegido', 'aria-label': 'Novo enlace protegido', onclick: () => this.guard(add) && add()}, '+')),
+			...(open ? match : []).map((group) => {
+				const now = this.lagState(group);
+				return el('button', {type: 'button', class: 'bb-item bb-lag-item' + (group.groupid === this.lag ? ' bb-on' : ''), title: now.text,
+					onclick: () => { const go = () => this.selectLag(group.groupid); if (this.guard(go)) go(); }},
+				el('i', {class: 'bb-lag-icon', style: 'color:' + now.color}), el('span', {}, group.name), el('small', {}, now.label));
+			})];
+		}
+
+		selectLag(id) {
+			this.select(null);
+			this.lag = id;
+			this.restyle();
+			this.showLag(id);
+			this.renderTree();
+			const routes = this.lagRoutes(id).filter((route) => this.shapes.has(route)), bounds = L.latLngBounds([]);
+			for (const route of routes) bounds.extend(this.boundsOf(route));
+			if (bounds.isValid()) this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [this.map.getSize().x > 720 ? 392 : 40, 50], maxZoom: 15, animate: false});
+		}
+
+		/* Caminhos que passam pelo mesmo lugar: um rompimento só derruba os dois. */
+		sharedNotes(paths) {
+			const notes = [];
+			paths.forEach((one, i) => paths.slice(i + 1).forEach((two, k) => {
+				const names = `Os caminhos ${i + 1} e ${i + k + 2}`;
+				let meters = 0;
+				for (const a of one) for (const b of two) {
+					if (a.route === b.route) { meters = Infinity; continue; }
+					const [x, y] = [this.objects.get(a.route), this.objects.get(b.route)], key = `${a.route}/${b.route}`;
+					if (!x || !y) continue;
+					if (!this.sharedPaths.has(key)) this.sharedPaths.set(key, BbLag.shared(x.geom, y.geom));
+					meters += this.sharedPaths.get(key);
+				}
+				if (meters === Infinity) notes.push(`${names} usam a mesma rota: um rompimento derruba os dois.`);
+				else if (meters) notes.push(`${names} passam juntos por cerca de ${km(meters)}: um rompimento ali derruba os dois.`);
+			}));
+			return notes;
+		}
+
+		showLag(id) {
+			const group = this.groups.find(({groupid}) => groupid === id);
+			if (!group) { this.select(null); return; }
+			const again = this.detailed === 'lag' + id && !this.panel.hidden, scroll = again ? this.panel.scrollTop : 0;
+			const now = this.lagState(group), lag = this.lags[id] || {};
+			const flows = ['a', 'b'].filter((side) => group.lag[side] && (lag[side]?.itemids?.in || lag[side]?.itemids?.out))
+				.map((side) => ({key: side, end: group.lag[side], now: lag[side]}));
+			const notes = [...now.notes, ...this.sharedNotes(group.paths)];
+			this.detailed = 'lag' + id;
+			this.showPanel(group.name, [
+				el('p', {class: 'bb-lag-text'}, now.text),
+				notes.length > 0 && el('ul', {class: 'bb-card bb-lag-notes'}, notes.map((note) => el('li', {}, note))),
+				flows.length > 0 && this.trafficBlock('lag' + id, flows),
+				now.traffic !== null && now.capacity ? el('div', {class: 'bb-card'}, el('b', {}, 'Capacidade no ar'),
+					el('div', {class: 'bb-muted'}, `${BbLag.bps(now.traffic)} de ${BbLag.bps(now.capacity)}`),
+					this.useBar({util: Math.round(now.traffic / now.capacity * 1000) / 10, speed: BbLag.bps(now.capacity)})) : null,
+				...now.paths.map((path, i) => {
+					const state = STATES[path.state];
+					return el('div', {class: 'bb-card'},
+						el('div', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), el('b', {}, 'Caminho ' + (i + 1)), el('span', {class: 'bb-muted'}, state.label)),
+						path.members.map(({route, name, pair}) => {
+							const ends = this.objects.get(route)?.links.filter((link, k) => pair === undefined || pair === k) || [];
+							const links = this.status[route]?.links?.filter((link, k) => pair === undefined || pair === k) || [];
+							return el('div', {class: 'bb-lag-route'}, button(name, () => this.objects.has(route) && this.onObjectClick(route, true), 'btn-link'),
+								ends.flatMap((link, k) => ['a', 'b'].filter((side) => link[side]).map((side) =>
+									el('div', {class: 'bb-muted'}, link[side].keep !== undefined ? 'Host sem acesso' : `${link[side].host_name} · ${portName(link[side], links[k]?.[side])}`))));
+						}),
+						path.traffic !== null && el('div', {class: 'bb-lag-load'}, `${BbLag.bps(path.traffic)}${path.capacity ? ' de ' + BbLag.bps(path.capacity) : ''}`));
+				}),
+				this.config.can_edit && el('div', {class: 'bb-actions'}, button('Editar', () => this.lagForm(clone(group)), ''),
+					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
+						await this.edit('delete_group', {groupid: id});
+						this.select(null);
+						await this.load();
+						this.message('Enlace apagado. As rotas continuam no mapa.');
+					}))
+			].filter(Boolean), () => this.select(null), el('span', {class: 'bb-chip', style: `--chip: ${now.color}`}, now.label));
+			this.panel.scrollTop = scroll;
+		}
+
+		lagForm(group) {
+			this.select(null);
+			const lines = [...this.objects.values()].filter(({type}) => type === LINE).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
+			const name = el('input', {type: 'text', value: group.name, maxLength: 255, placeholder: 'Ex.: Sede x POP Norte'});
+			const paths = group.paths.length ? group.paths : [[{}], [{}]];
+			const list = el('div'), notes = el('ul', {class: 'bb-card bb-lag-notes', 'aria-live': 'polite'});
+			const chosen = () => paths.map((path) => path.filter(({route}) => route)).filter((path) => path.length);
+			const check = () => {
+				const bare = [...new Set(chosen().flat().map(({route}) => route))].map((id) => this.objects.get(id)).filter((line) => line && !line.links.length);
+				const all = [...bare.map((line) => `${line.name} não tem porta vinculada: vincule nela a porta física, senão não dá para saber se caiu.`), ...this.sharedNotes(chosen())];
+				notes.replaceChildren(...all.map((note) => el('li', {}, note)));
+				notes.hidden = !all.length;
+			};
+			const draw = () => {
+				list.replaceChildren(...paths.map((path, i) => el('div', {class: 'bb-card'},
+					el('div', {class: 'bb-chosen'}, el('b', {}, 'Caminho ' + (i + 1)), paths.length > 2 && button('Remover caminho', () => { paths.splice(i, 1); draw(); }, 'btn-link')),
+					path.map((member, k) => {
+						const route = el('select', {}, el('option', {value: ''}, 'Escolha a rota'), lines.map((line) => el('option', {value: line.objectid, selected: line.objectid === member.route}, line.name)));
+						route.addEventListener('change', () => { path[k] = route.value ? {route: route.value} : {}; draw(); });
+						const links = this.objects.get(member.route)?.links || [];
+						const pair = links.length > 1 || member.pair === -1 ? el('select', {}, member.pair === -1 && el('option', {value: '-1', selected: true}, 'As portas escolhidas saíram da rota: escolha de novo'),
+							el('option', {value: '', selected: member.pair === undefined}, 'Todas as portas da rota'),
+							links.map((link, n) => el('option', {value: n, selected: member.pair === n}, ['a', 'b'].filter((side) => link[side]).map((side) => link[side].keep !== undefined ? 'Host sem acesso'
+								: `${link[side].host_name} · ${portName(link[side], this.status[member.route]?.links?.[n]?.[side])}`).join('  ↔  ')))) : null;
+						pair?.addEventListener('change', () => { if (pair.value === '') delete member.pair; else member.pair = +pair.value; check(); });
+						return el('div', {class: 'bb-lag-member'}, BbUi.menu(route, {label: `Caminho ${i + 1}: rota`}), pair && BbUi.menu(pair, {label: `Caminho ${i + 1}: portas`}),
+							path.length > 1 && button('Remover', () => { path.splice(k, 1); draw(); }, 'btn-link'));
+					}),
+					path.every(({route}) => route) && button('+ Outra rota neste caminho', () => { path.push({}); draw(); }, 'btn-link'))));
+				check();
+			};
+			const change = () => { a.refresh(); b.refresh(); };
+			const a = this.endPicker(group.lag, 'a', true, change, false), b = this.endPicker(group.lag, 'b', true, change, false);
+			const values = () => JSON.stringify([name.value, group.lag, chosen()]);
+			const before = values();
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			const cancel = () => { close(); if (group.groupid) this.selectLag(group.groupid); };
+			this.enter('form', null, cancel, () => values() !== before);
+			const save = button('Salvar', async () => {
+				if (!name.value.trim()) { name.focus(); this.message('Dê um nome.', true); return; }
+				const open = ['a', 'b'].map((side) => group.lag[side]).find((end) => end && end.keep === undefined && !end.keys);
+				if (open) { this.message(`Escolha a porta de ${open.host_name}, ou remova esse host.`, true); return; }
+				if (chosen().length < 2) { this.message('Escolha a rota de pelo menos dois caminhos.', true); return; }
+				if (chosen().flat().some(({pair}) => pair === -1)) { this.message('Escolha de novo as portas do caminho marcado.', true); return; }
+				save.disabled = true;
+				await this.saving(async () => {
+					const {groupid} = await this.edit('save_group', {...(group.groupid && {groupid: group.groupid}), name: name.value, lag: group.lag, paths: chosen()});
+					close();
+					await this.load();
+					this.selectLag(groupid);
+					this.message('Salvo.');
+				});
+				save.disabled = false;
+			}, '');
+			draw();
+			this.showPanel(group.groupid ? 'Editar enlace protegido' : 'Novo enlace protegido', [
+				el('div', {class: 'bb-form'},
+					this.field('Nome da entrega', name),
+					el('h5', {}, 'Caminhos'),
+					el('p', {class: 'bb-muted bb-hint'}, 'Cada caminho é uma porta física do LAG. Se ele passa por mais de uma rota desenhada, acrescente todas.'),
+					list, button('+ Outro caminho', () => { paths.push([{}]); draw(); }, 'btn-link'), notes,
+					el('h5', {}, 'Porta do LAG (opcional)'),
+					el('p', {class: 'bb-muted bb-hint'}, 'O Eth-Trunk ou Port-channel, de onde vem o tráfego total. Sem ela, o tráfego é a soma dos caminhos.'),
+					el('div', {class: 'bb-card'}, el('div', {class: 'bb-sides'}, a, b))),
+				el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel))
+			], cancel, '');
+			this.panel.classList.add('bb-edit', 'bb-edit-route');
+			if (!group.groupid) name.focus();
 		}
 
 		/* Tráfego da rota: uma porta por vez, com escolha quando há mais de uma. */
@@ -1876,7 +2072,7 @@
 		}
 
 		/* Escolha de host e porta. Grava direto em link[side]. */
-		endPicker(link, side, with_port = true, onchange = () => {}) {
+		endPicker(link, side, with_port = true, onchange = () => {}, with_light = true) {
 			const box = el('div', {class: 'bb-end'});
 			const title = with_port ? 'Lado ' + side.toUpperCase() : 'Host deste ponto';
 
@@ -1919,7 +2115,7 @@
 					}
 					const drawSignal = () => {
 						signal.replaceChildren();
-						if (!end.keys) return;
+						if (!end.keys || !with_light) return;
 						if (!optical.length && !end.keys.rx && !end.keys.tx) {
 							signal.append(el('p', {class: 'bb-muted'}, 'Este host não tem potência óptica (dBm) monitorada.'));
 							return;
@@ -1945,7 +2141,11 @@
 						if (select.value === 'old') return;
 						const port = ports[select.value];
 						delete end.ref;
-						if (port) { end.port = port.port; end.keys = {...port.keys}; }
+						if (port) {
+							end.port = port.port;
+							end.keys = {...port.keys};
+							if (!with_light) { delete end.keys.rx; delete end.keys.tx; }
+						}
 						else { delete end.port; delete end.keys; }
 						drawSignal();
 					});
@@ -2154,15 +2354,16 @@
 		}
 
 		async outageReport(body, turn) {
-			const lines = this.lines.filter((line) => line.links.length);
+			const lines = [...this.groups.map(({groupid, name}) => ({groupid, name})), ...this.lines.filter((line) => line.links.length)];
 			const list = el('div', {class: 'bb-report'}), state = el('p', {class: 'bb-muted'}), rows = [];
 			const days = this.reportDays || '30';
 			const csv = button('Baixar planilha', () => {
-				const table = [['Rota', 'Início', 'Fim', 'Duração (min)']], sum = [['Rota', 'Disponibilidade (%)', 'Quedas', 'Tempo fora (min)', 'Dados desde']];
+				const kind = ({groupid}) => groupid ? 'Entrega protegida' : 'Rota';
+				const table = [['Tipo', 'Nome', 'Início', 'Fim', 'Duração (min)']], sum = [['Tipo', 'Nome', 'Disponibilidade (%)', 'Quedas', 'Tempo fora (min)', 'Dados desde']];
 				const minutes = (s) => (s / 60).toLocaleString('pt-BR', {maximumFractionDigits: 1, useGrouping: false});
 				for (const {line, data, up} of rows) {
-					sum.push([line.name, up === null ? 'sem dado' : up.toLocaleString('pt-BR', {maximumFractionDigits: 3}), up === null ? '' : data.outages.length, up === null ? '' : minutes(data.down), data.since ? moment(data.since) : '']);
-					for (const [start, end] of data.outages) table.push([line.name, moment(start), end ? moment(end) : 'ainda fora', minutes((end ?? data.now) - start)]);
+					sum.push([kind(line), line.name, up === null ? 'sem dado' : up.toLocaleString('pt-BR', {maximumFractionDigits: 3}), up === null ? '' : data.outages.length, up === null ? '' : minutes(data.down), data.since ? moment(data.since) : '']);
+					for (const [start, end] of data.outages) table.push([kind(line), line.name, moment(start), end ? moment(end) : 'ainda fora', minutes((end ?? data.now) - start)]);
 				}
 				BbFile.save(`quedas-${days}-dias-${today()}.csv`, BbFile.csv([...sum, [], ...table]));
 			});
@@ -2176,10 +2377,10 @@
 			if (!lines.length) { state.textContent = 'Nenhuma rota com porta vinculada nas camadas marcadas.'; return; }
 
 			const draw = () => {
-				rows.sort((a, b) => (a.up ?? 101) - (b.up ?? 101) || a.line.name.localeCompare(b.line.name, 'pt-BR', {numeric: true}));
+				rows.sort((a, b) => !!b.line.groupid - !!a.line.groupid || (a.up ?? 101) - (b.up ?? 101) || a.line.name.localeCompare(b.line.name, 'pt-BR', {numeric: true}));
 				list.replaceChildren(...rows.map(({line, data, up}) => {
 					const partial = data.since && data.since - (data.now - days * 86400) > 7200;
-					const facts = up === null ? ['Sem histórico do estado do link'] : [plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
+					const facts = up === null ? [line.groupid && 'Entrega protegida', 'Sem histórico do estado do link'] : [line.groupid && 'Entrega protegida', plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
 						partial && 'só há dados desde ' + moment(data.since), data.missing > 0 && `${plural(data.missing, 'porta', 'portas')} sem estado do link`];
 					const text = up === null ? '–' : (up === 100 ? '100' : Math.min(99.99, Math.floor(up * 100) / 100).toLocaleString('pt-BR', {minimumFractionDigits: 2})) + '%';
 					const head = [el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, text)), el('div', {class: 'bb-muted'}, facts.filter(Boolean).join(' · '))];
@@ -2194,7 +2395,7 @@
 			const work = async () => {
 				for (let line; (line = queue.shift()) && this.reportTurn === turn;) {
 					try {
-						const data = await this.request('bbmap.outages', {objectid: line.objectid, days});
+						const data = await this.request('bbmap.outages', {...(line.groupid ? {groupid: line.groupid} : {objectid: line.objectid}), days});
 						const time = data.now - (data.since ?? data.now);
 						rows.push({line, data, up: time > 0 ? 100 * (1 - Math.min(1, data.down / time)) : null});
 					}
@@ -2208,7 +2409,7 @@
 			await Promise.all([work(), work()]);
 			if (this.reportTurn !== turn) return;
 			csv.disabled = !rows.length;
-			state.textContent = (failed ? `${plural(failed, 'rota não pôde ser lida', 'rotas não puderam ser lidas')}. ` : '') + 'A rota conta como caída quando qualquer porta dela fica sem link.';
+			state.textContent = (failed ? `${plural(failed, 'rota não pôde ser lida', 'rotas não puderam ser lidas')}. ` : '') + 'A rota conta como caída quando qualquer porta dela fica sem link.' + (this.groups.length ? ' A entrega protegida, só quando todos os caminhos caem juntos.' : '');
 		}
 
 		lightReport(body) {
@@ -2261,7 +2462,7 @@
 				el('p', {class: 'bb-muted'}, 'Leva o desenho, os nomes, as cores e as observações. As portas vinculadas não vão.'),
 				...(this.config.can_edit ? [
 					el('h5', {}, 'Backup'),
-					el('p', {class: 'bb-muted'}, 'Guarda tudo: camadas, rotas, portas vinculadas, animação e sons. Serve também para levar o mapa a outro Zabbix. O arquivo mostra a sua rede: guarde em lugar seguro.'),
+					el('p', {class: 'bb-muted'}, 'Guarda tudo: camadas, rotas, portas vinculadas, enlaces protegidos, animação e sons. Serve também para levar o mapa a outro Zabbix. O arquivo mostra a sua rede: guarde em lugar seguro.'),
 					el('div', {class: 'bb-row'}, button('Baixar backup', () => this.saveBackup().catch((e) => this.message(e.message, true)), ''), button('Restaurar…', () => { file.value = ''; file.click(); })), file
 				] : []),
 				el('div', {class: 'bb-actions'}, button('Fechar', close))
@@ -2281,7 +2482,7 @@
 				try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
 				if (data?.format !== 'bbmap-backup' || !Array.isArray(data.layers) || !Array.isArray(data.objects)) throw new Error('Este arquivo não é um backup do Mapa de rotas.');
 				if (data.version !== 1) throw new Error('Este backup é de uma versão mais nova do módulo. Atualize o módulo antes.');
-				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).filter(Boolean))];
+				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).concat((data.groups || []).flatMap(({lag}) => [lag?.a?.host, lag?.b?.host])).filter(Boolean))];
 				hosts = names.length ? (await this.edit('find_hosts', {hosts: names})).hosts : {};
 				data.lost = names.filter((name) => !hosts[name]);
 			}
@@ -2305,7 +2506,7 @@
 
 		/* Grava tudo em camadas novas e só no fim apaga as antigas. Se falhar no meio, desfaz. */
 		async restore(data, hosts, replace, progress, close) {
-			const old = this.layers.map(({layerid}) => layerid), created = [], ids = {};
+			const old = this.layers.map(({layerid}) => layerid), oldGroups = this.groups.map(({groupid}) => groupid), created = [], ids = {};
 			this.leave = null;
 			for (const node of this.panel.querySelectorAll('button')) node.disabled = true;
 			try {
@@ -2321,7 +2522,19 @@
 				};
 				const objects = data.objects.map(({host, ...object}) => ({...object, layerid: ids[object.layerid], hostid: hosts[host] || null,
 					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => link.a || link.b)}));
-				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; });
+				const saved = await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; });
+				for (const group of data.groups || []) {
+					// Par de portas que perdeu os dois hosts não entrou na rota: os seguintes mudaram de posição.
+					const pairOf = ({object, pair}) => {
+						const links = (data.objects[object].links || []).map((link) => !!(end(link.a) || end(link.b)));
+						return links[pair] ? links.slice(0, pair).filter(Boolean).length : undefined;
+					};
+					const paths = group.paths.map((path) => path.filter(({object}) => saved[object] !== undefined).map((member) => {
+						const pair = member.pair === undefined ? undefined : pairOf(member);
+						return {route: saved[member.object], ...(pair !== undefined && {pair})};
+					})).filter((path) => path.length);
+					if (paths.length > 1) await this.edit('save_group', {name: group.name, lag: {a: end(group.lag?.a), b: end(group.lag?.b)}, paths});
+				}
 			}
 			catch (e) {
 				let text = 'Nada foi restaurado: ' + e.message;
@@ -2337,6 +2550,7 @@
 			try {
 				if (replace) {
 					for (const layerid of old) await this.edit('delete_layer', {layerid});
+					for (const groupid of oldGroups) await this.edit('delete_group', {groupid});
 					if (data.animation) await this.edit('save_animation', {animation: data.animation});
 					if (data.sound) await this.edit('save_sound', {sound: data.sound});
 				}

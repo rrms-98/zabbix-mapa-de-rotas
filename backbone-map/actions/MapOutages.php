@@ -6,7 +6,7 @@ use API;
 use Modules\BackboneMap\Includes\Store;
 
 /**
- * Quedas de uma rota no período. Usa o histórico do estado das portas e, antes dele, os alertas de link do Zabbix.
+ * Quedas de uma rota, ou de uma entrega protegida, no período. Usa o histórico do estado das portas e, antes dele, os alertas de link do Zabbix.
  */
 class MapOutages extends Base {
 
@@ -19,7 +19,8 @@ class MapOutages extends Base {
 	}
 
 	protected function checkInput(): bool {
-		$ret = $this->validateInput(['objectid' => 'required|id', 'days' => 'required|in 7,30,90']);
+		$ret = $this->validateInput(['objectid' => 'id', 'groupid' => 'id', 'days' => 'required|in 7,30,90'])
+			&& ($this->hasInput('objectid') || $this->hasInput('groupid'));
 
 		if (!$ret) {
 			$this->json(['error' => 'Parâmetros inválidos.']);
@@ -31,10 +32,57 @@ class MapOutages extends Base {
 	protected function doAction(): void {
 		$now = time();
 		$from = $now - (int) $this->getInput('days') * 86400;
+		$result = $this->hasInput('groupid')
+			? $this->group($this->getInput('groupid'), $from, $now)
+			: $this->measure(Store::getLinks($this->getInput('objectid')), $from, $now);
+		$down = 0;
+
+		foreach ($result['outages'] as [$start, $end]) {
+			$down += max(0, ($end ?? $now) - max($start, $result['since']));
+		}
+
+		$this->json(['now' => $now, 'down' => $down] + $result);
+	}
+
+	/** A entrega só cai quando todos os caminhos estão fora ao mesmo tempo, ou quando a porta do LAG cai. */
+	private function group(string $groupid, int $from, int $now): array {
+		$group = Store::getGroups()[$groupid] ?? ['lag' => [], 'paths' => []];
+		$common = null;
+		$result = ['since' => $from, 'ports' => 0, 'missing' => 0];
+
+		foreach ($group['paths'] as $path) {
+			$links = [];
+			foreach ($path as $member) {
+				array_push($links, ...array_values(Store::memberLinks($member, Store::getLinks($member['route']))));
+			}
+
+			$found = $this->measure($links, $from, $now);
+			$result['ports'] += $found['ports'];
+			$result['missing'] += $found['missing'];
+			// Só dá para afirmar algo a partir de quando todos os caminhos têm dado.
+			$result['since'] = $result['since'] === null || $found['since'] === null ? null : max($result['since'], $found['since']);
+			$common = $common === null ? $found['outages'] : self::intersect($common, $found['outages']);
+		}
+
+		if ($common === null || $result['since'] === null) {
+			return ['since' => null, 'outages' => []] + $result;
+		}
+
+		$lag = isset($group['lag']['a']['keys']['status']) || isset($group['lag']['b']['keys']['status'])
+			? $this->measure([$group['lag']], $from, $now)['outages']
+			: [];
+		$outages = array_filter(self::merge(array_merge($common, $lag), $now),
+			static fn(array $row): bool => ($row[1] ?? $now) > $result['since']
+		);
+
+		return ['outages' => array_values($outages)] + $result;
+	}
+
+	private function measure(array $links, int $from, int $now): array {
 		$ends = [];
 		$keys = [];
 
-		foreach (Store::getLinks($this->getInput('objectid')) as $link) {
+		foreach ($links as $link) {
 			foreach ($link as $end) {
 				$ends[] = $end['hostid'].' '.($end['keys']['status'] ?? '');
 
@@ -58,22 +106,31 @@ class MapOutages extends Base {
 			$intervals = array_merge($intervals, $found);
 		}
 
-		$outages = self::merge($intervals, $now);
-		$down = 0;
-
-		foreach ($outages as [$start, $end]) {
-			$down += max(0, ($end ?? $now) - max($start, $since));
-		}
-
-		$this->json([
-			'now' => $now,
+		return [
 			'since' => $since,
-			'down' => $down,
-			'outages' => $outages,
+			'outages' => self::merge($intervals, $now),
 			'ports' => count($items),
 			// Portas sem estado do link, ou de host que o usuário não vê, ficam fora da conta.
 			'missing' => count($ends) - count(array_intersect($ends, $known))
-		]);
+		];
+	}
+
+	/** Trechos em que as duas listas estão fora ao mesmo tempo. */
+	private static function intersect(array $a, array $b): array {
+		$result = [];
+
+		foreach ($a as [$start1, $end1]) {
+			foreach ($b as [$start2, $end2]) {
+				$start = max($start1, $start2);
+				$end = min($end1 ?? PHP_INT_MAX, $end2 ?? PHP_INT_MAX);
+
+				if ($start < $end) {
+					$result[] = [$start, $end === PHP_INT_MAX ? null : $end];
+				}
+			}
+		}
+
+		return $result;
 	}
 
 	private function loadItems(array $keys): array {
