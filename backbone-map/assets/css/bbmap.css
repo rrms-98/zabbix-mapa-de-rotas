@@ -48,8 +48,10 @@
 #bbmap input[type=range] { width: 100%; }
 .bb-inline { display: flex; align-items: center; gap: 8px; margin: 5px 0; overflow-wrap: anywhere; }
 .bb-folders { max-height: 200px; overflow: auto; }
-.bb-results { max-height: 160px; overflow: auto; }
-#bbmap .bb-result { display: block; width: 100%; }
+.bb-results:not(:empty) { max-height: 208px; margin-top: 4px; padding: 4px; overflow: auto; border: 1px solid var(--bb-line); border-radius: 8px; }
+/* O Zabbix dá altura fixa aos botões: nome em duas linhas passava por cima do item de baixo. */
+#bbmap .bb-results .bb-result { display: block; width: 100%; height: auto; padding: 6px 8px; border-radius: 5px; white-space: normal; overflow-wrap: anywhere; }
+#bbmap .bb-results .bb-result:focus-visible { outline-offset: -2px; }
 .bb-chosen { display: flex; gap: 10px; margin: 3px 0; }
 .bb-chosen > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bb-chosen button { flex: none; }
