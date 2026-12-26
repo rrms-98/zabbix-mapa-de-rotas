@@ -104,3 +104,4 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-bar, .bb-alarm { max-width: calc(100% - 66px); box-sizing: border-box; }
 	.bb-panel { max-height: calc(100% - 150px); }
 }
+.bb-toast button { margin-left: 12px; }

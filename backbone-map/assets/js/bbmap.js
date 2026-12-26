@@ -203,6 +203,7 @@
 			this.shapes = new Map();
 			this.status = {};
 			this.selected = null;
+			this.toolNodes = {};
 			this.mode = 'view'; // view | draw | form | multi | import
 			this.multi = new Set();
 			this.open = new Set();
@@ -219,19 +220,19 @@
 				this.fileInput.value = '';
 				if (file) this.importFile(file);
 			}});
-			const tool = (name, label, title, action) => el('button', {type: 'button', class: 'bb-tool', title, 'aria-pressed': 'false', onclick: (e) => {
-				const node = e.currentTarget;
-				action();
-				// O bloco fica marcado enquanto a ferramenta estiver aberta.
-				if (this.mode !== 'view') node.setAttribute('aria-pressed', 'true');
+			// Clicar em outra ferramenta troca; clicar na que está aberta fecha.
+			const tool = (name, label, title, action) => this.toolNodes[name] = el('button', {type: 'button', class: 'bb-tool', title, 'aria-pressed': 'false', onclick: () => {
+				const open = this.toolNodes[name].getAttribute('aria-pressed') === 'true';
+				const go = () => { if (!open) action(); };
+				if (this.guard(go)) go();
 			}}, icon(name), el('span', {}, label));
 			this.tools = edit && el('div', {class: 'bb-tools'},
 				tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
 				tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
-				tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.guard() && this.fileInput.click()),
+				tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
 				tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti()),
-				tool('motion', 'Animação', 'Animação geral das rotas', () => this.guard() && this.animationForm()),
-				tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.guard() && this.soundForm()),
+				tool('motion', 'Animação', 'Animação geral das rotas', () => this.animationForm()),
+				tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.soundForm()),
 				this.fileInput
 			);
 			this.tree = el('div', {class: 'bb-tree'});
@@ -259,7 +260,7 @@
 					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
 				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
 				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'),
-				this.soundLink = button('', () => this.guard() && this.soundForm(), 'btn-link'),
+				this.soundLink = button('', () => this.guard(() => this.soundForm()) && this.soundForm(), 'btn-link'),
 				this.muteButton = button('Silenciar alarme', () => this.silence()), this.info
 			);
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
@@ -337,7 +338,26 @@
 
 		set mode(value) {
 			this.currentMode = value;
-			if (value === 'view') this.tools?.querySelectorAll?.('[aria-pressed=true]').forEach((node) => node.setAttribute('aria-pressed', 'false'));
+			if (value === 'view') this.leave = null;
+			for (const node of Object.values(this.toolNodes)) node.setAttribute('aria-pressed', 'false');
+		}
+
+		/* Entra num modo. "cancel" sai dele sem gravar e "dirty" diz se há algo que se perderia. */
+		enter(mode, tool, cancel, dirty = () => false) {
+			this.mode = mode;
+			this.leave = {cancel, dirty};
+			this.toolNodes[tool]?.setAttribute('aria-pressed', 'true');
+		}
+
+		/* Enquanto grava, não dá para trocar de ferramenta. Se falhar, volta ao que era. */
+		async saving(action) {
+			const {leave} = this;
+			this.leave = null;
+			try { await action(); }
+			catch (e) {
+				this.leave = leave;
+				this.message(e.message, true);
+			}
 		}
 
 		/* Recolhe a faixa do título e traz para o mapa os botões que ficam nela. */
@@ -593,12 +613,13 @@
 
 		soundForm() {
 			this.select(null);
-			this.mode = 'form';
 			const cfg = {...this.soundConfig};
 			const on = el('input', {type: 'checkbox', class: 'bb-check', checked: this.sound.on});
 			const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), onchange: () => listen('blip')});
 			const listen = (name) => this.sound.preview(name, volume.value / 100);
 			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); this.drawSound(); };
+			const before = JSON.stringify([cfg, on.checked, volume.value]);
+			this.enter('form', 'sound', close, () => JSON.stringify([cfg, on.checked, volume.value]) !== before);
 			const choice = (event, label) => {
 				const select = el('select', {'aria-label': label}, el('option', {value: 'none'}, 'Sem som'),
 					Object.entries(RouteSound.SOUNDS).map(([value, sound]) => el('option', {value, selected: value === cfg[event]}, sound.label)));
@@ -620,16 +641,13 @@
 					choice('back', 'Rota voltou'),
 					choice('high', 'Uso alto ou alerta')
 				] : []),
-				el('div', {class: 'bb-actions'}, button('Salvar', async () => {
-					try {
-						if (this.config.can_edit) await this.edit('save_sound', {sound: cfg});
-						this.soundConfig = cfg;
-						this.sound.save(on.checked, volume.value / 100);
-						close();
-						this.message('Salvo.');
-					}
-					catch (e) { this.message(e.message, true); }
-				}, ''), button('Cancelar', close))
+				el('div', {class: 'bb-actions'}, button('Salvar', () => this.saving(async () => {
+					if (this.config.can_edit) await this.edit('save_sound', {sound: cfg});
+					this.soundConfig = cfg;
+					this.sound.save(on.checked, volume.value / 100);
+					close();
+					this.message('Salvo.');
+				}), ''), button('Cancelar', close))
 			], close);
 		}
 
@@ -708,7 +726,6 @@
 
 		animationForm() {
 			this.select(null);
-			this.mode = 'form';
 			const saved = this.animation;
 			this.animation = {...saved};
 			const apply = () => { for (const id of this.shapes.keys()) this.style(id); this.syncAnimation(); };
@@ -718,6 +735,7 @@
 				this.panel.hidden = true;
 				this.panel.replaceChildren();
 			};
+			this.enter('form', 'motion', () => close(), () => JSON.stringify(this.animation) !== JSON.stringify(saved));
 			const unlinked = el('input', {type: 'checkbox', class: 'bb-check', checked: this.animation.unlinked, onchange: () => {
 				this.animation.unlinked = unlinked.checked;
 				apply();
@@ -726,14 +744,11 @@
 				el('p', {class: 'bb-muted'}, 'Vale para todas as rotas do mapa, para todos os usuários.'),
 				this.animationFields(this.animation, apply),
 				el('label', {class: 'bb-inline'}, unlinked, 'Animar também as rotas sem porta vinculada'),
-				el('div', {class: 'bb-actions'}, button('Salvar', async () => {
-					try {
-						await this.edit('save_animation', {animation: this.animation});
-						close(true);
-						this.message('Salvo.');
-					}
-					catch (e) { this.message(e.message, true); }
-				}, ''), button('Cancelar', () => close()))
+				el('div', {class: 'bb-actions'}, button('Salvar', () => this.saving(async () => {
+					await this.edit('save_animation', {animation: this.animation});
+					close(true);
+					this.message('Salvo.');
+				}), ''), button('Cancelar', () => close()))
 			], () => close());
 		}
 
@@ -827,7 +842,7 @@
 				nodes.push(el('div', {class: 'bb-layer'}, check,
 					button((open ? '▾ ' : '▸ ') + layer.name, () => this.flip(layer.layerid), 'bb-name'),
 					el('span', {class: 'bb-count'}, String(all.length)),
-					this.config.can_edit && button('⋯', () => this.guard() && this.layerForm(layer), 'bb-more')
+					this.config.can_edit && button('⋯', () => this.guard(() => this.layerForm(layer)) && this.layerForm(layer), 'bb-more')
 				));
 				if (!open) continue;
 
@@ -869,16 +884,31 @@
 
 		/* ----- interação ----- */
 
-		guard() {
-			if (this.mode === 'view') { this.dismissFocus(false); return true; }
-			this.message('Salve ou cancele o que está aberto antes de continuar.', true);
-			return false;
+		/* Libera para outra ação, fechando o que estiver aberto. Se houver algo a perder, pergunta e segue com "retry". */
+		guard(retry = null) {
+			if (this.mode !== 'view') {
+				if (!this.leave) {
+					this.message('Aguarde terminar de gravar.');
+					return false;
+				}
+				if (this.leave.dirty()) {
+					this.message('Há algo que ainda não foi salvo.', true, retry && ['Descartar e trocar', () => {
+						this.toast.remove();
+						this.leave?.cancel();
+						if (this.mode === 'view') { this.dismissFocus(false); retry(); }
+					}]);
+					return false;
+				}
+				this.leave.cancel();
+			}
+			this.dismissFocus(false);
+			return true;
 		}
 
-		message(text, error = false) {
+		message(text, error = false, action = null) {
 			clearTimeout(this.messageTimer);
 			this.toast?.remove();
-			this.toast = el('div', {class: 'bb-toast' + (error ? ' bb-error' : ''), role: 'alert'}, text);
+			this.toast = el('div', {class: 'bb-toast' + (error ? ' bb-error' : ''), role: 'alert'}, text, action && button(action[0], action[1]));
 			this.root.append(this.toast);
 			this.messageTimer = setTimeout(() => this.toast.remove(), error ? 8000 : 4000);
 		}
@@ -893,10 +923,7 @@
 				if (this.objects.get(id).type === LINE) this.toggleMulti([id]);
 				return;
 			}
-			if (this.mode !== 'view') {
-				if (zoom) this.guard();
-				return;
-			}
+			if (this.mode !== 'view' && !(zoom && this.guard(() => this.onObjectClick(id, true)))) return;
 			if (zoom) this.fit([id]);
 			this.clickedObject = !zoom;
 			this.select(id);
@@ -929,7 +956,7 @@
 		startDraw(type) {
 			if (!this.guard()) return;
 			this.select(null);
-			this.mode = 'draw';
+			this.enter('draw', type === POINT ? 'pin' : 'route', () => this.cancelDraw(), () => this.draft.points.length > 0);
 			this.draft = {type, points: [], line: L.polyline([], {color: '#b100cd', weight: 4, interactive: false}).addTo(this.map),
 				guide: L.polyline([], {color: '#b100cd', weight: 2, dashArray: '4 6', interactive: false}).addTo(this.map)};
 			this.canvas.classList.add('bb-cross');
@@ -1185,11 +1212,11 @@
 
 		layerForm(layer) {
 			this.select(null);
-			this.mode = 'form';
 			const name = el('input', {type: 'text', value: layer.name, maxLength: 255});
 			const visible = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1});
 			const count = [...this.objects.values()].filter((o) => o.layerid === layer.layerid).length;
 			const close = () => { this.mode = 'view'; this.panel.hidden = true; };
+			this.enter('form', null, close, () => name.value !== layer.name || visible.checked !== (layer.visible == 1));
 			this.showPanel('Camada', [
 				this.field('Nome', name),
 				el('label', {class: 'bb-inline'}, visible, 'Aparece ao abrir o mapa, para todos'),
@@ -1213,7 +1240,6 @@
 
 		objectForm(object, replaced = []) {
 			this.dismissFocus(false);
-			this.mode = 'form';
 			this.setBar();
 			const names = {[LINE]: 'rota', [POINT]: 'ponto', [AREA]: 'área'};
 			const layer = this.layerSelect(object.layerid || this.lastLayer || this.layers[0]?.layerid);
@@ -1253,11 +1279,18 @@
 				this.panel.replaceChildren();
 				this.drawAll();
 			};
+			const cancel = () => { close(); this.select(object.objectid || null); };
+			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
+			const values = () => JSON.stringify([object.geom, object.links, host, name.value, grp.value, descr.value, color.value, width.value, layer.node.firstChild.value]);
+			const before = values();
+			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
 				if (!name.value.trim()) { name.focus(); this.message('Dê um nome.', true); return; }
 				const incomplete = object.links.some((link) => ['a', 'b'].some((s) => link[s] && link[s].keep === undefined && !link[s].keys));
 				if (incomplete) { this.message('Escolha a porta do host, ou limpe esse lado.', true); return; }
 				save.disabled = true;
+				const {leave} = this;
+				this.leave = null;
 				try {
 					const data = {...object, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
 						hostid: host ? host.a?.hostid || null : null, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
@@ -1268,12 +1301,12 @@
 					this.select(result.objectids[0]);
 					this.message('Salvo.');
 				}
-				catch (e) { this.message(e.message, true); }
+				catch (e) { this.leave = leave; this.message(e.message, true); }
 				save.disabled = false;
 			}, '');
-			content.push(el('div', {class: 'bb-actions'}, save, button('Cancelar', () => { close(); this.select(object.objectid || null); })));
+			content.push(el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel)));
 			this.showPanel((object.objectid ? 'Editar ' : 'Nova ').replace('Nova ', object.type === POINT ? 'Novo ' : 'Nova ') + names[object.type],
-				content.filter(Boolean), () => { close(); this.select(object.objectid || null); });
+				content.filter(Boolean), cancel);
 			this.startGeometry(object);
 			if (!object.objectid) name.focus();
 		}
@@ -1368,7 +1401,7 @@
 		startMulti() {
 			if (!this.guard()) return;
 			this.select(null);
-			this.mode = 'multi';
+			this.enter('multi', 'check', () => this.endMulti(), () => this.multi.size > 1);
 			this.renderTree();
 			this.multiBar();
 		}
@@ -1460,7 +1493,6 @@
 			}
 			this.toast?.remove();
 			this.select(null);
-			this.mode = 'import';
 
 			const groups = new Map();
 			for (const item of data.items) groups.set(item.grp, [...(groups.get(item.grp) || []), item]);
@@ -1486,8 +1518,10 @@
 				save.disabled = !items.length;
 			};
 			const close = () => { this.preview.remove(); this.mode = 'view'; this.panel.hidden = true; };
+			this.enter('import', 'import', close);
 			const save = button('Importar', async () => {
 				save.disabled = cancel.disabled = true;
+				this.leave = null;
 				const items = chosen(), created = [], known = this.layers.length;
 				let layerid = null;
 				try {
