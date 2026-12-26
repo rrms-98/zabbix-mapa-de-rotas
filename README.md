@@ -12,6 +12,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Gráfico no painel da rota:** clique na rota para ver download e upload em gradiente, com média e pico de 1 hora, 6 horas, 24 horas ou 7 dias.
 - **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
+- **Tour pelos enlaces:** passa sozinho por cada rota com porta vinculada, com o painel e o gráfico abertos. O tempo por enlace é configurável, de 5 segundos a 2 minutos, em cada navegador. Pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
 - **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
@@ -47,7 +48,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.19 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
+- **Zabbix 7.0 ou mais novo.** A versão 1.20 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 

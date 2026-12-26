@@ -188,9 +188,10 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-updated.bb-error { color: #e02f2f; font-weight: bold; }
 #bbmap .bb-keys-button { display: none; }
 #bbmap footer { box-sizing: border-box; height: 40px; padding: 12px 10px; }
-@container (max-width: 1230px) {
-	.bb-legend, .bb-keys { gap: 11px; }
-	.bb-base, .bb-updated { padding-left: 11px; }
+@container (max-width: 1310px) {
+	.bb-legend, .bb-keys { gap: 8px; }
+	.bb-base, .bb-updated { padding-left: 8px; }
+	#bbmap .bb-toggle { padding: 0 6px; }
 	.bb-base .bb-menu { width: 140px; }
 	.bb-toggle:not(.bb-blocked):not(.bb-mute):not(.bb-keys-button) > span:last-child, .bb-base > span { display: none; }
 }
@@ -278,3 +279,18 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-flow-tip[hidden] { display: none; }
 .bb-flow-tip > div + div { display: flex; align-items: center; gap: 6px; }
 .bb-flow-tip b { margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+/* Tour pelos enlaces */
+.bb-tour { position: absolute; z-index: 2; left: 56px; top: 10px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; max-width: calc(100% - 440px); padding: 7px 8px 9px 14px; background: var(--bb-bg); border: 1px solid var(--bb-line); border-radius: 10px; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); overflow: hidden; }
+.bb-tour[hidden] { display: none; }
+.bb-tour-text { min-width: 150px; line-height: 17px; }
+.bb-tour-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-tour-buttons { display: flex; flex: none; }
+.bb-tour-time { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--bb-line); }
+.bb-tour-time i { display: block; height: 100%; background: var(--bb-link); transition: width .5s linear; }
+.bb-tour-label { display: flex !important; justify-content: space-between; }
+.bb-tour-label b { color: var(--bb-text); }
+@container (max-width: 860px) {
+	.bb-tour { right: 10px; max-width: none; justify-content: space-between; }
+	.bb-tour-text { min-width: 0; }
+	#bbmap .bb-tour:not([hidden]) ~ .bb-panel { top: 68px; max-height: calc(100% - 118px); }
+}

@@ -25,6 +25,7 @@
 	const REFRESH = 30000;
 	const FOCUS_TURN = 15000; // tempo em cada rota quando há mais de uma caída
 	const FOCUS_IDLE = 20000; // não puxa o mapa de quem mexeu nele há menos que isso
+	const TOUR_IDLE = 60000; // o tour espera isto depois que alguém mexe no mapa
 	const MAX_HANDLES = 250;
 
 	const el = (tag, props = {}, ...children) => {
@@ -56,6 +57,13 @@
 		focus: '<circle cx="10" cy="10" r="4.5"/><path d="M10 2v3.5M10 14.5V18M2 10h3.5M14.5 10H18"/>',
 		lanes: '<path d="M3 16c5 0 4-9 14-9M3 12c4 0 3-8 14-8M6 17c6 0 4-7 11-7"/>',
 		mute: '<path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 8l4 4M17.5 8l-4 4"/>',
+		tour: '<circle cx="10" cy="10" r="7.5"/><path d="M8.3 6.8v6.4l5-3.2z"/>',
+		prev: '<path d="M14 5l-6 5 6 5zM5.5 5v10"/>',
+		next: '<path d="M6 5l6 5-6 5zM14.5 5v10"/>',
+		pause: '<path d="M7 5v10M13 5v10"/>',
+		play: '<path d="M7 4.5v11l8-5.5z"/>',
+		adjust: '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>',
+		stop: '<path d="M5 5l10 10M15 5 5 15"/>',
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
 	};
@@ -296,6 +304,7 @@
 				el('div', {class: 'bb-toggles'},
 					this.muteButton = el('button', {type: 'button', class: 'bb-toggle bb-mute', title: 'Silenciar alarme', 'aria-label': 'Silenciar alarme', onclick: () => this.silence()},
 						icon('mute'), el('span', {}, 'Silenciar')),
+					this.tourToggle = toggle('tour', 'Tour', () => this.tour.on ? this.setTour(false) : this.guard(() => this.tourForm()) && this.tourForm()),
 					this.animToggle = toggle('motion', 'Animação', () => this.setMotion(!this.anim.enabled)),
 					this.focusToggle = toggle('focus', 'Zoom na queda', () => this.setFocus(!this.focusOn)),
 					this.lanesToggle = toggle('lanes', 'Separar rotas', () => this.setLanes(!this.lanesOn)),
@@ -306,7 +315,7 @@
 			this.openSide = el('button', {type: 'button', title: 'Mostrar painel de rotas', 'aria-label': 'Mostrar painel de rotas', 'aria-controls': 'bb-side',
 				onclick: () => { this.toggleSide(true); this.closeSide.focus(); }}, icon('panel'));
 			this.corner = el('div', {class: 'bb-corner'}, this.openSide);
-			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.corner, this.bar, this.alarm, this.legend, this.panel));
+			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.corner, this.bar, this.alarm, this.tourBar = el('div', {class: 'bb-tour', hidden: true}), this.legend, this.panel));
 
 			let side = null;
 			try { side = localStorage.getItem('bbmap.side'); } catch (e) { /* sem armazenamento local */ }
@@ -340,6 +349,7 @@
 				this.root.addEventListener(name, () => { this.touched = Date.now(); }, {capture: true, passive: true});
 			}
 			setInterval(() => this.nextFocus(), FOCUS_TURN);
+			this.startTour();
 			this.map.on('click', (e) => this.onMapClick(e));
 			this.map.on('dblclick', (e) => this.mode === 'draw' ? this.finishDraw() : this.mode === 'view' && this.map.setZoomAround(e.latlng, this.map.getZoom() + 1));
 			this.map.on('mousemove', (e) => this.onMapMove(e));
@@ -610,6 +620,8 @@
 
 		focusOnRoute(id, force = false) {
 			const {focus} = this;
+			// A queda tem preferência: o tour sai de cena e continua quando ela acabar.
+			if (this.tour.id) this.leaveTour();
 			if (!focus.current) focus.view = {center: this.map.getCenter(), zoom: this.map.getZoom()};
 			focus.current = id;
 			this.restyle();
@@ -664,7 +676,179 @@
 
 		/* Fica apagada quem não está caída enquanto há uma rota em foco. */
 		dimmed(id) {
+			if (this.tour.id && this.tour.id === this.selected) return id !== this.selected && this.objects.get(id).type === LINE;
 			return !!this.focus.current && this.stateOf(id) !== 'down' && id !== this.selected;
+		}
+
+		/* ----- tour pelos enlaces ----- */
+
+		startTour() {
+			// id: enlace na tela; last: último visitado; left: tempo que falta; hold: pausado no botão.
+			this.tour = {on: false, seconds: 20, overview: true, id: null, last: null, left: 0, hold: false, state: null};
+			try {
+				const saved = JSON.parse(localStorage.getItem('bbmap.tour')) || {};
+				if (saved.seconds >= 5 && saved.seconds <= 300) this.tour.seconds = +saved.seconds;
+				if (typeof saved.overview === 'boolean') this.tour.overview = saved.overview;
+				this.tour.on = saved.on === true;
+			} catch (e) { /* sem armazenamento local */ }
+			this.drawTourToggle();
+			let before = performance.now();
+			setInterval(() => {
+				const now = performance.now(), passed = Math.min(now - before, 2000);
+				before = now;
+				this.tourTick(passed);
+			}, 500);
+		}
+
+		saveTour() {
+			const {on, seconds, overview} = this.tour;
+			try { localStorage.setItem('bbmap.tour', JSON.stringify({on, seconds, overview})); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		drawTourToggle() {
+			const {on} = this.tour;
+			this.setToggle(this.tourToggle, on, `Tour pelos enlaces: ${on ? 'ligado, clique para parar' : 'desligado'} (só neste navegador)`);
+		}
+
+		setTour(on) {
+			const {tour} = this, routes = this.tourRoutes();
+			if (on && !routes.length) { this.message('Nenhuma rota com porta vinculada nas camadas marcadas.', true); return; }
+			const showing = tour.id;
+			Object.assign(tour, {on, last: null, left: 0, hold: false, state: null});
+			this.touched = 0;
+			this.saveTour();
+			this.drawTourToggle();
+			if (on) { this.tourTick(0); return; }
+			this.tourBar.hidden = true;
+			this.leaveTour();
+			if (showing) this.fit(routes);
+		}
+
+		/* Rotas com porta vinculada nas camadas marcadas, na ordem da lista. */
+		tourRoutes() {
+			const order = new Map(this.layers?.map((layer, i) => [layer.layerid, i]));
+			return [...this.shapes.keys()].filter((id) => this.objects.get(id)?.type === LINE && this.objects.get(id).links.length)
+				.map((id) => this.objects.get(id))
+				.sort((a, b) => order.get(a.layerid) - order.get(b.layerid) || a.name.localeCompare(b.name, 'pt-BR', {numeric: true}))
+				.map((object) => object.objectid);
+		}
+
+		leaveTour() {
+			const {id} = this.tour;
+			this.tour.id = null;
+			if (id && this.selected === id) this.select(null);
+			this.restyle();
+		}
+
+		tourTick(passed) {
+			const {tour} = this;
+			if (!tour.on || !this.objects.size || document.hidden) return;
+			const wait = TOUR_IDLE - (Date.now() - (this.touched || 0));
+			const state = this.mode !== 'view' || this.focus.current ? 'away' : tour.hold ? 'hold' : wait > 0 ? 'touched' : 'run';
+			const back = state === 'run' && tour.state !== 'run';
+			tour.state = state;
+			if (state === 'away' && tour.id) { tour.id = null; this.restyle(); }
+			if (state === 'run') {
+				tour.left -= passed;
+				// Na volta de uma pausa, mostra de novo o mesmo enlace: o mapa pode ter sido movido.
+				if (back) this.tourShow(tour.last !== null && this.tourStops().includes(tour.last) ? tour.last : this.tourNext(1));
+				else if (tour.left <= 0) this.tourShow(this.tourNext(1));
+			}
+			if (tour.on) this.drawTour(wait);
+		}
+
+		/* Paradas da volta: os enlaces e, no fim, o mapa inteiro. */
+		tourStops() {
+			const routes = this.tourRoutes();
+			return this.tour.overview && routes.length > 1 ? [...routes, 'all'] : routes;
+		}
+
+		tourNext(step) {
+			const stops = this.tourStops(), at = stops.indexOf(this.tour.last);
+			return stops[at < 0 ? 0 : (at + step + stops.length) % stops.length];
+		}
+
+		tourShow(stop) {
+			const {tour} = this;
+			if (stop === undefined) { this.setTour(false); this.message('Tour encerrado: nenhuma rota com porta vinculada nas camadas marcadas.'); return; }
+			const same = tour.last === stop && this.selected === tour.id && tour.id;
+			tour.last = stop;
+			tour.left = tour.seconds * 1000;
+			tour.id = stop === 'all' ? null : stop;
+			this.map.closePopup();
+			this.select(tour.id);
+			this.restyle();
+			const {x} = this.map.getSize(), side = x > 720 ? 392 : 40;
+			if (tour.id) this.map.fitBounds(this.boundsOf(tour.id), {paddingTopLeft: [60, 80], paddingBottomRight: [side, 50], maxZoom: 15, animate: false});
+			else this.fit(this.tourRoutes());
+			// Corte com transição curta: voar entre enlaces distantes carrega mapa demais para uma TV.
+			if (!same && this.anim.enabled) this.canvas.animate([{opacity: .25}, {opacity: 1}], {duration: 500, easing: 'ease-out'});
+		}
+
+		drawTour(wait) {
+			const {tour} = this, stops = this.tourStops();
+			this.tourBar.hidden = tour.state === 'away' || !tour.on;
+			if (this.tourBar.hidden) return;
+			if (!this.tourNodes) {
+				const act = (name, title, action) => el('button', {type: 'button', class: 'bb-icon', title, 'aria-label': title, onclick: () => { this.touched = 0; action(); this.tourTick(0); }}, icon(name));
+				const go = (step) => () => { tour.state = 'run'; this.tourShow(this.tourNext(step)); };
+				const nodes = this.tourNodes = {name: el('strong'), note: el('span', {class: 'bb-muted'}), fill: el('i')};
+				nodes.pause = act('pause', 'Pausar', () => { tour.hold = tour.state === 'run'; });
+				this.tourBar.append(el('div', {class: 'bb-tour-text'}, nodes.name, nodes.note),
+					el('div', {class: 'bb-tour-buttons'}, act('prev', 'Enlace anterior', go(-1)), nodes.pause, act('next', 'Próximo enlace', go(1)),
+						act('adjust', 'Ajustar o tour', () => this.tourForm()), act('stop', 'Parar o tour', () => this.setTour(false))),
+					el('div', {class: 'bb-tour-time'}, nodes.fill));
+			}
+			const {name, note, fill, pause} = this.tourNodes, running = tour.state === 'run';
+			name.textContent = tour.last === 'all' ? 'Todos os enlaces' : this.objects.get(tour.last)?.name || 'Tour pelos enlaces';
+			const at = stops.indexOf(tour.last) + 1, many = stops.filter((stop) => stop !== 'all').length;
+			note.textContent = tour.state === 'hold' ? 'Tour pausado' : tour.state === 'touched' ? `Tour pausado, volta em ${Math.ceil(wait / 1000)} s`
+				: tour.last === 'all' ? 'Fim da volta' : `Enlace ${at} de ${many}`;
+			const spent = 100 - tour.left / tour.seconds / 10;
+			fill.style.width = Math.max(0, Math.min(100, spent)) + '%';
+			if (pause.dataset.on !== String(running)) {
+				pause.dataset.on = String(running);
+				pause.title = running ? 'Pausar' : 'Continuar';
+				pause.setAttribute('aria-label', pause.title);
+				pause.replaceChildren(icon(running ? 'pause' : 'play'));
+			}
+		}
+
+		tourForm() {
+			this.select(null);
+			const {tour} = this;
+			const say = (s) => s < 60 ? `${s} segundos` : `${Math.floor(s / 60)} min` + (s % 60 ? ` ${s % 60} s` : '');
+			const time = el('input', {type: 'range', min: 5, max: 120, step: 5, 'aria-label': 'Tempo em cada enlace'});
+			time.value = tour.seconds;
+			const overview = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: tour.overview});
+			const shown = el('b'), total = el('p', {class: 'bb-muted'});
+			const draw = () => {
+				const n = this.tourRoutes().length, stops = n + (overview.checked && n > 1 ? 1 : 0);
+				shown.textContent = say(+time.value);
+				time.setAttribute('aria-valuetext', shown.textContent);
+				total.textContent = n ? `${plural(n, 'enlace', 'enlaces')} · a volta completa leva ${say(stops * time.value)}` : 'Nenhuma rota com porta vinculada nas camadas marcadas.';
+			};
+			time.addEventListener('input', draw);
+			overview.addEventListener('change', draw);
+			draw();
+			const values = () => JSON.stringify([time.value, overview.checked]), before = values();
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			this.enter('form', null, close, () => values() !== before);
+			this.showPanel('Tour pelos enlaces', [
+				el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
+				el('h5', {}, 'Neste navegador'),
+				el('div', {class: 'bb-field'}, el('span', {class: 'bb-tour-label'}, 'Tempo em cada enlace', shown), time),
+				el('label', {class: 'bb-inline'}, overview, 'Mostrar todos no fim da volta'),
+				total,
+				el('div', {class: 'bb-actions'}, button(tour.on ? 'Salvar' : 'Iniciar tour', () => {
+					tour.seconds = +time.value;
+					tour.overview = overview.checked;
+					tour.left = Math.min(tour.left, tour.seconds * 1000);
+					close();
+					this.touched = 0;
+					if (tour.on) this.saveTour(); else this.setTour(true);
+				}, ''), button('Cancelar', close))
+			], close);
 		}
 
 		/* ----- som ----- */
@@ -1074,6 +1258,8 @@
 			if (old) this.style(old);
 			if (id) { this.style(id); this.showDetails(id); }
 			else this.panel.hidden = true;
+			// Outra rota escolhida no meio do tour: as demais deixam de ficar apagadas.
+			if (this.tour.id && this.tour.id !== id) { this.tour.id = null; this.restyle(); }
 			this.renderTree();
 		}
 
