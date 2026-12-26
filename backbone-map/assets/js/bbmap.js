@@ -53,6 +53,10 @@
 		sound: '<path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/>',
 		collapse: '<path d="M10 5l-5 5 5 5M16 5l-5 5 5 5"/>',
 		panel: '<rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M8 4v12M11.5 8l2 2-2 2"/>',
+		focus: '<circle cx="10" cy="10" r="4.5"/><path d="M10 2v3.5M10 14.5V18M2 10h3.5M14.5 10H18"/>',
+		lanes: '<path d="M3 16c5 0 4-9 14-9M3 12c4 0 3-8 14-8M6 17c6 0 4-7 11-7"/>',
+		mute: '<path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 8l4 4M17.5 8l-4 4"/>',
+		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
 	};
 	const icon = (name) => {
@@ -253,16 +257,28 @@
 			this.panel = el('div', {class: 'bb-panel', hidden: true});
 			this.bar = el('div', {class: 'bb-bar', hidden: true, role: 'status'});
 			this.info = el('span', {class: 'bb-updated'});
+			const toggle = (name, label, action) => el('button', {type: 'button', class: 'bb-toggle', onclick: action}, icon(name), el('span', {}, label));
+			const key = (color, label, title = label) => el('span', {title}, el('i', {style: 'background:' + color}), label);
+			const keys = el('div', {class: 'bb-keys', id: 'bb-keys'},
+				key(STATES.ok.color, 'No ar'), key(STATES.high.color, 'Alerta', STATES.high.label), key(STATES.down.color, 'Caída'), key(STATES.unknown.color, 'Sem dado'),
+				key('linear-gradient(90deg, #2774a4 50%, #9b59b6 50%)', 'Sem porta', 'Sem porta vinculada: usa a cor do desenho'));
+			// Em tela estreita a legenda fica guardada neste botão.
+			const showKeys = (open) => { keys.classList.toggle('bb-open', open); keysButton.setAttribute('aria-expanded', String(open)); };
+			const keysButton = el('button', {type: 'button', class: 'bb-toggle bb-keys-button', 'aria-controls': 'bb-keys', 'aria-expanded': 'false',
+				onclick: () => showKeys(!keys.classList.contains('bb-open'))}, icon('keys'), el('span', {}, 'Legenda'));
+			document.addEventListener('pointerdown', (e) => keys.contains(e.target) || keysButton.contains(e.target) || showKeys(false), true);
 			this.legend = el('div', {class: 'bb-legend'},
-				Object.values(STATES).map((state) => el('span', {}, el('i', {style: 'background:' + state.color}), state.label)),
-				el('span', {}, el('i', {class: 'bb-own'}), 'Sem porta vinculada'),
-				el('div', {class: 'bb-base'}, 'Mapa:', BbUi.menu(this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
+				keysButton, keys,
+				el('div', {class: 'bb-base'}, el('span', {}, 'Mapa'), BbUi.menu(this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
 					Object.entries(BASES).map(([value, {label, back}]) => el('option', {value, 'data-swatch': back}, label))), {label: 'Mapa de fundo'})),
-				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
-				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'),
-				this.lanesToggle = button('', () => this.setLanes(!this.lanesOn), 'btn-link'),
-				this.soundLink = button('', () => this.guard(() => this.soundForm()) && this.soundForm(), 'btn-link'),
-				this.muteButton = button('Silenciar alarme', () => this.silence()), this.info
+				el('div', {class: 'bb-toggles'},
+					this.muteButton = el('button', {type: 'button', class: 'bb-toggle bb-mute', title: 'Silenciar alarme', 'aria-label': 'Silenciar alarme', onclick: () => this.silence()},
+						icon('mute'), el('span', {}, 'Silenciar')),
+					this.animToggle = toggle('motion', 'Animação', () => this.setMotion(!this.anim.enabled)),
+					this.focusToggle = toggle('focus', 'Zoom na queda', () => this.setFocus(!this.focusOn)),
+					this.lanesToggle = toggle('lanes', 'Separar rotas', () => this.setLanes(!this.lanesOn)),
+					this.soundLink = toggle('sound', 'Som', () => this.guard(() => this.soundForm()) && this.soundForm())),
+				this.info
 			);
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
 			this.openSide = el('button', {type: 'button', title: 'Mostrar painel de rotas', 'aria-label': 'Mostrar painel de rotas', 'aria-controls': 'bb-side',
@@ -338,6 +354,14 @@
 			this.root.classList.toggle('bb-closed', !open);
 			this.openSide.hidden = open;
 			if (save) try { localStorage.setItem('bbmap.side', open ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		/* Botão da barra de baixo: aceso ou riscado, com o estado escrito na dica. */
+		setToggle(node, on, text, press = true) {
+			node.classList.toggle('bb-off', !on);
+			node.title = text;
+			node.setAttribute('aria-label', text);
+			if (press) node.setAttribute('aria-pressed', String(on));
 		}
 
 		get mode() { return this.currentMode; }
@@ -424,7 +448,8 @@
 			try {
 				const data = await this.request('bbmap.status');
 				this.status = data.status;
-				this.info.textContent = 'Atualizado às ' + data.time;
+				this.info.textContent = data.time;
+				this.info.title = 'Atualizado às ' + data.time;
 				this.info.classList.remove('bb-error');
 				for (const id of this.shapes.keys()) this.style(id);
 				this.syncAnimation();
@@ -437,7 +462,8 @@
 				}
 			}
 			catch (e) {
-				this.info.textContent = 'Sem atualização: ' + e.message;
+				this.info.textContent = 'Sem atualização';
+				this.info.title = e.message;
 				this.info.classList.add('bb-error');
 			}
 		}
@@ -471,8 +497,7 @@
 
 		setLanes(on, save = true) {
 			this.lanesOn = on;
-			this.lanesToggle.textContent = 'Separar rotas: ' + (on ? 'ligado' : 'desligado');
-			this.lanesToggle.title = 'Mostra lado a lado as rotas que passam pelo mesmo lugar. Vale só para este navegador';
+			this.setToggle(this.lanesToggle, on, `Separar rotas que passam pelo mesmo lugar: ${on ? 'ligado' : 'desligado'} (só neste navegador)`);
 			if (save) try { localStorage.setItem('bbmap.lanes', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			this.applyLanes();
 		}
@@ -530,8 +555,7 @@
 
 		setFocus(on, save = true) {
 			this.focusOn = on;
-			this.focusToggle.textContent = 'Zoom na queda: ' + (on ? 'ligado' : 'desligado');
-			this.focusToggle.title = 'Vale só para este navegador';
+			this.setToggle(this.focusToggle, on, `Zoom na queda: ${on ? 'ligado' : 'desligado'} (só neste navegador)`);
 			if (save) try { localStorage.setItem('bbmap.focus', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			if (on) this.focus.dismissed.clear();
 			this.touched = 0;
@@ -565,7 +589,7 @@
 			if (!force && Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
 			const move = this.anim.enabled && !document.hidden;
 			this.map[move ? 'flyToBounds' : 'fitBounds'](this.boundsOf(id),
-				{paddingTopLeft: [50, 90], paddingBottomRight: [50, 90], maxZoom: 15, ...(move ? {duration: 1.5} : {animate: false})});
+				{paddingTopLeft: [50, 90], paddingBottomRight: [50, 50], maxZoom: 15, ...(move ? {duration: 1.5} : {animate: false})});
 		}
 
 		nextFocus() {
@@ -665,8 +689,10 @@
 		}
 
 		drawSound() {
-			this.soundLink.textContent = 'Som: ' + (!this.sound?.on ? 'desligado' : this.sound.blocked ? 'clique para liberar' : 'ligado');
-			this.soundLink.classList.toggle('bb-blocked', !!this.sound?.on && this.sound.blocked);
+			const on = !!this.sound?.on, blocked = on && this.sound.blocked;
+			this.setToggle(this.soundLink, on, 'Som: ' + (!on ? 'desligado' : blocked ? 'clique para liberar' : 'ligado'), false);
+			this.soundLink.classList.toggle('bb-blocked', blocked);
+			this.soundLink.lastChild.textContent = blocked ? 'Liberar som' : 'Som';
 			this.muteButton.hidden = !this.repeating;
 		}
 
@@ -714,8 +740,7 @@
 
 		setMotion(on, save = true) {
 			this.anim.enabled = on;
-			this.animToggle.textContent = 'Animação: ' + (on ? 'ligada' : 'desligada');
-			this.animToggle.title = 'Vale só para este navegador';
+			this.setToggle(this.animToggle, on, `Animação: ${on ? 'ligada' : 'desligada'} (só neste navegador)`);
 			if (save) try { localStorage.setItem('bbmap.motion', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			for (const id of this.shapes.keys()) this.style(id);
 			this.anim.draw();
