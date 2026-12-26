@@ -13,6 +13,10 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
 - **Tour pelos enlaces:** passa sozinho por cada rota com porta vinculada, com o painel e o gráfico abertos. O tempo por enlace é configurável, de 5 segundos a 2 minutos, em cada navegador. Pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
+- **Localiza rompimentos:** digite a distância medida no OTDR e o módulo mostra o ponto na rota, com coordenadas e link para o Google Maps. Conta a sobra de cabo quando o comprimento da fibra é informado.
+- **Avisa quando o sinal piora:** guarda a potência RX normal de cada porta e deixa a rota amarela quando ela cai, por exemplo, 3 dB. O painel mostra a potência em gráfico de até 30 dias.
+- **Relatório de quedas:** disponibilidade, número de quedas e tempo fora de cada rota em 7, 30 ou 90 dias, com planilha. Usa o histórico e os alertas de link que o Zabbix já guarda.
+- **Exporta KMZ e faz backup:** o backup leva tudo, inclusive os vínculos, e pode ser restaurado em outro Zabbix.
 - **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
@@ -48,7 +52,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.21 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
+- **Zabbix 7.0 ou mais novo.** A versão 1.22 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 

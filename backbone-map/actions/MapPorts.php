@@ -85,6 +85,21 @@ class MapPorts extends Base {
 		);
 		uksort($ports, 'strnatcasecmp');
 
+		if ($optical) {
+			// Leitura atual, para sugerir a potência normal da rota.
+			$values = array_column(API::Item()->get([
+				'output' => ['key_', 'lastvalue', 'lastclock'],
+				'hostids' => $hostid,
+				'filter' => ['key_' => array_column($optical, 'key')]
+			]), null, 'key_');
+
+			foreach ($optical as &$item) {
+				$value = $values[$item['key']] ?? null;
+				$item['value'] = $value && $value['lastclock'] > 0 ? round((float) $value['lastvalue'], 1) : null;
+			}
+			unset($item);
+		}
+
 		usort($optical, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 
 		$result = [];

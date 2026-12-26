@@ -20,7 +20,7 @@ class MapHistory extends Base {
 		$ret = $this->validateInput([
 			'in' => 'db items.itemid',
 			'out' => 'db items.itemid',
-			'hours' => 'required|in 1,6,24,168'
+			'hours' => 'required|in 1,6,24,168,720'
 		]);
 
 		if (!$ret) {
@@ -55,7 +55,7 @@ class MapHistory extends Base {
 		$this->json($result);
 	}
 
-	/** Linhas [hora, média, máximo]. Uma semana vem das médias por hora; o resto, do histórico. */
+	/** Linhas [hora, média, máximo, mínimo]. Uma semana ou mais vem das médias por hora; o resto, do histórico. */
 	private function load(array $item, int $from, int $to): array {
 		$sources = $to - $from > 86400 ? ['trends', 'history'] : ['history', 'trends'];
 
@@ -83,19 +83,19 @@ class MapHistory extends Base {
 		]);
 
 		return array_map(static fn(array $row): array =>
-			[(int) $row['clock'], (float) $row['value'], (float) $row['value']], array_reverse($rows ?: []));
+			[(int) $row['clock'], (float) $row['value'], (float) $row['value'], (float) $row['value']], array_reverse($rows ?: []));
 	}
 
 	private function loadTrends(array $item, int $from, int $to): array {
 		$rows = API::Trend()->get([
-			'output' => ['clock', 'value_avg', 'value_max'],
+			'output' => ['clock', 'value_avg', 'value_max', 'value_min'],
 			'itemids' => $item['itemid'],
 			'time_from' => $from,
 			'time_till' => $to
 		]);
 
 		$rows = array_map(static fn(array $row): array =>
-			[(int) $row['clock'], (float) $row['value_avg'], (float) $row['value_max']], $rows ?: []);
+			[(int) $row['clock'], (float) $row['value_avg'], (float) $row['value_max'], (float) $row['value_min']], $rows ?: []);
 		usort($rows, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
 
 		return $rows;
@@ -105,8 +105,9 @@ class MapHistory extends Base {
 		$step = max(1, ($to - $from) / self::POINTS);
 		$groups = [];
 
-		foreach ($rows as [$clock, $avg, $max]) {
-			$groups[(int) min(self::POINTS - 1, floor(($clock - $from) / $step))][] = [$clock, $avg, $max];
+		foreach ($rows as $row) {
+			$clock = $row[0];
+			$groups[(int) min(self::POINTS - 1, floor(($clock - $from) / $step))][] = $row;
 		}
 
 		$points = [];
@@ -114,8 +115,9 @@ class MapHistory extends Base {
 			$count = count($group);
 			$points[] = [
 				(int) round(array_sum(array_column($group, 0)) / $count),
-				round(array_sum(array_column($group, 1)) / $count, 1),
-				round(max(array_column($group, 2)), 1)
+				round(array_sum(array_column($group, 1)) / $count, 2),
+				round(max(array_column($group, 2)), 2),
+				round(min(array_column($group, 3)), 2)
 			];
 		}
 

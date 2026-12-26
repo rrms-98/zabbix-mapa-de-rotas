@@ -73,6 +73,121 @@ class Store {
 		return $objects;
 	}
 
+	public static function getLinks(string $objectid): array {
+		$row = DBfetch(DBselect('SELECT links FROM bbmap_object WHERE objectid='.self::id($objectid)), false);
+
+		return $row ? json_decode($row['links'], true) ?: [] : [];
+	}
+
+	/**
+	 * Dados extras das rotas: comprimento da fibra e rompimento marcado. Ficam em bbmap_config, um registro por rota.
+	 */
+	public static function getInfos(): array {
+		$result = [];
+		$cursor = DBselect('SELECT name,value FROM bbmap_config WHERE name LIKE '.zbx_dbstr('route:%'));
+
+		while ($row = DBfetch($cursor, false)) {
+			$result[substr($row['name'], 6)] = json_decode($row['value'], true) ?: [];
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Muda só os campos recebidos; null apaga o campo.
+	 */
+	public static function saveInfo(string $objectid, $info): void {
+		if (!is_array($info)) {
+			throw new Exception('Dados da rota inválidos.');
+		}
+
+		$name = 'route:'.self::id($objectid);
+		$result = self::getConfig($name) ?? [];
+
+		if (array_key_exists('fiber_m', $info)) {
+			if ($info['fiber_m'] !== null && (!is_numeric($info['fiber_m']) || $info['fiber_m'] < 1 || $info['fiber_m'] > 20000000)) {
+				throw new Exception('Comprimento da fibra inválido.');
+			}
+			$result['fiber_m'] = $info['fiber_m'] === null ? null : (int) round($info['fiber_m']);
+		}
+
+		if (array_key_exists('fault', $info)) {
+			$fault = $info['fault'];
+
+			if ($fault !== null) {
+				if (!is_array($fault) || !is_numeric($fault['dist_m'] ?? null) || $fault['dist_m'] < 0 || $fault['dist_m'] > 20000000
+						|| !in_array($fault['from'] ?? null, ['start', 'end'], true)) {
+					throw new Exception('Rompimento inválido.');
+				}
+
+				$fault = [
+					'dist_m' => (int) round($fault['dist_m']),
+					'from' => $fault['from'],
+					'point' => self::point($fault['point'] ?? null),
+					'time' => is_int($fault['time'] ?? null) ? $fault['time'] : time(),
+					'user' => self::text($fault['user'] ?? '', 100)
+				];
+			}
+			$result['fault'] = $fault;
+		}
+
+		$result = array_filter($result, static fn($value): bool => $value !== null);
+
+		if ($result) {
+			self::saveConfig($name, $result);
+		}
+		else {
+			self::deleteInfo($objectid);
+		}
+	}
+
+	private static function deleteInfo(string $objectid): void {
+		self::exec('DELETE FROM bbmap_config WHERE name='.zbx_dbstr('route:'.self::id($objectid)));
+	}
+
+	/**
+	 * Grava a potência RX normal de várias portas, sem tocar no resto da rota.
+	 */
+	public static function saveRefs($refs): int {
+		if (!is_array($refs) || count($refs) > 2000) {
+			throw new Exception('Referências inválidas.');
+		}
+
+		$count = 0;
+		$by_object = [];
+		foreach ($refs as $ref) {
+			$by_object[self::id($ref['objectid'] ?? '')][] = $ref;
+		}
+
+		foreach ($by_object as $objectid => $list) {
+			$links = self::getLinks((string) $objectid);
+
+			foreach ($list as $ref) {
+				$index = (int) ($ref['index'] ?? -1);
+				$side = ($ref['side'] ?? '') === 'b' ? 'b' : 'a';
+
+				if (isset($links[$index][$side]['keys']['rx'])) {
+					$links[$index][$side]['ref'] = self::ref($ref);
+					$count++;
+				}
+			}
+
+			self::exec('UPDATE bbmap_object SET links='.zbx_dbstr(json_encode($links)).' WHERE objectid='.$objectid);
+		}
+
+		return $count;
+	}
+
+	/** Potência normal (dBm) e quantos dB ela pode cair antes do aviso. */
+	private static function ref($ref): array {
+		if (!is_array($ref) || !is_numeric($ref['rx'] ?? null) || $ref['rx'] < -60 || $ref['rx'] > 30
+				|| !is_numeric($ref['drop'] ?? null) || $ref['drop'] < 0.5 || $ref['drop'] > 20) {
+			throw new Exception('Potência normal inválida.');
+		}
+
+		return ['rx' => round((float) $ref['rx'], 1), 'drop' => round((float) $ref['drop'], 1)];
+	}
+
 	/**
 	 * Configuração geral gravada, ou null enquanto ninguém mudou a de fábrica.
 	 */
@@ -163,13 +278,16 @@ class Store {
 	}
 
 	public static function deleteLayer(string $layerid): void {
-		self::exec('DELETE FROM bbmap_object WHERE layerid='.self::id($layerid));
+		$objects = DBfetchArray(DBselect('SELECT objectid FROM bbmap_object WHERE layerid='.self::id($layerid)));
+		self::deleteObjects(array_column($objects, 'objectid'));
 		self::exec('DELETE FROM bbmap_layer WHERE layerid='.self::id($layerid));
 	}
 
 	public static function deleteObjects(array $objectids): void {
 		foreach ($objectids as $objectid) {
 			self::exec('DELETE FROM bbmap_object WHERE objectid='.self::id($objectid));
+			// O número pode ser reaproveitado por uma rota nova.
+			self::deleteInfo((string) $objectid);
 		}
 	}
 
@@ -243,6 +361,10 @@ class Store {
 					$set[] = $field.'='.$value;
 				}
 				self::exec('UPDATE bbmap_object SET '.implode(',', $set).' WHERE objectid='.$objectid);
+			}
+
+			if (isset($object['info'])) {
+				self::saveInfo($objectid, $object['info']);
 			}
 
 			$ids[] = $objectid;
@@ -355,6 +477,10 @@ class Store {
 						'port' => self::text($end['port'] ?? '', 255),
 						'keys' => $keys
 					];
+
+					if (isset($end['ref'], $keys['rx'])) {
+						$clean[$side]['ref'] = self::ref($end['ref']);
+					}
 				}
 			}
 

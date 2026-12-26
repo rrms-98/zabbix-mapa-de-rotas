@@ -57,6 +57,9 @@
 		focus: '<circle cx="10" cy="10" r="4.5"/><path d="M10 2v3.5M10 14.5V18M2 10h3.5M14.5 10H18"/>',
 		lanes: '<path d="M3 16c5 0 4-9 14-9M3 12c4 0 3-8 14-8M6 17c6 0 4-7 11-7"/>',
 		mute: '<path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 8l4 4M17.5 8l-4 4"/>',
+		report: '<path d="M3 17h14M5.5 14v-4M10 14V4M14.5 14V8"/>',
+		fault: '<path d="M2 12h4l2-3M18 8h-4l-2 3M8 3.5l1 2.5M13 3l-1.5 2.5M7 17l1.5-2.5M12 17l-1-2.5"/>',
+		export: '<path d="M10 12V3M6.5 6.5 10 3l3.5 3.5M3 13v4h14v-4"/>',
 		tour: '<circle cx="10" cy="10" r="7.5"/><path d="M8.3 6.8v6.4l5-3.2z"/>',
 		prev: '<path d="M14 5l-6 5 6 5zM5.5 5v10"/>',
 		next: '<path d="M6 5l6 5-6 5zM14.5 5v10"/>',
@@ -74,6 +77,15 @@
 	};
 	const clone = (value) => JSON.parse(JSON.stringify(value));
 	const lastFolder = (path) => path.split(' / ').pop();
+	const span = (seconds) => {
+		const d = Math.floor(seconds / 86400), h = Math.floor(seconds % 86400 / 3600), m = Math.floor(seconds % 3600 / 60);
+		return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${Math.round(seconds)} s`;
+	};
+	const moment = (time) => new Date(time * 1000).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit'});
+	const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+	// Aceita "23,4" e "23.4". Vazio ou texto vira null.
+	const decimal = (text) => /^\s*-?\d+([.,]\d+)?\s*$/.test(text) ? parseFloat(text.replace(',', '.')) : null;
+	const inKm = (m) => (m / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 3, useGrouping: false});
 	const plural = (n, one, many) => n.toLocaleString('pt-BR') + ' ' + (n === 1 ? one : many);
 
 	/* ---------- KMZ / KML ---------- */
@@ -260,14 +272,19 @@
 				const go = () => { if (!open) action(); };
 				if (this.guard(go)) go();
 			}}, icon(name), el('span', {}, label));
-			this.tools = edit && el('div', {class: 'bb-tools'},
-				tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
-				tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
-				tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
-				tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti()),
-				tool('motion', 'Animação', 'Animação geral das rotas', () => this.animationForm()),
-				tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.soundForm()),
-				this.fileInput
+			this.tools = el('div', {class: 'bb-tools'},
+				edit && [
+					tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
+					tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
+					tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
+					tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti()),
+					tool('motion', 'Animação', 'Animação geral das rotas', () => this.animationForm()),
+					tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.soundForm())
+				],
+				tool('report', 'Relatórios', 'Quedas, disponibilidade e potência das rotas', () => this.reportForm()),
+				tool('fault', 'Rompimento', 'Achar no mapa a distância medida no OTDR', () => this.faultForm()),
+				tool('export', edit ? 'Exportar' : 'Exportar KMZ', edit ? 'Baixar KMZ, fazer backup e restaurar' : 'Baixar as rotas para o Google Earth', () => this.exportForm()),
+				edit && this.fileInput
 			);
 			this.tree = el('div', {class: 'bb-tree'});
 			this.summary = el('div', {class: 'bb-summary'});
@@ -515,6 +532,9 @@
 		drawAll() {
 			for (const shape of this.shapes.values()) shape.remove();
 			this.shapes.clear();
+			this.faults ??= L.layerGroup().addTo(this.map);
+			this.faults.clearLayers();
+			for (const object of this.objects.values()) if (object.info?.fault && this.layerVisible(object.layerid)) this.drawFault(object);
 			const order = {[AREA]: 0, [LINE]: 1, [POINT]: 2};
 			for (const object of [...this.objects.values()].sort((a, b) => order[a.type] - order[b.type])) {
 				if (!this.layerVisible(object.layerid)) continue;
@@ -663,6 +683,7 @@
 				el('div', {}, el('strong', {}, 'Rota caída: ' + object.name), ports.length > 0 && el('div', {}, 'Sem link: ' + ports.join(' · '))),
 				...(list.length > 1 ? [button(`${list.indexOf(current) + 1} de ${list.length} ›`, () =>
 					this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length], true))] : []),
+				button('Localizar rompimento', () => { const go = () => this.faultForm(current); if (this.guard(go)) go(); }),
 				button('Ver rota', () => { this.focusOnRoute(current, true); this.select(current); }),
 				button('Voltar ao mapa', () => { this.select(null); this.silence(); this.dismissFocus(true); })
 			);
@@ -1117,6 +1138,7 @@
 						el('span', {}, link[side].host_name || 'Host sem acesso'),
 						link[side].port && el('span', {class: 'bb-muted'}, portName(link[side], now)),
 						light.length > 0 && el('div', {class: 'bb-tip-light'}, light.map(([name, value]) => el('span', {}, el('small', {}, name), ' ' + value))),
+						now?.rx_loss !== undefined && el('div', {class: 'bb-tip-light bb-loss'}, `Sinal ${now.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal`),
 						age > 0 && el('div', {class: 'bb-tip-light bb-muted'}, `Último dado há ${age < 120 ? age + ' min' : age < 2880 ? Math.round(age / 60) + ' h' : Math.round(age / 1440) + ' dias'}`));
 				}),
 				end && el('div', {class: 'bb-tip-flow'}, flow('↓', 'Entrada', end.in), flow('↑', 'Saída', end.out)),
@@ -1431,6 +1453,7 @@
 
 		showPanel(title, content, onclose, extra = null) {
 			this.panel.classList.toggle('bb-detail', extra !== null);
+			this.panel.classList.remove('bb-wide');
 			this.panel.replaceChildren(
 				el('div', {class: 'bb-head'}, el('h4', {}, title), extra, el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
 			);
@@ -1454,7 +1477,8 @@
 				return ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'))
 					.map((side) => ({key: `${index}${side}`, side, end: link[side], now: status?.links?.[index]?.[side]}));
 			});
-			const flows = ends.filter(({now}) => now?.itemids?.in || now?.itemids?.out);
+			if (object.info?.fault) content.push(this.faultCard(object));
+			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
 			if (flows.length) content.push(this.trafficBlock(id, flows));
 			for (const {end, now, side} of ends) content.push(this.endCard(end, now, side, flows.length > 1));
 			if (object.hostid) {
@@ -1462,9 +1486,10 @@
 					object.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
 			}
 			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
-			if (this.config.can_edit) {
-				content.push(el('div', {class: 'bb-actions'}, button('Editar', () => this.objectForm(clone(object)), ''),
-					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
+			if (this.config.can_edit || object.type === LINE) {
+				content.push(el('div', {class: 'bb-actions'}, this.config.can_edit && button('Editar', () => this.objectForm(clone(object)), ''),
+					object.type === LINE && button('Rompimento', () => this.faultForm(id)),
+					this.config.can_edit && this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
 						await this.edit('delete_objects', {objectids: [id]});
 						this.select(null);
 						await this.load();
@@ -1482,9 +1507,15 @@
 			this.chart ??= new TrafficChart((params) => this.request('bbmap.history', params));
 			if (this.flow?.id !== id) this.flow = {id, key: flows[0].key};
 			const box = el('div', {class: 'bb-traffic'});
+			const kinds = el('div');
 			const draw = () => {
-				const {now} = flows.find(({key}) => key === this.flow.key) || flows[0];
-				return this.chart.show({in: now.itemids.in, out: now.itemids.out}, now);
+				const {now, end} = flows.find(({key}) => key === this.flow.key) || flows[0], ids = now.itemids;
+				const traffic = ids.in || ids.out, light = ids.rx || ids.tx;
+				const kind = light && (this.chartKind === 'light' || !traffic) ? 'light' : 'traffic';
+				kinds.replaceChildren(...(traffic && light ? [BbUi.choices({label: 'O que mostrar no gráfico', kind: 'segments', value: kind,
+					options: {traffic: 'Tráfego', light: 'Potência óptica'}, onchange: (value) => { this.chartKind = value; draw(); }})] : []));
+				return kind === 'light' ? this.chart.show(kind, {in: ids.rx, out: ids.tx}, {in: now.rx, out: now.tx}, end.ref?.rx ?? null)
+					: this.chart.show(kind, {in: ids.in, out: ids.out}, now);
 			};
 			if (flows.length > 1) {
 				const select = el('select', {}, ...flows.map(({key, end, now}) =>
@@ -1492,7 +1523,7 @@
 				select.addEventListener('change', () => { this.flow.key = select.value; draw(); });
 				box.append(BbUi.menu(select, {label: 'Porta do gráfico'}));
 			}
-			box.append(draw());
+			box.append(kinds, draw());
 			return box;
 		}
 
@@ -1515,6 +1546,7 @@
 				flow && (status?.in || status?.out) && el('div', {class: 'bb-end-flow'}, el('span', {}, `↓ ${status.in || '–'}`), el('span', {}, `↑ ${status.out || '–'}`)),
 				this.useBar(status),
 				light.length > 0 && el('div', {class: 'bb-light'}, light.map(([name, title, value]) => el('div', {title}, el('small', {}, name), el('b', {}, value)))),
+				status?.rx_loss !== undefined && el('div', {class: 'bb-loss'}, `Sinal ${status.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal (${end.ref.rx} dBm)`),
 				this.problems(status?.problems),
 				(graph.length > 0 || optical.length > 0) && el('div', {class: 'bb-links'},
 					graph.length > 0 && el('a', {href: chart(graph), target: '_blank'}, 'Gráfico de tráfego'),
@@ -1611,11 +1643,13 @@
 			const color = BbUi.palette({label: 'Cor do desenho', value: object.color, colors: {'#2774a4': 'Azul', '#00a3a3': 'Turquesa', '#7e57c2': 'Roxo', '#c2185b': 'Magenta', '#8d5a2b': 'Marrom', '#37474f': 'Grafite'}});
 			const width = el('input', {type: 'range', min: 1, max: 12, value: object.width});
 			const content = [this.field('Nome', name), this.field('Camada', layer.node), this.field('Pasta', grp)];
+			const fiber = el('input', {type: 'text', inputMode: 'decimal', value: object.info?.fiber_m ? inKm(object.info.fiber_m) : '', placeholder: 'Ex.: 68,2'});
 			let host = null;
 
 			if (object.type === LINE) {
 				this.lengthLabel = el('span', {}, km(lengthOf(object.geom)));
 				content.push(el('p', {class: 'bb-muted'}, 'Distância: ', this.lengthLabel));
+				content.push(this.field('Comprimento da fibra em km (opcional)', fiber), el('p', {class: 'bb-muted bb-hint'}, 'Medido no OTDR com a rota inteira. Conta a sobra de cabo ao localizar um rompimento.'));
 				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
@@ -1636,18 +1670,21 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value]);
+			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
 				if (!name.value.trim()) { name.focus(); this.message('Dê um nome.', true); return; }
 				const incomplete = object.links.flatMap((link) => [link.a, link.b]).find((end) => end && end.keep === undefined && !end.keys);
 				if (incomplete) { this.message(`Escolha a porta de ${incomplete.host_name}, ou remova esse host.`, true); return; }
+				const fiberKm = fiber.value.trim() ? decimal(fiber.value) : null;
+				if (fiber.value.trim() && !(fiberKm > 0)) { fiber.focus(); this.message('Escreva o comprimento da fibra em km, por exemplo 68,2.', true); return; }
+				if (object.links.some((link) => [link.a, link.b].some((end) => end?.ref && !Number.isFinite(end.ref.rx)))) { this.message('Escreva a potência normal em dBm, por exemplo -18,5, ou desligue o aviso.', true); return; }
 				save.disabled = true;
 				const {leave} = this;
 				this.leave = null;
 				try {
-					const data = {...object, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
+					const data = {...object, info: object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
 						hostid: host ? host.a?.hostid || null : null, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
 					const result = await this.edit(replaced.length ? 'replace_objects' : 'save_objects', {objects: [data], objectids: replaced});
 					this.lastLayer = data.layerid;
@@ -1765,14 +1802,17 @@
 							choice.addEventListener('change', () => {
 								if (choice.value) end.keys[role] = choice.value;
 								else delete end.keys[role];
+								if (role === 'rx') { delete end.ref; drawSignal(); }
 							});
 							signal.append(this.field(title, BbUi.menu(choice, {label: title})));
+							if (role === 'rx' && end.keys.rx) signal.append(this.refField(end, items.find((item) => item.key === end.keys.rx)?.value ?? null));
 						}
 					};
 					drawSignal();
 					select.addEventListener('change', () => {
 						if (select.value === 'old') return;
 						const port = ports[select.value];
+						delete end.ref;
 						if (port) { end.port = port.port; end.keys = {...port.keys}; }
 						else { delete end.port; delete end.keys; }
 						drawSignal();
@@ -1799,6 +1839,398 @@
 			box.refresh = () => { if (!link[side]) draw(); };
 			draw();
 			return box;
+		}
+
+		/* Aviso de sinal fraco: compara o RX com o normal desta rota. */
+		refField(end, now) {
+			const box = el('div', {class: 'bb-ref'});
+			const draw = () => {
+				const on = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: !!end.ref, onchange: () => {
+					if (on.checked) end.ref = {rx: now ?? NaN, drop: 3};
+					else delete end.ref;
+					draw();
+				}});
+				box.replaceChildren(el('label', {class: 'bb-inline'}, on, 'Avisar se o sinal piorar'));
+				if (!end.ref) return;
+				const rx = el('input', {type: 'text', inputMode: 'decimal', value: Number.isFinite(end.ref.rx) ? String(end.ref.rx).replace('.', ',') : '', 'aria-label': 'Potência RX normal, em dBm',
+					oninput: () => { end.ref.rx = decimal(rx.value) ?? NaN; }});
+				const drop = el('select', {}, [1, 2, 3, 4, 5, 6].concat([1, 2, 3, 4, 5, 6].includes(end.ref.drop) ? [] : [end.ref.drop])
+					.map((n) => el('option', {value: n, selected: n === end.ref.drop}, `${n} dB`)));
+				drop.addEventListener('change', () => { end.ref.drop = +drop.value; });
+				box.append(el('div', {class: 'bb-ref-values'}, this.field('RX normal (dBm)', rx), this.field('Avisar se cair', BbUi.menu(drop, {label: 'Avisar se cair'}))));
+				if (now !== null) box.append(el('p', {class: 'bb-muted bb-hint'}, `Agora: ${now.toFixed(1)} dBm`));
+			};
+			draw();
+			return box;
+		}
+
+		/* ----- rompimento ----- */
+
+		get lines() {
+			return [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object.type === LINE)
+				.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
+		}
+
+		/* Ponto cadastrado mais perto de uma coordenada, até "limit" metros. */
+		nearestPoint(at, limit) {
+			let best = null;
+			for (const object of this.objects.values()) {
+				if (object.type !== POINT) continue;
+				const far = L.latLng(at).distanceTo(object.geom);
+				if (far <= limit && (!best || far < best.far)) best = {object, far};
+			}
+			return best;
+		}
+
+		endNames(object) {
+			const first = object.geom[0][0], last = object.geom[object.geom.length - 1].slice(-1)[0];
+			const near = (at) => this.nearestPoint(at, 1000)?.object.name;
+			return {start: `Início do desenho${near(first) ? ` · ${near(first)}` : ''}`, end: `Fim do desenho${near(last) ? ` · ${near(last)}` : ''}`};
+		}
+
+		placeLinks(point) {
+			const text = point.map((n) => n.toFixed(6)).join(', ');
+			return el('div', {class: 'bb-links'},
+				el('a', {href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(point.join(',')), target: '_blank', rel: 'noopener noreferrer'}, 'Abrir no Google Maps'),
+				button('Copiar coordenadas', async () => {
+					try { await navigator.clipboard.writeText(text); }
+					catch (e) {
+						// Sem HTTPS o navegador não libera a área de transferência moderna.
+						const area = el('textarea', {value: text});
+						document.body.append(area);
+						area.select();
+						document.execCommand('copy');
+						area.remove();
+					}
+					this.message('Copiado: ' + text);
+				}, 'btn-link'));
+		}
+
+		faultMarker(point, title) {
+			return L.marker(point, {title, icon: L.divIcon({className: 'bb-fault', iconSize: [26, 26], html: '<i></i>'}), zIndexOffset: 1000});
+		}
+
+		drawFault(object) {
+			const {fault} = object.info;
+			this.faultMarker(fault.point, `Rompimento: ${object.name}, a ${km(fault.dist_m)}`)
+				.on('click', () => { if (this.mode === 'view') { this.clickedObject = true; this.select(object.objectid); } }).addTo(this.faults);
+		}
+
+		faultCard(object) {
+			const {fault} = object.info;
+			const near = this.nearestPoint(fault.point, 5000);
+			return el('div', {class: 'bb-card bb-fault-card'}, el('b', {}, 'Rompimento marcado'),
+				el('div', {}, `${km(fault.dist_m)} de fibra desde ${this.endNames(object)[fault.from].replace(/^\S+ do/, (text) => (/^I/.test(text) ? 'o início do' : 'o fim do'))}`),
+				near && el('div', {class: 'bb-muted'}, `A ${km(near.far)} de ${near.object.name}, em linha reta`),
+				el('div', {class: 'bb-muted'}, moment(fault.time) + (fault.user ? ' · ' + fault.user : '')),
+				this.placeLinks(fault.point),
+				this.config.can_edit && this.confirmButton('Remover marca', 'Remover mesmo?', async () => {
+					await this.edit('save_info', {objectid: object.objectid, info: {fault: null}});
+					await this.load();
+				}));
+		}
+
+		faultForm(id = null) {
+			const {lines} = this;
+			if (!lines.length) { this.message('Não há rotas nas camadas marcadas.', true); return; }
+			this.dismissFocus(false);
+			id ??= this.selected;
+			let object = this.objects.get(id)?.type === LINE ? this.objects.get(id) : lines[0];
+			this.select(null);
+			this.preview = L.layerGroup().addTo(this.map);
+			const route = el('select', {}, lines.map((line) => el('option', {value: line.objectid, selected: line === object}, line.name)));
+			const from = el('div'), result = el('div', {class: 'bb-result-box', 'aria-live': 'polite'});
+			const dist = el('input', {type: 'text', inputMode: 'decimal', placeholder: 'Ex.: 23,4'});
+			const fiber = el('input', {type: 'text', inputMode: 'decimal'});
+			const note = el('p', {class: 'bb-muted bb-hint'});
+			let side = 'start', found = null;
+			const mark = button('Marcar para todos', () => this.saving(async () => {
+				await this.edit('save_info', {objectid: object.objectid, info: {fault: {dist_m: found.meters, from: side, point: found.point}}});
+				close();
+				await this.load();
+				this.select(object.objectid);
+				this.message('Rompimento marcado.');
+			}), '');
+			const draw = (move = false) => {
+				this.preview.clearLayers();
+				found = null;
+				const trace = lengthOf(object.geom), meters = decimal(dist.value), total = decimal(fiber.value);
+				const real = total > 0 ? total * 1000 : trace, extra = (real / trace - 1) * 100;
+				note.textContent = `Desenho no mapa: ${km(trace)}. ` + (!(total > 0) ? 'Sem o comprimento da fibra, a sobra de cabo não entra na conta.'
+					: Math.abs(extra) < .05 ? 'Sem sobra de cabo na conta.' : extra > 0 ? `Sobra de cabo: ${extra.toLocaleString('pt-BR', {maximumFractionDigits: 1})}%.` : 'A fibra está menor que o desenho: confira o número.');
+				const origin = side === 'start' ? object.geom[0][0] : object.geom[object.geom.length - 1].slice(-1)[0];
+				L.circleMarker(origin, {radius: 8, color: '#fff', weight: 3, fillColor: '#0275b8', fillOpacity: 1}).bindTooltip('OTDR aqui', {permanent: true, direction: 'top', offset: [0, -8]}).addTo(this.preview);
+				mark.disabled = true;
+				if (meters === null || meters < 0) { result.replaceChildren(el('p', {class: 'bb-muted'}, dist.value.trim() ? 'Escreva a distância em km, por exemplo 23,4.' : 'Escreva a distância até o rompimento.')); return; }
+				if (meters * 1000 > real * 1.001) { result.replaceChildren(el('p', {class: 'bb-error-text'}, `A rota tem ${km(real)}. Confira a distância e a ponta.`)); return; }
+				const at = BbFile.locate(object.geom, meters * 1000 * trace / real, side);
+				found = {point: at.point, meters: Math.round(meters * 1000)};
+				mark.disabled = false;
+				L.polyline(at.path, {color: '#e02f2f', weight: 5, opacity: .85, interactive: false}).addTo(this.preview);
+				this.faultMarker(at.point, 'Rompimento').addTo(this.preview);
+				const near = this.nearestPoint(at.point, 5000);
+				result.replaceChildren(el('b', {}, at.point.map((n) => n.toFixed(6)).join(', ')),
+					near ? el('div', {class: 'bb-muted'}, `A ${km(near.far)} de ${near.object.name}, em linha reta`) : '',
+					this.placeLinks(at.point),
+					el('p', {class: 'bb-muted bb-hint'}, 'Ponto aproximado: a sobra de cabo não é igual em todo o trajeto.' + (object.geom.length > 1 ? ` Esta rota tem ${object.geom.length} trechos separados, contados na ordem do desenho.` : '')));
+				if (move) this.map.setView(at.point, Math.max(this.map.getZoom(), 14), {animate: false});
+			};
+			const setRoute = () => {
+				object = this.objects.get(route.value);
+				side = 'start';
+				fiber.value = object.info?.fiber_m ? inKm(object.info.fiber_m) : '';
+				fiber.placeholder = inKm(Math.round(lengthOf(object.geom)));
+				const names = this.endNames(object);
+				const pick = el('select', {}, Object.entries(names).map(([value, label]) => el('option', {value}, label)));
+				pick.addEventListener('change', () => { side = pick.value; draw(); });
+				from.replaceChildren(BbUi.menu(pick, {label: 'Medido a partir de'}));
+				draw();
+				this.map.fitBounds(this.boundsOf(object.objectid), {paddingTopLeft: [60, 40], paddingBottomRight: [this.map.getSize().x > 720 ? 392 : 40, 50], maxZoom: 15, animate: false});
+			};
+			route.addEventListener('change', setRoute);
+			dist.addEventListener('input', () => draw());
+			dist.addEventListener('keydown', (e) => { if (e.key === 'Enter') draw(true); });
+			fiber.addEventListener('input', () => draw());
+			const close = () => { this.preview.remove(); this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			this.enter('form', 'fault', close);
+			this.showPanel('Localizar rompimento', [
+				this.field('Rota', BbUi.menu(route, {label: 'Rota'})),
+				this.field('Medido a partir de', from),
+				el('p', {class: 'bb-muted bb-hint'}, 'Confira no mapa se "OTDR aqui" está na ponta certa.'),
+				this.field('Distância até o rompimento (km)', dist),
+				this.field('Comprimento total da fibra (km)', fiber),
+				note, result,
+				el('div', {class: 'bb-actions'}, button('Ver de perto', () => draw(true), this.config.can_edit ? 'btn-alt' : ''), this.config.can_edit && mark, button('Fechar', close))
+			], close, '');
+			setRoute();
+			dist.focus();
+		}
+
+		/* ----- relatórios ----- */
+
+		reportForm(tab = 'outages') {
+			this.select(null);
+			const close = () => { this.reportTurn = null; this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); this.panel.classList.remove('bb-wide'); };
+			this.enter('form', 'report', close);
+			const body = el('div');
+			const show = (name) => { this.reportTurn = {}; name === 'outages' ? this.outageReport(body, this.reportTurn) : this.lightReport(body); };
+			this.showPanel('Relatórios', [
+				BbUi.choices({label: 'Relatório', kind: 'segments', value: tab, options: {outages: 'Quedas', light: 'Potência óptica'}, onchange: show}), body
+			], close, '');
+			this.panel.classList.add('bb-wide');
+			show(tab);
+		}
+
+		async outageReport(body, turn) {
+			const lines = this.lines.filter((line) => line.links.length);
+			const list = el('div', {class: 'bb-report'}), state = el('p', {class: 'bb-muted'}), rows = [];
+			const days = this.reportDays || '30';
+			const csv = button('Baixar planilha', () => {
+				const table = [['Rota', 'Início', 'Fim', 'Duração (min)']], sum = [['Rota', 'Disponibilidade (%)', 'Quedas', 'Tempo fora (min)', 'Dados desde']];
+				const minutes = (s) => (s / 60).toLocaleString('pt-BR', {maximumFractionDigits: 1, useGrouping: false});
+				for (const {line, data, up} of rows) {
+					sum.push([line.name, up === null ? 'sem dado' : up.toLocaleString('pt-BR', {maximumFractionDigits: 3}), up === null ? '' : data.outages.length, up === null ? '' : minutes(data.down), data.since ? moment(data.since) : '']);
+					for (const [start, end] of data.outages) table.push([line.name, moment(start), end ? moment(end) : 'ainda fora', minutes((end ?? data.now) - start)]);
+				}
+				BbFile.save(`quedas-${days}-dias-${today()}.csv`, BbFile.csv([...sum, [], ...table]));
+			});
+			csv.disabled = true;
+			body.replaceChildren(
+				BbUi.choices({label: 'Período', kind: 'segments', value: days, options: {7: '7 dias', 30: '30 dias', 90: '90 dias'}, onchange: (value) => {
+					this.reportDays = value;
+					this.reportTurn = {};
+					this.outageReport(body, this.reportTurn);
+				}}), state, list, el('div', {class: 'bb-links'}, csv));
+			if (!lines.length) { state.textContent = 'Nenhuma rota com porta vinculada nas camadas marcadas.'; return; }
+
+			const draw = () => {
+				rows.sort((a, b) => (a.up ?? 101) - (b.up ?? 101) || a.line.name.localeCompare(b.line.name, 'pt-BR', {numeric: true}));
+				list.replaceChildren(...rows.map(({line, data, up}) => {
+					const partial = data.since && data.since - (data.now - days * 86400) > 7200;
+					const facts = up === null ? ['Sem histórico do estado do link'] : [plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
+						partial && 'só há dados desde ' + moment(data.since), data.missing > 0 && `${plural(data.missing, 'porta', 'portas')} sem estado do link`];
+					const text = up === null ? '–' : (up === 100 ? '100' : Math.min(99.99, Math.floor(up * 100) / 100).toLocaleString('pt-BR', {minimumFractionDigits: 2})) + '%';
+					const head = [el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, text)), el('div', {class: 'bb-muted'}, facts.filter(Boolean).join(' · '))];
+					return data.outages.length ? el('details', {}, el('summary', {}, ...head), el('ol', {}, [...data.outages].reverse().slice(0, 50).map(([start, end]) =>
+						el('li', {}, el('span', {}, moment(start)), el('b', {}, end ? span(end - start) : 'ainda fora')))),
+						data.outages.length > 50 && el('p', {class: 'bb-muted'}, 'Mostrando as 50 últimas. A planilha traz todas.')) : el('div', {class: 'bb-report-row'}, ...head);
+				}));
+			};
+			// Poucas por vez, para não pesar no banco do Zabbix.
+			const queue = [...lines];
+			let failed = 0;
+			const work = async () => {
+				for (let line; (line = queue.shift()) && this.reportTurn === turn;) {
+					try {
+						const data = await this.request('bbmap.outages', {objectid: line.objectid, days});
+						const time = data.now - (data.since ?? data.now);
+						rows.push({line, data, up: time > 0 ? 100 * (1 - Math.min(1, data.down / time)) : null});
+					}
+					catch (e) { failed++; }
+					if (this.reportTurn !== turn) return;
+					state.textContent = queue.length ? `Lendo ${rows.length + failed} de ${lines.length}…` : 'Lendo…';
+					draw();
+				}
+			};
+			state.textContent = 'Lendo…';
+			await Promise.all([work(), work()]);
+			if (this.reportTurn !== turn) return;
+			csv.disabled = !rows.length;
+			state.textContent = (failed ? `${plural(failed, 'rota não pôde ser lida', 'rotas não puderam ser lidas')}. ` : '') + 'A rota conta como caída quando qualquer porta dela fica sem link.';
+		}
+
+		lightReport(body) {
+			const rows = this.lines.flatMap((line) => line.links.flatMap((link, index) => ['a', 'b'].filter((side) => link[side]?.keys?.rx).map((side) => {
+				const now = this.status[line.objectid]?.links?.[index]?.[side], rx = now?.rx ? parseFloat(now.rx) : null;
+				return {line, index, side, end: link[side], now, rx, loss: link[side].ref && rx !== null ? link[side].ref.rx - rx : null};
+			})));
+			rows.sort((a, b) => (b.loss ?? -99) - (a.loss ?? -99) || (a.rx ?? 99) - (b.rx ?? 99));
+			// -40 dBm é o que o equipamento informa quando não chega luz: não serve de referência.
+			const fresh = rows.filter(({end, rx, now}) => !end.ref && rx !== null && rx > -39 && ['ok', 'high'].includes(now.state));
+			const db = (n) => n.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+			body.replaceChildren(
+				el('p', {class: 'bb-muted'}, rows.length ? 'Do sinal que mais piorou para o que menos piorou. A rota fica amarela quando passa do limite.' : 'Nenhuma porta com potência RX vinculada nas camadas marcadas.'),
+				el('div', {class: 'bb-report'}, rows.map(({line, end, now, rx, loss}) => el('div', {class: 'bb-report-row'},
+					el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, rx === null ? '–' : `${db(rx)} dBm`)),
+					el('div', {class: 'bb-muted'}, `${end.host_name} · ${portName(end, now)}`),
+					el('div', {class: now?.rx_loss !== undefined ? 'bb-loss' : 'bb-muted'}, !end.ref ? 'Sem potência normal gravada' : loss === null ? `Normal ${db(end.ref.rx)} dBm`
+						: `Normal ${db(end.ref.rx)} dBm · ${loss >= .05 ? db(loss) + ' dB abaixo' : loss <= -.05 ? db(-loss) + ' dB acima' : 'igual'}`)))),
+				this.config.can_edit && fresh.length ? el('div', {}, el('p', {class: 'bb-muted'}, `Com as rotas funcionando bem, grave a potência de agora como a normal. O aviso vem quando o sinal cair 3 dB.`),
+					button(`Gravar potência normal em ${plural(fresh.length, 'porta', 'portas')}`, async (e) => {
+						e.target.disabled = true;
+						try {
+							await this.edit('save_refs', {refs: fresh.map(({line, index, side, rx}) => ({objectid: line.objectid, index, side, rx, drop: 3}))});
+							await this.load();
+							if (this.mode === 'form') this.lightReport(body);
+							this.message('Potência normal gravada.');
+						}
+						catch (error) { e.target.disabled = false; this.message(error.message, true); }
+					}, '')) : '');
+		}
+
+		/* ----- exportar, backup e restauração ----- */
+
+		exportForm() {
+			this.select(null);
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			this.enter('form', 'export', close);
+			const layer = el('select', {}, el('option', {value: ''}, 'Todas as camadas'), this.layers.map(({layerid, name}) => el('option', {value: layerid}, name)));
+			const file = el('input', {type: 'file', accept: '.json', hidden: true, onchange: () => { if (file.files[0]) this.readBackup(file.files[0]); }});
+			this.showPanel('Exportar', [
+				el('h5', {}, 'Google Earth'),
+				this.field('Camada', BbUi.menu(layer, {label: 'Camada'})),
+				button('Baixar KMZ', async () => {
+					const layers = this.layers.filter(({layerid}) => !layer.value || layerid === layer.value), ids = new Set(layers.map(({layerid}) => layerid));
+					const objects = [...this.objects.values()].filter((object) => ids.has(object.layerid));
+					if (!objects.length) { this.message('Não há nada para exportar nesta camada.', true); return; }
+					const title = layers.length === 1 ? layers[0].name : 'Mapa de rotas';
+					BbFile.save(`${title} ${today()}.kmz`, await BbFile.kmz(title, layers, objects));
+				}, ''),
+				el('p', {class: 'bb-muted'}, 'Leva o desenho, os nomes, as cores e as observações. As portas vinculadas não vão.'),
+				...(this.config.can_edit ? [
+					el('h5', {}, 'Backup'),
+					el('p', {class: 'bb-muted'}, 'Guarda tudo: camadas, rotas, portas vinculadas, animação e sons. Serve também para levar o mapa a outro Zabbix. O arquivo mostra a sua rede: guarde em lugar seguro.'),
+					el('div', {class: 'bb-row'}, button('Baixar backup', () => this.saveBackup().catch((e) => this.message(e.message, true)), ''), button('Restaurar…', () => { file.value = ''; file.click(); })), file
+				] : []),
+				el('div', {class: 'bb-actions'}, button('Fechar', close))
+			], close);
+		}
+
+		async saveBackup(prefix = 'mapa-de-rotas-backup') {
+			const data = await this.request('bbmap.backup');
+			const time = new Date().toTimeString().slice(0, 5).replace(':', 'h');
+			BbFile.save(`${prefix}-${today()}-${time}.json`, new Blob([JSON.stringify(data)], {type: 'application/json'}));
+			this.message(data.hidden ? `Backup baixado, sem ${plural(data.hidden, 'vínculo', 'vínculos')} de hosts que o seu usuário não vê.` : 'Backup baixado.', data.hidden > 0);
+		}
+
+		async readBackup(file) {
+			let data, hosts;
+			try {
+				try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+				if (data?.format !== 'bbmap-backup' || !Array.isArray(data.layers) || !Array.isArray(data.objects)) throw new Error('Este arquivo não é um backup do Mapa de rotas.');
+				if (data.version !== 1) throw new Error('Este backup é de uma versão mais nova do módulo. Atualize o módulo antes.');
+				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).filter(Boolean))];
+				hosts = names.length ? (await this.edit('find_hosts', {hosts: names})).hosts : {};
+				data.lost = names.filter((name) => !hosts[name]);
+			}
+			catch (e) { this.message(e.message, true); return; }
+
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			this.enter('form', 'export', close);
+			let replace = false;
+			const progress = el('p', {class: 'bb-muted'});
+			const warn = el('p', {class: 'bb-error-text', hidden: true}, `Apaga ${plural(this.layers.length, 'camada', 'camadas')} e ${plural(this.objects.size, 'item', 'itens')} que estão no mapa agora. Antes, baixa um backup deles.`);
+			const go = this.confirmButton('Restaurar', 'Restaurar mesmo?', async () => { await this.restore(data, hosts, replace, progress, close); });
+			this.showPanel('Restaurar backup', [
+				el('p', {}, `${plural(data.layers.length, 'camada', 'camadas')} e ${plural(data.objects.length, 'item', 'itens')}, de ${new Date(data.created).toLocaleString('pt-BR')}`),
+				data.lost.length > 0 && el('p', {class: 'bb-error-text'}, `${plural(data.lost.length, 'host não existe', 'hosts não existem')} neste Zabbix e ${data.lost.length === 1 ? 'fica' : 'ficam'} sem vínculo: ${data.lost.slice(0, 8).join(', ')}${data.lost.length > 8 ? '…' : ''}`),
+				BbUi.choices({label: 'Como restaurar', kind: 'segments', value: 'add', options: {add: 'Acrescentar', replace: 'Substituir tudo'}, onchange: (value) => { replace = value === 'replace'; warn.hidden = !replace; }}),
+				el('p', {class: 'bb-muted'}, 'Acrescentar cria camadas novas e não mexe no que já existe.'),
+				warn, progress,
+				el('div', {class: 'bb-actions'}, go, button('Cancelar', close))
+			].filter(Boolean), close);
+		}
+
+		/* Grava tudo em camadas novas e só no fim apaga as antigas. Se falhar no meio, desfaz. */
+		async restore(data, hosts, replace, progress, close) {
+			const old = this.layers.map(({layerid}) => layerid), created = [], ids = {};
+			this.leave = null;
+			for (const node of this.panel.querySelectorAll('button')) node.disabled = true;
+			try {
+				if (replace && old.length) await this.saveBackup('mapa-de-rotas-antes-de-restaurar');
+				for (const layer of data.layers) {
+					ids[layer.layerid] = (await this.edit('save_layer', {name: layer.name, visible: layer.visible == 1})).layerid;
+					created.push(ids[layer.layerid]);
+				}
+				const end = (value) => {
+					if (!value || !hosts[value.host]) return undefined;
+					const {host, ...rest} = value;
+					return {...rest, hostid: hosts[host]};
+				};
+				const objects = data.objects.map(({host, ...object}) => ({...object, layerid: ids[object.layerid], hostid: hosts[host] || null,
+					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => link.a || link.b)}));
+				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; });
+			}
+			catch (e) {
+				let text = 'Nada foi restaurado: ' + e.message;
+				for (const layerid of created) {
+					try { await this.edit('delete_layer', {layerid}); }
+					catch (undo) { text = `A restauração parou no meio: ${e.message} Confira as camadas criadas.`; }
+				}
+				close();
+				await this.load();
+				this.message(text, true);
+				return;
+			}
+			try {
+				if (replace) {
+					for (const layerid of old) await this.edit('delete_layer', {layerid});
+					if (data.animation) await this.edit('save_animation', {animation: data.animation});
+					if (data.sound) await this.edit('save_sound', {sound: data.sound});
+				}
+				close();
+				await this.load(true);
+				this.message(`${plural(data.objects.length, 'item restaurado', 'itens restaurados')}.`);
+			}
+			catch (e) {
+				close();
+				await this.load();
+				this.message('O backup entrou, mas a limpeza do que havia antes parou no meio: ' + e.message, true);
+			}
+		}
+
+		/* Lotes por quantidade e por pontos, para caber no limite de envio do Zabbix. */
+		async saveBatches(items, onprogress, created = []) {
+			for (let i = 0; i < items.length;) {
+				const batch = [];
+				for (let points = 0; i < items.length && batch.length < 200 && points < 50000; i++) {
+					batch.push(items[i]);
+					points += items[i].type === POINT ? 1 : items[i].geom.reduce((sum, part) => sum + part.length, 0);
+				}
+				created.push(...(await this.edit('save_objects', {objects: batch})).objectids);
+				onprogress(created.length);
+			}
+			return created;
 		}
 
 		/* ----- seleção múltipla ----- */
@@ -1931,16 +2363,7 @@
 				let layerid = null;
 				try {
 					layerid = await layer.get();
-					for (let i = 0; i < items.length;) {
-						// Lotes por quantidade e por pontos, para caber no limite de envio do Zabbix.
-						const batch = [];
-						for (let points = 0; i < items.length && batch.length < 200 && points < 50000; i++) {
-							batch.push({...items[i], layerid, links: []});
-							points += items[i].type === POINT ? 1 : items[i].geom.reduce((sum, part) => sum + part.length, 0);
-						}
-						created.push(...(await this.edit('save_objects', {objects: batch})).objectids);
-						summary.textContent = `Gravando ${created.length} de ${items.length}…`;
-					}
+					await this.saveBatches(items.map((item) => ({...item, layerid, links: []})), (done) => { summary.textContent = `Gravando ${done} de ${items.length}…`; }, created);
 					close();
 					await this.load();
 					this.fit(created);

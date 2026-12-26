@@ -195,7 +195,8 @@
 			});
 		};
 		group.disable = (key, off) => { nodes.get(key).disabled = off; };
-		for (const [key, option] of Object.entries(options)) {
+		for (const [key, value_] of Object.entries(options)) {
+			const option = typeof value_ === 'string' ? {label: value_} : value_;
 			const node = make('button', 'bb-choice-item');
 			node.type = 'button';
 			node.dataset.value = key;

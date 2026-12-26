@@ -20,6 +20,7 @@ class MapData extends Base {
 
 	protected function doAction(): void {
 		$objects = Store::getObjects();
+		$infos = Store::getInfos();
 		$hostids = [];
 
 		foreach ($objects as $object) {
@@ -37,7 +38,8 @@ class MapData extends Base {
 			? API::Host()->get(['output' => ['hostid', 'name'], 'hostids' => array_keys($hostids), 'preservekeys' => true])
 			: [];
 
-		foreach ($objects as &$object) {
+		foreach ($objects as $objectid => &$object) {
+			$object['info'] = (object) ($infos[$objectid] ?? []);
 			$object['type'] = (int) $object['type'];
 			$object['width'] = (int) $object['width'];
 			$object['length_m'] = (int) $object['length_m'];

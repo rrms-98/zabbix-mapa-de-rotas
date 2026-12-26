@@ -2,6 +2,8 @@
 
 namespace Modules\BackboneMap\Actions;
 
+use API;
+use CWebUser;
 use Exception;
 use Modules\BackboneMap\Includes\Store;
 
@@ -16,7 +18,7 @@ class MapEdit extends Base {
 
 	protected function checkInput(): bool {
 		$ret = $this->validateInput([
-			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound',
+			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound,save_info,save_refs,find_hosts',
 			'payload' => 'required|array'
 		]);
 
@@ -52,6 +54,27 @@ class MapEdit extends Base {
 
 				case 'save_objects':
 					$result['objectids'] = Store::saveObjects($payload['objects'] ?? []);
+					break;
+
+				case 'save_info':
+					$info = $payload['info'] ?? null;
+
+					if (isset($info['fault']) && is_array($info['fault'])) {
+						$info['fault'] = ['time' => time(), 'user' => CWebUser::$data['username'] ?? ''] + $info['fault'];
+					}
+
+					Store::saveInfo(Store::id($payload['objectid'] ?? ''), $info);
+					break;
+
+				case 'save_refs':
+					$result['count'] = Store::saveRefs($payload['refs'] ?? null);
+					break;
+
+				// Restauração: acha neste Zabbix os hosts que estavam no backup, pelo nome técnico.
+				case 'find_hosts':
+					$names = array_values(array_filter((array) ($payload['hosts'] ?? []), 'is_string'));
+					$hosts = $names ? API::Host()->get(['output' => ['hostid', 'host'], 'filter' => ['host' => $names]]) : [];
+					$result['hosts'] = (object) array_column($hosts, 'hostid', 'host');
 					break;
 
 				case 'save_sound':

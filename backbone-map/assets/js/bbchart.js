@@ -1,10 +1,15 @@
 'use strict';
 
-/* Gráfico de download e upload do painel da rota: duas áreas em gradiente na mesma escala. */
+/* Gráfico do painel da rota. Tráfego: duas áreas na mesma escala. Potência: RX e TX, cada uma na sua faixa. */
 (function () {
 	const W = 336, H = 158, TOP = 14, BOTTOM = 20, PLOT = H - TOP - BOTTOM;
-	const SERIES = [['in', 'Download', '↓'], ['out', 'Upload', '↑']];
-	const RANGES = {1: {label: '1 h', title: 'Última hora'}, 6: {label: '6 h', title: 'Últimas 6 horas'}, 24: {label: '24 h', title: 'Últimas 24 horas'}, 168: {label: '7 dias', title: 'Últimos 7 dias'}};
+	const KINDS = {
+		traffic: [['in', '↓ Download', 'Download'], ['out', '↑ Upload', 'Upload']],
+		light: [['in', 'Potência RX', 'RX'], ['out', 'Potência TX', 'TX']]
+	};
+	const RANGES = {1: {label: '1 h', title: 'Última hora'}, 6: {label: '6 h', title: 'Últimas 6 horas'}, 24: {label: '24 h', title: 'Últimas 24 horas'}, 168: {label: '7 dias', title: 'Últimos 7 dias'}, 720: {label: '30 dias', title: 'Últimos 30 dias'}};
+
+	const dbm = (value) => `${value.toFixed(1).replace('-0.0', '0.0')} dBm`;
 
 	const html = (tag, cls, ...children) => {
 		const node = document.createElement(tag);
@@ -37,10 +42,10 @@
 			this.hours = 6;
 			try { if (RANGES[localStorage.getItem('bbmap.range')]) this.hours = +localStorage.getItem('bbmap.range'); } catch (e) { /* sem armazenamento */ }
 			this.tiles = {};
-			const tiles = html('div', 'bb-flow-tiles', ...SERIES.map(([role, name, arrow]) => {
-				const now = html('b', '', '–'), more = html('small', '');
-				this.tiles[role] = {now, more};
-				return html('div', 'bb-flow-' + role, html('span', '', html('i', ''), `${arrow} ${name}`), now, more);
+			const tiles = html('div', 'bb-flow-tiles', ...['in', 'out'].map((role) => {
+				const now = html('b', '', '–'), more = html('small', ''), name = html('em', '');
+				this.tiles[role] = {now, more, name};
+				return html('div', 'bb-flow-' + role, html('span', '', html('i', ''), name), now, more);
 			}));
 			this.svg = svg('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0});
 			this.tip = html('div', 'bb-flow-tip');
@@ -68,12 +73,18 @@
 			this.at = null;
 		}
 
-		/* Mostra a porta. Chamado de novo a cada atualização do estado, sem piscar. */
-		show(ids, now) {
-			const key = `${ids.in || ''}/${ids.out || ''}`, changed = key !== this.key;
+		/* Mostra a porta. Chamado de novo a cada atualização do estado, sem piscar. normal: potência RX de referência. */
+		show(kind, ids, now, normal = null) {
+			const key = `${kind}/${ids.in || ''}/${ids.out || ''}/${normal}`, changed = key !== this.key;
+			this.kind = kind;
+			this.series = KINDS[kind];
+			this.normal = normal;
 			this.key = key;
 			this.ids = ids;
-			for (const [role] of SERIES) this.tiles[role].now.textContent = now[role] || '–';
+			for (const [role, name] of this.series) {
+				this.tiles[role].name.textContent = name;
+				this.tiles[role].now.textContent = now[role] || '–';
+			}
 			this.refresh(changed);
 			return this.node;
 		}
@@ -96,7 +107,30 @@
 		}
 
 		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * W; }
-		y(value) { return TOP + PLOT * (1 - value / this.top); }
+		y(role, value) {
+			const {lo, hi, top, height} = this.scales[role];
+			return top + height * (1 - (value - lo) / (hi - lo));
+		}
+
+		/* Tráfego divide a mesma escala, a partir do zero. Potência tem uma faixa para cada: RX e TX ficam longe demais uma da outra. */
+		measure(data) {
+			if (this.kind === 'traffic') {
+				const hi = roundTop(Math.max(...this.series.flatMap(([role]) => data[role].map((p) => p[1])), 0));
+				const scale = {lo: 0, hi, top: TOP, height: PLOT, marks: [0, hi / 2, hi]};
+				this.scales = {in: scale, out: scale};
+				return;
+			}
+			this.scales = {};
+			const shown = this.series.filter(([role]) => data[role].length), gap = 20;
+			shown.forEach(([role], i) => {
+				const values = data[role].map((p) => p[1]);
+				if (role === 'in' && this.normal !== null) values.push(this.normal);
+				let lo = Math.floor(Math.min(...values) - .3), hi = Math.ceil(Math.max(...values) + .3);
+				if (hi - lo < 3) { lo--; hi = Math.max(hi, lo + 3); }
+				const height = (PLOT - gap * (shown.length - 1)) / shown.length;
+				this.scales[role] = {lo, hi, top: TOP + i * (height + gap), height, marks: [lo, hi]};
+			});
+		}
 
 		nearest(at) {
 			const time = this.data.from + at * (this.data.to - this.data.from);
@@ -117,41 +151,55 @@
 			this.svg.replaceChildren();
 			this.note.textContent = note;
 			this.times = [];
-			for (const [role] of SERIES) this.tiles[role].more.textContent = '\u00a0\n\u00a0';
+			for (const [role] of this.series) this.tiles[role].more.textContent = '\u00a0\n\u00a0';
 			if (note) { this.svg.setAttribute('aria-label', note); this.point(null); return; }
-			const {data} = this;
-			this.top = roundTop(Math.max(...SERIES.flatMap(([role]) => data[role].map((p) => p[1])), 0));
-			this.times = [...new Set(SERIES.flatMap(([role]) => data[role].map((p) => p[0])))].sort((a, b) => a - b);
+			const {data} = this, light = this.kind === 'light', format_ = light ? dbm : bps;
+			this.measure(data);
+			const scales = new Set(Object.values(this.scales));
+			this.times = [...new Set(this.series.flatMap(([role]) => data[role].map((p) => p[0])))].sort((a, b) => a - b);
 
 			const defs = svg('defs');
 			this.svg.append(defs);
-			for (const value of [0, this.top / 2, this.top]) {
-				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: 0, x2: W, y1: this.y(value), y2: this.y(value)}));
+			const level = (scale, value) => scale.top + scale.height * (1 - (value - scale.lo) / (scale.hi - scale.lo));
+			for (const scale of scales) for (const value of scale.marks) {
+				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: 0, x2: W, y1: level(scale, value), y2: level(scale, value)}));
 			}
 			const said = [];
-			for (const [role, name] of SERIES) {
+			for (const [role, , name] of this.series) {
 				const points = data[role];
 				if (!points.length) continue;
+				const floor = this.y(role, this.scales[role].lo);
 				defs.append(svg('linearGradient', {id: 'bb-flow-' + role, class: 'bb-flow-' + role, x1: 0, x2: 0, y1: 0, y2: 1},
 					svg('stop', {offset: 0, 'stop-opacity': .5}), svg('stop', {offset: 1, 'stop-opacity': .03})));
 				const group = svg('g', {class: 'bb-flow-' + role});
 				for (const piece of this.pieces(points)) {
-					const line = piece.map((p) => `${this.x(p[0]).toFixed(1)},${this.y(p[1]).toFixed(1)}`).join('L');
-					if (piece.length === 1) { group.append(svg('circle', {cx: this.x(piece[0][0]), cy: this.y(piece[0][1]), r: 2})); continue; }
+					const line = piece.map((p) => `${this.x(p[0]).toFixed(1)},${this.y(role, p[1]).toFixed(1)}`).join('L');
+					if (piece.length === 1) { group.append(svg('circle', {cx: this.x(piece[0][0]), cy: this.y(role, piece[0][1]), r: 2})); continue; }
 					const end = piece[piece.length - 1];
-					group.append(svg('path', {class: 'bb-flow-area', fill: `url(#bb-flow-${role})`, d: `M${line}L${this.x(end[0]).toFixed(1)},${this.y(0)}L${this.x(piece[0][0]).toFixed(1)},${this.y(0)}Z`}),
+					group.append(svg('path', {class: 'bb-flow-area', fill: `url(#bb-flow-${role})`, d: `M${line}L${this.x(end[0]).toFixed(1)},${floor}L${this.x(piece[0][0]).toFixed(1)},${floor}Z`}),
 						svg('path', {class: 'bb-flow-line', d: 'M' + line}));
 				}
 				this.svg.append(group);
-				const mean = points.reduce((sum, p) => sum + p[1], 0) / points.length, peak = Math.max(...points.map((p) => p[2]));
-				this.tiles[role].more.textContent = `média ${bps(mean)}\npico ${bps(peak)}`;
-				said.push(`${name}: média ${bps(mean)}, pico ${bps(peak)}`);
+				const mean = points.reduce((sum, p) => sum + p[1], 0) / points.length, peak = light ? Math.min(...points.map((p) => p[3])) : Math.max(...points.map((p) => p[2])), edge = light ? 'mínimo' : 'pico';
+				this.tiles[role].more.textContent = `média ${format_(mean)}\n${edge} ${format_(peak)}`;
+				said.push(`${name}: média ${format_(mean)}, ${edge} ${format_(peak)}`);
 			}
-			for (const value of [this.top / 2, this.top]) this.svg.append(svg('text', {class: 'bb-flow-axis', x: 0, y: this.y(value) - 3}, bps(value)));
+			if (light && this.normal !== null && this.scales.in) {
+				const y = this.y('in', this.normal);
+				this.svg.append(svg('line', {class: 'bb-flow-normal', x1: 0, x2: W, y1: y, y2: y}),
+					svg('text', {class: 'bb-flow-axis', x: W, y: y - 3, 'text-anchor': 'end'}, 'normal ' + dbm(this.normal)));
+			}
+			for (const [role, , name] of this.series) {
+				const scale = this.scales[role];
+				if (!scale || (!light && role === 'out')) continue;
+				for (const value of light ? scale.marks : scale.marks.slice(1)) {
+					this.svg.append(svg('text', {class: 'bb-flow-axis', x: 0, y: this.y(role, value) - 3}, light ? `${value === scale.hi ? name + ' ' : ''}${value} dBm` : bps(value)));
+				}
+			}
 			const format = this.hours > 24 ? {day: '2-digit', month: '2-digit'} : {hour: '2-digit', minute: '2-digit'};
 			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: part * W, y: H - 5,
 				'text-anchor': ['start', 'middle', 'middle', 'end'][i]}, clock(data.from + part * (data.to - data.from), format))));
-			this.svg.setAttribute('aria-label', `Tráfego, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
+			this.svg.setAttribute('aria-label', `${light ? 'Potência óptica' : 'Tráfego'}, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
 			this.mark = svg('g');
 			this.svg.append(this.mark);
 			this.point(this.at);
@@ -164,15 +212,15 @@
 			this.tip.hidden = at === null || !this.times?.length;
 			if (this.tip.hidden) return;
 			const time = this.times[this.nearest(at)], x = this.x(time);
-			this.mark.append(svg('line', {class: 'bb-flow-cross', x1: x, x2: x, y1: TOP, y2: this.y(0)}));
+			this.mark.append(svg('line', {class: 'bb-flow-cross', x1: x, x2: x, y1: TOP, y2: H - BOTTOM}));
 			const rows = [];
 			// Entrada e saída podem ser coletadas com alguns segundos de diferença.
 			const near = (this.data.to - this.data.from) / 60;
-			for (const [role, name] of SERIES) {
+			for (const [role, , name] of this.series) {
 				const p = this.data[role].reduce((best, q) => !best || Math.abs(q[0] - time) < Math.abs(best[0] - time) ? q : best, null);
 				if (!p || Math.abs(p[0] - time) > near) continue;
-				this.mark.append(svg('circle', {class: 'bb-flow-dot bb-flow-' + role, cx: x, cy: this.y(p[1]), r: 4}));
-				rows.push(html('div', 'bb-flow-' + role, html('i', ''), html('span', '', name), html('b', '', bps(p[1]))));
+				this.mark.append(svg('circle', {class: 'bb-flow-dot bb-flow-' + role, cx: x, cy: this.y(role, p[1]), r: 4}));
+				rows.push(html('div', 'bb-flow-' + role, html('i', ''), html('span', '', name), html('b', '', this.kind === 'light' ? dbm(p[1]) : bps(p[1]))));
 			}
 			this.tip.replaceChildren(html('div', 'bb-muted', clock(time, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})), ...rows);
 			const left = x / W * 100;

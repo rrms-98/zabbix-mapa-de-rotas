@@ -190,6 +190,12 @@ class MapStatus extends Base {
 			}
 		}
 
+		// Sinal abaixo do normal da rota: avisa antes de cair.
+		if (isset($raw['rx'], $end['ref']) && $raw['rx'] <= $end['ref']['rx'] - $end['ref']['drop']) {
+			$result['rx_loss'] = round($end['ref']['rx'] - $raw['rx'], 1);
+			$optical_alert = true;
+		}
+
 		$result['problems'] = array_values($result['problems']);
 		$limit = isset($end['keys']['in']) || isset($end['keys']['out']) ? self::STALE_TRAFFIC : self::STALE_STATUS;
 
