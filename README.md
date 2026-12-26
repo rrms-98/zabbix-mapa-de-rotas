@@ -9,6 +9,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Junta trechos** de um KMZ em uma rota só.
 - **Vincula portas dos hosts** aos dois lados da rota, a partir dos itens que o Zabbix já coleta.
 - **Mostra ao vivo** tráfego, velocidade, uso, potência óptica RX/TX (dBm) e alertas, a cada 30 segundos.
+- **Gráfico no painel da rota:** clique na rota para ver download e upload em gradiente, com média e pico de 1 hora, 6 horas, 24 horas ou 7 dias.
 - **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
 - **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
@@ -28,7 +29,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.17 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
+- **Zabbix 7.0 ou mais novo.** A versão 1.18 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 
