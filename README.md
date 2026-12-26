@@ -64,3 +64,7 @@ Ficam no banco do Zabbix, em tabelas próprias: `bbmap_layer`, `bbmap_object` e 
 ## Mapas de fundo
 
 Ruas, claro e escuro usam o provedor configurado no Zabbix (OpenStreetMap por padrão). O satélite vem da Esri e o relevo do OpenTopoMap. Confira os termos de uso de cada um antes de usar em ambiente comercial.
+
+## Licença
+
+[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela.
