@@ -32,7 +32,7 @@ $web_layout_mode = $this->getLayoutMode();
 	->addItem((new CDiv())->setId('bbmap'))
 	->show();
 
-foreach (['bbanim.js', 'bbsound.js', 'bbmap.js'] as $file) {
+foreach (['bbanim.js', 'bbsound.js', 'bblanes.js', 'bbmap.js'] as $file) {
 	(new CTag('script', true))
 		->setAttribute('src', $version($assets.'/js/'.$file))
 		->show();

@@ -105,3 +105,6 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-panel { max-height: calc(100% - 150px); }
 }
 .bb-toast button { margin-left: 12px; }
+#bbmap .bb-choice .leaflet-popup-content-wrapper, #bbmap .bb-choice .leaflet-popup-tip { background: var(--bb-bg); color: var(--bb-text); border-radius: 4px; }
+#bbmap .bb-choice .leaflet-popup-content { margin: 12px 8px 8px; }
+.bb-choice strong { display: block; margin: 0 20px 6px 8px; }

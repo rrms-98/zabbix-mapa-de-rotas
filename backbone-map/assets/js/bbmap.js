@@ -260,6 +260,7 @@
 					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
 				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
 				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'),
+				this.lanesToggle = button('', () => this.setLanes(!this.lanesOn), 'btn-link'),
 				this.soundLink = button('', () => this.guard(() => this.soundForm()) && this.soundForm(), 'btn-link'),
 				this.muteButton = button('Silenciar alarme', () => this.silence()), this.info
 			);
@@ -279,6 +280,11 @@
 			this.setBase(BASES[base] ? base : 'streets', false);
 			L.control.scale({imperial: false}).addTo(this.map);
 			this.anim = new RouteAnimation(this.map);
+			this.lanes = new RouteLanes(this.map);
+			let lanes = null;
+			try { lanes = localStorage.getItem('bbmap.lanes'); } catch (e) { /* sem armazenamento local */ }
+			this.setLanes(lanes !== '0', false);
+			this.map.on('zoomend', () => this.applyLanes());
 			let motion = null;
 			try { motion = localStorage.getItem('bbmap.motion'); } catch (e) { /* sem armazenamento local */ }
 			this.setMotion(motion === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : motion === '1', false);
@@ -423,6 +429,7 @@
 				this.syncAnimation();
 				this.updateSound();
 				this.updateFocus();
+				if (this.choice?.popup.isOpen()) this.drawChoice();
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
@@ -447,13 +454,62 @@
 			for (const object of [...this.objects.values()].sort((a, b) => order[a.type] - order[b.type])) {
 				if (!this.layerVisible(object.layerid)) continue;
 				const shape = this.shape(object);
-				shape.on('click', () => this.onObjectClick(object.objectid));
+				shape.on('click', (e) => this.onShapeClick(object.objectid, e.latlng));
 				shape.bindTooltip(() => this.tooltip(object.objectid), {sticky: true});
 				shape.addTo(this.map);
 				this.shapes.set(object.objectid, shape);
 				this.style(object.objectid);
 			}
+			this.map.closePopup();
+			this.lanes.set([...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object.type === LINE)
+				.map(({objectid, width, geom}) => ({id: objectid, width, geom})));
+			this.applyLanes();
+		}
+
+		/* ----- rotas no mesmo caminho ----- */
+
+		setLanes(on, save = true) {
+			this.lanesOn = on;
+			this.lanesToggle.textContent = 'Separar rotas: ' + (on ? 'ligado' : 'desligado');
+			this.lanesToggle.title = 'Mostra lado a lado as rotas que passam pelo mesmo lugar. Vale só para este navegador';
+			if (save) try { localStorage.setItem('bbmap.lanes', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+			this.applyLanes();
+		}
+
+		/* Redesenha na faixa de cada rota. O afastamento é em pixels, então muda a cada zoom. */
+		applyLanes() {
+			const old = this.drawn || new Map(), lanes = this.lanesOn ? this.lanes.get() : new Map();
+			this.drawn = new Map();
+			for (const [id, shape] of this.shapes) {
+				const parts = lanes.get(id)?.map((part) => part.map((point) => point.latlng));
+				if (parts) this.drawn.set(id, parts);
+				if (parts || old.has(id)) shape.setLatLngs(parts || this.objects.get(id).geom);
+			}
 			this.syncAnimation();
+		}
+
+		onShapeClick(id, latlng) {
+			const ids = this.mode === 'view' && this.objects.get(id).type === LINE ? this.lanes.at(id, latlng) : [id];
+			if (ids.length < 2) return this.onObjectClick(id);
+			this.clickedObject = true;
+			this.choice = {ids: ids.sort((a, b) => this.objects.get(a).name.localeCompare(this.objects.get(b).name, undefined, {numeric: true})),
+				popup: L.popup({className: 'bb-choice', maxHeight: 260, minWidth: 200, maxWidth: 320})};
+			this.drawChoice();
+			this.choice.popup.setLatLng(latlng).openOn(this.map);
+		}
+
+		drawChoice() {
+			const {ids, popup} = this.choice;
+			popup.setContent(el('div', {}, el('strong', {}, `${ids.length} rotas passam aqui`), ids.map((id) => {
+				const object = this.objects.get(id), state = STATES[this.stateOf(id)];
+				return el('button', {type: 'button', class: 'bb-item', onclick: () => { this.map.closePopup(); this.onObjectClick(id); this.clickedObject = false; }},
+					el('i', {class: 'bb-dash', style: 'background:' + (state?.color || object.color)}), el('span', {}, object.name), state && el('small', {}, state.label));
+			})));
+		}
+
+		boundsOf(id) {
+			const {type, geom} = this.objects.get(id);
+			return L.latLngBounds(type === POINT ? [geom] : geom.flat());
 		}
 
 		/* ----- mapa de fundo ----- */
@@ -505,7 +561,7 @@
 			this.drawAlarm();
 			if (!force && Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
 			const move = this.anim.enabled && !document.hidden;
-			this.map[move ? 'flyToBounds' : 'fitBounds'](this.shapes.get(id).getBounds(),
+			this.map[move ? 'flyToBounds' : 'fitBounds'](this.boundsOf(id),
 				{paddingTopLeft: [50, 90], paddingBottomRight: [50, 90], maxZoom: 15, ...(move ? {duration: 1.5} : {animate: false})});
 		}
 
@@ -680,8 +736,10 @@
 				if (!cfg) continue;
 				const object = this.objects.get(id), state = this.stateOf(id);
 				const utils = (this.status[id]?.links || []).flatMap((link) => ['a', 'b'].map((side) => link[side]?.util || 0));
-				routes.push({id, geom: object.geom, width: object.width + (id === this.focus.current ? 4 : 0), color: STATES[state]?.color || object.color, down: state === 'down',
-					util: Math.max(0, ...utils), cfg});
+				const lane = this.drawn?.get(id);
+				routes.push({id, geom: lane || object.geom, width: object.width + (id === this.focus.current ? 4 : 0), color: STATES[state]?.color || object.color, down: state === 'down',
+					// Na faixa, a animação fica menor para não cobrir a rota do lado.
+					util: Math.max(0, ...utils), cfg: lane ? {...cfg, size: Math.min(cfg.size, 1)} : cfg});
 			}
 			this.anim.set(routes);
 		}
@@ -803,8 +861,7 @@
 		fit(ids) {
 			const bounds = L.latLngBounds([]);
 			for (const id of ids) {
-				const shape = this.shapes.get(id);
-				if (shape) bounds.extend(shape.getBounds ? shape.getBounds() : shape.getLatLng());
+				if (this.shapes.has(id)) bounds.extend(this.boundsOf(id));
 			}
 			if (bounds.isValid()) this.map.fitBounds(bounds, {padding: [40, 40], maxZoom: 16, animate: false});
 		}
