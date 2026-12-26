@@ -415,10 +415,15 @@
 
 		/* Recolhe a faixa do título e traz para o mapa os botões que ficam nela. */
 		moveHeader() {
+			// Em tela cheia não há faixa: o botão de sair vem solto, com outro visual. Fica igual ao de entrar.
+			const full = document.querySelector('button.layout-mode');
+			if (full) {
+				full.classList.remove('btn-dashboard-normal');
+				this.corner.append(full);
+			}
 			const header = document.querySelector('.header-title')?.closest('header');
 			if (!header) return;
-			const full = header.querySelector('button.layout-mode'), menu = header.querySelector('#sidebar-button-toggle');
-			if (full) this.corner.append(full);
+			const menu = header.querySelector('#sidebar-button-toggle');
 			if (menu) {
 				this.corner.append(menu);
 				// Só faz falta quando o menu do Zabbix está no modo escondido.
