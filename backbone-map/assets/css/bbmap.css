@@ -194,21 +194,21 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-updated.bb-error { color: #e02f2f; font-weight: bold; }
 #bbmap .bb-keys-button { display: none; }
 #bbmap footer { box-sizing: border-box; height: 40px; padding: 12px 10px; }
-@container (max-width: 1310px) {
+@container (max-width: 1580px) {
 	.bb-legend, .bb-keys { gap: 8px; }
 	.bb-base, .bb-updated { padding-left: 8px; }
 	#bbmap .bb-toggle { padding: 0 6px; }
 	.bb-base .bb-menu { width: 140px; }
 	.bb-toggle:not(.bb-blocked):not(.bb-mute):not(.bb-keys-button) > span:last-child, .bb-base > span { display: none; }
 }
-@container (max-width: 950px) {
+@container (max-width: 1030px) {
 	.bb-legend { gap: 10px; padding: 0 8px; }
 	#bbmap .bb-keys-button { display: inline-flex; }
 	.bb-keys { display: none; position: absolute; left: 8px; bottom: 46px; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px; background: var(--bb-bg); border: 1px solid var(--bb-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
 	.bb-keys.bb-open { display: flex; }
 	.bb-base, .bb-updated { padding-left: 10px; }
 }
-@container (max-width: 560px) {
+@container (max-width: 740px) {
 	.bb-legend { gap: 6px; }
 	.bb-legend .bb-toggle > span:last-child { display: none; }
 	#bbmap .bb-toggle { padding: 0 5px; }
@@ -398,3 +398,35 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-lag-member + .bb-lag-member { padding-top: 8px; border-top: 1px dashed var(--bb-line); }
 #bbmap .bb-edit h5 + .bb-hint { margin: 0 0 10px; }
 .bb-alarm-lag { margin-top: 2px; }
+/* Serviços e etiquetas do mapa */
+.leaflet-marker-icon.bb-label { background: none; border: 0; }
+.bb-label > div { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border: 1.5px solid var(--label); border-radius: 11px; background: var(--bb-bg); color: var(--bb-text); font-size: 11px; line-height: 16px; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+.bb-label > div > b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.bb-label > .bb-label-service { font-weight: bold; }
+.bb-label > .bb-label-route { border-width: 1px 1px 1px 4px; border-radius: 4px; }
+.bb-label > .bb-label-site { padding: 0; width: 26px; border-color: #fff; border-width: 2px; border-radius: 50%; background: var(--label); color: #fff; font-size: 13px; font-weight: bold; line-height: 26px; text-align: center; cursor: grab; }
+.bb-service-row { display: flex; align-items: center; padding-left: 26px; }
+#bbmap .bb-service-row .bb-item { flex: 1; min-width: 0; padding-left: 8px; }
+.bb-service-row .bb-item b { flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-service-row.bb-hidden, .bb-service-kind.bb-hidden { opacity: .5; }
+.bb-service-kind { display: flex; align-items: center; }
+#bbmap .bb-service-row + .bb-layer, #bbmap .bb-service-kind + .bb-layer { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--bb-line); }
+.bb-sites { display: grid; gap: 4px; }
+.bb-site { display: flex; align-items: center; gap: 8px; }
+.bb-site i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.bb-site span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-site small { color: var(--bb-muted); font-variant-numeric: tabular-nums; }
+/* Cartões do cadastro que recolhem */
+#bbmap .bb-panel .bb-fold { display: flex; flex-wrap: wrap; gap: 2px 10px; width: 100%; height: auto; min-height: 24px; margin: 0; padding: 0; background: none; border: 0; color: inherit; font: inherit; line-height: 20px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#bbmap .bb-panel .bb-fold:hover b { color: var(--bb-link); }
+.bb-card-folded > :not(.bb-fold) { display: none !important; }
+.bb-fold-all { display: flex; justify-content: flex-end; min-height: 0; }
+.bb-fold-all > button { margin-bottom: 6px; }
+.bb-service-form > :first-child { margin-bottom: 12px; }
+.bb-service-sites.bb-sides { gap: 12px; align-items: start; margin-bottom: 12px; }
+/* O nome do local já está no cabeçalho do cartão. */
+.bb-service-sites .bb-end .bb-chosen > .bb-muted { visibility: hidden; }
+.bb-service-sites .bb-end .bb-chosen:not(:has(button)) { display: none; }
+/* Janela bem estreita: fica o que se usa no dia a dia. */
+@container (max-width: 600px) { #bbmap .bb-toggle.bb-extra { display: none; } }
+@container (max-width: 450px) { #bbmap .bb-toggle.bb-extra2, .bb-updated { display: none; } }

@@ -37,11 +37,22 @@ class MapPorts extends Base {
 		$search = $this->getInput('search', '');
 		$hosts = API::Host()->get([
 			'output' => ['hostid', 'name'],
+			'selectInventory' => ['location_lat', 'location_lon'],
 			'search' => $search !== '' ? ['name' => $search, 'host' => $search] : null,
 			'searchByAny' => true,
 			'sortfield' => 'name',
 			'limit' => 30
 		]);
+
+		foreach ($hosts as &$host) {
+			$place = [$host['inventory']['location_lat'] ?? '', $host['inventory']['location_lon'] ?? ''];
+			unset($host['inventory']);
+
+			if (is_numeric($place[0]) && is_numeric($place[1]) && abs($place[0]) <= 90 && abs($place[1]) <= 180) {
+				$host['place'] = array_map('floatval', $place);
+			}
+		}
+		unset($host);
 
 		$this->json(['hosts' => $hosts]);
 	}

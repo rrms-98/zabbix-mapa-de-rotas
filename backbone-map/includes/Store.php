@@ -12,11 +12,13 @@ class Store {
 	public const TYPE_LINE = 0;
 	public const TYPE_POINT = 1;
 	public const TYPE_AREA = 2;
+	public const TYPE_SERVICE = 3;
 
 	public const ROLES = ['status', 'in', 'out', 'speed', 'rx', 'tx'];
 
 	private const MAX_POINTS = 200000;
 	private const MAX_LINKS = 20;
+	private const MAX_SITES = 60;
 	private const MAX_PATHS = 16;
 
 	private const ANIMATION = [
@@ -130,6 +132,18 @@ class Store {
 				];
 			}
 			$result['fault'] = $fault;
+		}
+
+		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
+		if (array_key_exists('kind', $info)) {
+			if (!in_array($info['kind'], ['l2vc', 'vpn', 'trans'], true)) {
+				throw new Exception('Tipo de serviço inválido.');
+			}
+			$result['kind'] = $info['kind'];
+			$result['code'] = self::text($info['code'] ?? '', 60);
+			$result['sites'] = array_map(static fn($site): string => self::text($site, 255),
+				array_slice(array_values((array) ($info['sites'] ?? [])), 0, self::MAX_SITES + 1)
+			);
 		}
 
 		$result = array_filter($result, static fn($value): bool => $value !== null);
@@ -440,9 +454,11 @@ class Store {
 				throw new Exception('Objeto inválido.');
 			}
 
-			$layerid = self::id($object['layerid'] ?? '');
+			$type = (int) ($object['type'] ?? -1);
+			// Serviço não pertence a camada: tem os próprios botões de ligar e desligar.
+			$layerid = $type == self::TYPE_SERVICE ? '0' : self::id($object['layerid'] ?? '');
 
-			if (!self::layerExists($layerid)) {
+			if ($type != self::TYPE_SERVICE && !self::layerExists($layerid)) {
 				throw new Exception('A camada não existe mais. Recarregue a página.');
 			}
 
@@ -459,9 +475,7 @@ class Store {
 				$old_links = json_decode($row['links'], true) ?: [];
 			}
 
-			$type = (int) ($object['type'] ?? -1);
-
-			if (!in_array($type, [self::TYPE_LINE, self::TYPE_POINT, self::TYPE_AREA], true)) {
+			if (!in_array($type, [self::TYPE_LINE, self::TYPE_POINT, self::TYPE_AREA, self::TYPE_SERVICE], true)) {
 				throw new Exception('Tipo de objeto inválido.');
 			}
 
@@ -481,7 +495,9 @@ class Store {
 				'length_m' => $type == self::TYPE_LINE ? self::length($geom) : 0,
 				'geom' => zbx_dbstr(json_encode($geom)),
 				'links' => zbx_dbstr(json_encode(
-					$type == self::TYPE_LINE ? self::links($object['links'] ?? [], $old_links) : []
+					$type == self::TYPE_LINE || $type == self::TYPE_SERVICE
+						? self::links($object['links'] ?? [], $old_links, $type == self::TYPE_SERVICE ? count($geom) : null)
+						: []
 				))
 			];
 
@@ -520,6 +536,15 @@ class Store {
 
 		if ($type == self::TYPE_POINT) {
 			return self::point($geom);
+		}
+
+		// Serviço: um trecho reto [principal, local] para cada local. A curva é feita na tela.
+		if ($type == self::TYPE_SERVICE) {
+			if (!$geom || count($geom) > self::MAX_SITES) {
+				throw new Exception('O serviço precisa de 2 a '.(self::MAX_SITES + 1).' locais.');
+			}
+
+			return array_map(static fn($part): array => [self::point($part[0] ?? null), self::point($part[1] ?? null)], array_values($geom));
 		}
 
 		$min = $type == self::TYPE_LINE ? 2 : 3;
@@ -574,10 +599,15 @@ class Store {
 	/**
 	 * Cada vínculo tem os lados a e b. Lado com "keep" é de um host que o usuário não vê: mantém o que já estava gravado.
 	 */
-	private static function links($links, array $old_links): array {
+	private static function links($links, array $old_links, ?int $sites = null): array {
 		$result = [];
 
-		if (!is_array($links) || count($links) > self::MAX_LINKS) {
+		// Em serviço cada posição é um local, mesmo sem porta.
+		if ($sites !== null && is_array($links)) {
+			$links = array_slice(array_pad(array_values($links), $sites, []), 0, $sites);
+		}
+
+		if (!is_array($links) || ($sites === null && count($links) > self::MAX_LINKS)) {
 			throw new Exception('Vínculos inválidos (máximo de '.self::MAX_LINKS.' por rota).');
 		}
 
@@ -621,7 +651,7 @@ class Store {
 				}
 			}
 
-			if ($clean) {
+			if ($clean || $sites !== null) {
 				$result[] = $clean;
 			}
 		}

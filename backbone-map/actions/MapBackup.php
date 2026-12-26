@@ -61,7 +61,8 @@ class MapBackup extends Base {
 					$clean[$side] = ['host' => $hosts[$end['hostid']]['host']] + array_diff_key($end, ['hostid' => true]);
 				}
 
-				if ($clean) {
+				// Em serviço a posição diz de qual local é a porta.
+				if ($clean || $object['type'] == Store::TYPE_SERVICE) {
 					$links[] = $clean;
 				}
 			}

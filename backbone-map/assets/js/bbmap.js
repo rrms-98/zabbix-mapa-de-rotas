@@ -2,7 +2,8 @@
 
 /* Mapa de rotas: desenho, importação de KMZ/KML, vínculo com portas e estado ao vivo. */
 (function () {
-	const LINE = 0, POINT = 1, AREA = 2;
+	const LINE = 0, POINT = 1, AREA = 2, SERVICE = 3;
+	const kindOf = ({info}) => BbService.KINDS[info?.kind] ? info.kind : 'l2vc';
 	const STATES = {
 		ok: {color: '#2e9e4f', label: 'No ar'},
 		high: {color: '#e0a100', label: 'Uso alto ou alerta'},
@@ -79,6 +80,8 @@
 		adjust: '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>',
 		stop: '<path d="M5 5l10 10M15 5 5 15"/>',
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
+		services: '<path d="M3 14C5 4 15 4 17 14" stroke-dasharray="3 2.6"/><circle cx="3" cy="15.5" r="1.6"/><circle cx="17" cy="15.5" r="1.6"/>',
+		traffic: '<path d="M6 4v12M2.8 12.8 6 16l3.200-3.200M14 16V4M10.800 7.200 14 4l3.200 3.200"/>',
 		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
 	};
 	const icon = (name) => {
@@ -308,7 +311,7 @@
 					this.closeSide = el('button', {type: 'button', class: 'bb-icon', title: 'Recolher painel', 'aria-label': 'Recolher painel', 'aria-controls': 'bb-side',
 						onclick: () => { this.toggleSide(false); this.openSide.focus(); }}, icon('collapse'))),
 				this.tools,
-				el('div', {class: 'bb-search'}, icon('search'), el('input', {type: 'text', placeholder: 'Buscar rota, ponto ou pasta', 'aria-label': 'Buscar', oninput: (e) => {
+				el('div', {class: 'bb-search'}, icon('search'), el('input', {type: 'text', placeholder: 'Buscar rota, serviço ou ponto', 'aria-label': 'Buscar', oninput: (e) => {
 					this.search = e.target.value.trim().toLowerCase();
 					this.renderTree();
 				}})),
@@ -338,10 +341,14 @@
 					this.tourToggle = toggle('tour', 'Tour', () => this.tour.on ? this.setTour(false) : this.guard(() => this.tourForm()) && this.tourForm()),
 					this.animToggle = toggle('motion', 'Animação', () => this.setMotion(!this.anim.enabled)),
 					this.focusToggle = toggle('focus', 'Zoom na queda', () => this.setFocus(!this.focusOn)),
+					this.servicesToggle = toggle('services', 'Serviços', () => this.showServices((shown) => { shown.on = !shown.on; })),
+					this.trafficToggle = toggle('traffic', 'Tráfego', () => this.setTraffic(!this.trafficOn)),
 					this.lanesToggle = toggle('lanes', 'Separar rotas', () => this.setLanes(!this.lanesOn)),
 					this.soundLink = toggle('sound', 'Som', () => this.guard(() => this.soundForm()) && this.soundForm())),
 				this.info
 			);
+			for (const node of [this.tourToggle, this.lanesToggle]) node.classList.add('bb-extra');
+			for (const node of [this.animToggle, this.focusToggle]) node.classList.add('bb-extra2');
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
 			this.openSide = el('button', {type: 'button', title: 'Mostrar painel de rotas', 'aria-label': 'Mostrar painel de rotas', 'aria-controls': 'bb-side',
 				onclick: () => { this.toggleSide(true); this.closeSide.focus(); }}, icon('panel'));
@@ -363,6 +370,18 @@
 			try { lanes = localStorage.getItem('bbmap.lanes'); } catch (e) { /* sem armazenamento local */ }
 			this.setLanes(lanes !== '0', false);
 			this.map.on('zoomend', () => this.applyLanes());
+			this.shown = {on: true, off: new Set()};
+			let traffic = null;
+			try {
+				traffic = localStorage.getItem('bbmap.traffic');
+				const shown = JSON.parse(localStorage.getItem('bbmap.services'));
+				if (Array.isArray(shown?.off)) this.shown = {on: shown.on !== false, off: new Set(shown.off)};
+			} catch (e) { /* sem armazenamento local */ }
+			this.fan = new Map();
+			this.labelSpots = new Map();
+			this.labels = L.layerGroup().addTo(this.map);
+			this.setTraffic(traffic === '1', false);
+			this.map.on('moveend resize', () => this.drawLabels());
 			let motion = null;
 			try { motion = localStorage.getItem('bbmap.motion'); } catch (e) { /* sem armazenamento local */ }
 			this.setMotion(motion === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : motion === '1', false);
@@ -525,6 +544,7 @@
 				this.info.classList.remove('bb-error');
 				for (const id of this.shapes.keys()) this.style(id);
 				this.syncAnimation();
+				this.drawLabels();
 				this.updateSound();
 				this.updateFocus();
 				if (this.choice?.popup.isOpen()) this.drawChoice();
@@ -553,10 +573,15 @@
 			this.shapes.clear();
 			this.faults ??= L.layerGroup().addTo(this.map);
 			this.faults.clearLayers();
-			for (const object of this.objects.values()) if (object.info?.fault && this.layerVisible(object.layerid)) this.drawFault(object);
-			const order = {[AREA]: 0, [LINE]: 1, [POINT]: 2};
+			for (const object of this.objects.values()) if (object.info?.fault && this.visible(object)) this.drawFault(object);
+			const order = {[AREA]: 0, [LINE]: 1, [SERVICE]: 2, [POINT]: 3};
+			const services = this.services;
+			this.fan = BbService.fan(services);
+			this.labelSpots.clear();
+			this.servicesToggle.hidden = !services.length;
+			this.setToggle(this.servicesToggle, this.shown.on, `Serviços no mapa: ${this.shown.on ? 'ligados' : 'desligados'} (só neste navegador)`);
 			for (const object of [...this.objects.values()].sort((a, b) => order[a.type] - order[b.type])) {
-				if (!this.layerVisible(object.layerid)) continue;
+				if (!this.visible(object)) continue;
 				const shape = this.shape(object);
 				shape.on('click', (e) => this.onShapeClick(object.objectid, e.latlng));
 				shape.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.tooltip(object.objectid)));
@@ -568,6 +593,7 @@
 			this.lanes.set([...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object.type === LINE)
 				.map(({objectid, width, geom}) => ({id: objectid, width, geom})));
 			this.applyLanes();
+			this.drawLabels();
 		}
 
 		/* ----- rotas no mesmo caminho ----- */
@@ -612,6 +638,7 @@
 
 		boundsOf(id) {
 			const {type, geom} = this.objects.get(id);
+			if (type === SERVICE && this.shapes.has(id)) return this.shapes.get(id).getBounds();
 			return L.latLngBounds(type === POINT ? [geom] : geom.flat());
 		}
 
@@ -791,6 +818,7 @@
 		restyle() {
 			for (const id of this.shapes.keys()) this.style(id);
 			this.syncAnimation();
+			this.drawLabels();
 		}
 
 		/* Fica apagada quem não está caída enquanto há uma rota em foco. */
@@ -1185,6 +1213,11 @@
 
 		shape(object) {
 			if (object.type === POINT) return L.circleMarker(object.geom, {radius: 6});
+			if (object.type === SERVICE) {
+				const arcs = this.arcsOf(object);
+				this.labelSpots.set(object.objectid, arcs.map((arc) => BbService.spots([arc])));
+				return L.featureGroup(arcs.map((arc) => L.polyline(arc)));
+			}
 			return object.type === LINE ? L.polyline(object.geom) : L.polygon(object.geom.map((ring) => [ring]));
 		}
 
@@ -1195,6 +1228,7 @@
 		style(id) {
 			const object = this.objects.get(id), shape = this.shapes.get(id);
 			if (!object || !shape) return;
+			if (object.type === SERVICE) { this.styleService(id); return; }
 			const state = STATES[this.stateOf(id)];
 			const active = id === this.selected || this.multi.has(id) || !!this.lag && this.lagRoutes(this.lag).includes(id);
 			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
@@ -1215,6 +1249,7 @@
 		tooltip(id) {
 			const object = this.objects.get(id), status = this.status[id], state = STATES[status?.state];
 			if (!object) return el('div');
+			if (object.type === SERVICE) return this.serviceTip(object);
 			const facts = [object.type === LINE && km(object.length_m), object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
 			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
@@ -1353,7 +1388,7 @@
 			}
 			if (!nodes.length) nodes.push(el('div', {class: 'bb-note'}, this.search ? 'Nada encontrado.'
 				: this.config.can_edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.'));
-			this.tree.replaceChildren(...this.lagTree(), ...nodes);
+			this.tree.replaceChildren(...this.serviceTree(), ...this.lagTree(), ...nodes);
 			this.tree.scrollTop = scroll;
 		}
 
@@ -1413,7 +1448,7 @@
 			const old = this.selected, lag = this.lag;
 			this.selected = id;
 			this.lag = null;
-			if (lag) this.restyle();
+			if (lag || [old, id].some((one) => this.objects.get(one)?.type === SERVICE)) this.restyle();
 			if (old) this.style(old);
 			if (id) { this.style(id); this.showDetails(id); }
 			else this.panel.hidden = true;
@@ -1600,6 +1635,7 @@
 		showDetails(id) {
 			const object = this.objects.get(id);
 			if (!object) { this.select(null); return; }
+			if (object.type === SERVICE) { this.showService(object); return; }
 			// O painel é refeito a cada atualização: mantém a rolagem e o foco de quem está usando o gráfico.
 			const again = this.detailed === id && !this.panel.hidden, scroll = again ? this.panel.scrollTop : 0;
 			const focus = again && this.panel.contains(document.activeElement) ? document.activeElement : null;
@@ -1640,6 +1676,338 @@
 				state ? el('span', {class: 'bb-chip', style: `--chip: ${state.color}`}, state.label) : '');
 			this.panel.scrollTop = scroll;
 			if (focus?.isConnected) focus.focus({preventScroll: true});
+		}
+
+		/* ----- serviços (L2VC, L3VPN, transporte) ----- */
+
+		get services() {
+			return [...this.objects.values()].filter(({type}) => type === SERVICE)
+				.sort((a, b) => (a.info.code || a.name).localeCompare(b.info.code || b.name, 'pt-BR', {numeric: true}));
+		}
+
+		visible(object) {
+			if (object.type !== SERVICE) return this.layerVisible(object.layerid);
+			const {on, off} = this.shown;
+			return on && !off.has(kindOf(object)) && !off.has(object.objectid);
+		}
+
+		/* Liga e desliga serviços: tudo, um tipo ou um só. Vale neste navegador. */
+		showServices(change) {
+			change(this.shown);
+			try { localStorage.setItem('bbmap.services', JSON.stringify({on: this.shown.on, off: [...this.shown.off]})); } catch (e) { /* sem armazenamento local */ }
+			const chosen = this.objects.get(this.selected);
+			if (chosen?.type === SERVICE && !this.visible(chosen)) this.select(null);
+			this.drawAll();
+			this.renderTree();
+		}
+
+		setTraffic(on, save = true) {
+			this.trafficOn = on;
+			this.setToggle(this.trafficToggle, on, `Tráfego escrito no mapa: ${on ? 'ligado' : 'desligado'} (só neste navegador)`);
+			if (save) try { localStorage.setItem('bbmap.traffic', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+			this.drawLabels();
+		}
+
+		arcsOf({objectid, geom}) {
+			return geom.map(([a, b], i) => BbService.arc(this.map, a, b, ...(this.fan.get(`${objectid}/${i}`) || [])));
+		}
+
+		/* Estado de cada arco e do serviço todo. Num L3VPN, um local fora não é o serviço fora. */
+		serviceNow(object) {
+			const links = this.status[object.objectid]?.links || [], linked = object.links.some((link) => link.a || link.b);
+			const hub = links[0]?.a?.state === 'down';
+			const down = object.geom.map((arc, i) => hub || links[i]?.b?.state === 'down'), count = down.filter(Boolean).length;
+			if (!linked) return {down, linked, label: '', color: object.color};
+			if (count && count < down.length) return {down, linked, label: `${count} de ${down.length} fora`, color: '#e8710a'};
+			const state = count ? 'down' : this.stateOf(object.objectid) || 'unknown';
+			return {down, linked, label: state === 'down' ? 'Fora do ar' : STATES[state].label, color: STATES[state].color};
+		}
+
+		styleService(id) {
+			const object = this.objects.get(id), {down} = this.serviceNow(object), {dash} = BbService.KINDS[kindOf(object)];
+			const active = id === this.selected, faded = this.dimmed(id) || !active && this.objects.get(this.selected)?.type === SERVICE;
+			this.shapes.get(id).getLayers().forEach((line, i) => line.setStyle({color: down[i] ? STATES.down.color : object.color, weight: active ? 5 : 3, opacity: faded ? 0.18 : 0.95, dashArray: dash}));
+			if (active) this.shapes.get(id).bringToFront();
+		}
+
+		/* Etiquetas no mapa: o número de cada serviço e, com o tráfego ligado, os valores dos serviços e das rotas. */
+		drawLabels() {
+			if (!this.labels) return;
+			this.labels.clearLayers();
+			const taken = [], chosen = this.objects.get(this.selected)?.type === SERVICE ? this.selected : null;
+			const add = (id, spots, text, flow, color, cls) => {
+				const at = BbService.place(this.map, spots, (text.length + flow.length) * 6.6 + (text && flow ? 26 : 20), taken);
+				if (!at) return;
+				const mark = L.marker(at, {keyboard: false, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: cls, style: `--label: ${color}`}, text, flow && el('b', {}, flow))}), riseOnHover: true});
+				mark.on('click', () => this.onObjectClick(id));
+				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => this.tooltip(id)));
+				this.labels.addLayer(mark);
+			};
+			const shown = [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object && !this.dimmed(object.objectid));
+			for (const object of shown.filter(({type, objectid}) => type === SERVICE && (!chosen || objectid === chosen))) {
+				const {down} = this.serviceNow(object), links = this.status[object.objectid]?.links || [];
+				this.labelSpots.get(object.objectid).forEach((spots, i) => {
+					const flow = this.trafficOn ? (links.length === 1 && BbService.flow(links[0].a)) || BbService.flow(links[i]?.b) : '';
+					add(object.objectid, spots, (object.info.code || object.name).slice(0, 24), flow, down[i] ? STATES.down.color : object.color, 'bb-label-service');
+				});
+			}
+			if (!this.trafficOn) return;
+			for (const {type, objectid, links} of shown) {
+				if (type !== LINE) continue;
+				const now = this.status[objectid]?.links || [];
+				const ends = links.flatMap((link, i) => ['a', 'b'].map((side) => ({end: link[side], now: now[i]?.[side]})));
+				const best = ends.find(({now}) => BbService.flow(now));
+				if (!best) continue;
+				if (!this.labelSpots.has(objectid)) this.labelSpots.set(objectid, BbService.spots(this.objects.get(objectid).geom));
+				add(objectid, this.labelSpots.get(objectid), best.end.keep === undefined ? portName(best.end, best.now).slice(0, 22) : '', BbService.flow(best.now), STATES[this.stateOf(objectid)].color, 'bb-label-route');
+			}
+		}
+
+		siteName({info, links}, i) {
+			const end = i ? links[i - 1]?.b : links[0]?.a;
+			return end?.host_name || info.sites?.[i] || (end ? 'Host sem acesso' : `Local ${i + 1}`);
+		}
+
+		serviceTree() {
+			const all = this.services, edit = this.config.can_edit;
+			if (this.mode === 'multi' || !all.length && (!edit || this.search)) return [];
+			const text = (object) => [object.name, object.info.code, BbService.KINDS[kindOf(object)].label, ...object.geom.map((arc, i) => this.siteName(object, i + 1)), this.siteName(object, 0)].join(' ').toLowerCase();
+			const match = this.search ? all.filter((object) => text(object).includes(this.search)) : all;
+			if (this.search && !match.length) return [];
+			const {on, off} = this.shown, add = () => this.serviceForm();
+			const check = (checked, label, change) => el('input', {type: 'checkbox', class: 'bb-check', checked, title: 'Mostrar no mapa', 'aria-label': `Mostrar no mapa: ${label}`, onchange: () => this.showServices(change)});
+			const flip = (key) => (shown) => { shown.off.has(key) ? shown.off.delete(key) : shown.off.add(key); };
+			const nodes = [el('div', {class: 'bb-layer bb-lag-head'},
+				all.length > 0 && check(on, 'todos os serviços', (shown) => { shown.on = !shown.on; }),
+				el('span', {class: 'bb-name' + (all.length ? '' : ' bb-muted')}, 'Serviços (L2VC, L3VPN)'),
+				all.length > 0 && el('span', {class: 'bb-count'}, String(all.length)),
+				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo serviço', 'aria-label': 'Novo serviço', onclick: () => this.guard(add) && add()}, '+'))];
+			for (const [kind, {label}] of Object.entries(BbService.KINDS)) {
+				const list = match.filter((object) => kindOf(object) === kind);
+				if (!list.length) continue;
+				const open = this.search || this.open.has('service-' + kind);
+				nodes.push(el('div', {class: 'bb-group bb-service-kind' + (on ? '' : ' bb-hidden')}, check(!off.has(kind), label, flip(kind)),
+					button((open ? '▾ ' : '▸ ') + label, () => this.flip('service-' + kind), 'bb-name'), el('span', {class: 'bb-count'}, String(list.length))));
+				if (!open) continue;
+				for (const object of list.slice(0, 300)) {
+					const id = object.objectid, now = this.serviceNow(object);
+					nodes.push(el('div', {class: 'bb-service-row' + (on && !off.has(kind) ? '' : ' bb-hidden')}, check(!off.has(id), object.name, flip(id)),
+						el('button', {type: 'button', class: 'bb-item' + (id === this.selected ? ' bb-on' : ''), title: object.name, onclick: () => this.openService(id)},
+							el('i', {class: 'bb-dot', style: 'background:' + (now.linked ? now.color : object.color)}),
+							object.info.code && el('b', {}, object.info.code), el('span', {}, object.name), el('small', {}, now.label))));
+				}
+				if (list.length > 300) nodes.push(el('div', {class: 'bb-note'}, `Mais ${list.length - 300}. Use a busca para achar.`));
+			}
+			return nodes;
+		}
+
+		/* Pela lista: um serviço desligado é ligado para aparecer. */
+		openService(id) {
+			const go = () => {
+				const object = this.objects.get(id);
+				if (!this.visible(object)) this.showServices(({off}) => { this.shown.on = true; off.delete(kindOf(object)); off.delete(id); });
+				this.onObjectClick(id, true);
+			};
+			if (this.mode === 'view' || this.guard(go)) go();
+		}
+
+		serviceTip(object) {
+			const now = this.serviceNow(object), links = this.status[object.objectid]?.links || [], {label} = BbService.KINDS[kindOf(object)];
+			const rows = object.geom.length > 1 || !now.linked;
+			return el('div', {class: 'bb-tip' + (now.linked ? ' bb-tip-route' : '')},
+				el('div', {class: 'bb-tip-top', style: `--chip: ${now.color}`},
+					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), now.linked && el('span', {class: 'bb-chip'}, now.label)),
+					el('div', {class: 'bb-muted'}, [label, object.info.code].filter(Boolean).join(' · '))),
+				!rows && this.tipLink(object.links[0], links[0]),
+				rows ? this.siteRows(object, 8) : [0, 1].filter((i) => !(i ? object.links[0].b : object.links[0].a)).map((i) => el('div', {class: 'bb-tip-part bb-muted'}, `${this.siteName(object, i)}: sem porta vinculada`)));
+		}
+
+		/* Um local por linha, com o estado e o tráfego da porta dele. */
+		siteRows(object, limit) {
+			const links = this.status[object.objectid]?.links || [], count = object.geom.length + 1;
+			return el('div', {class: 'bb-tip-part bb-sites'}, Array.from({length: Math.min(count, limit)}, (none, i) => {
+				const linked = i ? object.links[i - 1]?.b : object.links[0]?.a, end = i ? links[i - 1]?.b : links[0]?.a;
+				return el('div', {class: 'bb-site'}, el('i', {style: 'background:' + (linked ? (STATES[end?.state] || STATES.unknown).color : 'transparent')}), el('span', {}, this.siteName(object, i)),
+					el('small', {}, !linked ? 'sem porta' : end?.state === 'down' ? 'fora' : BbService.flow(end)));
+			}), count > limit && el('div', {class: 'bb-muted'}, `e mais ${count - limit}`));
+		}
+
+		showService(object) {
+			const id = object.objectid, again = this.detailed === id && !this.panel.hidden, scroll = again ? this.panel.scrollTop : 0;
+			const focus = again && this.panel.contains(document.activeElement) ? document.activeElement : null;
+			const now = this.serviceNow(object), links = this.status[id]?.links || [];
+			const ends = object.links.flatMap((link, i) => ['a', 'b'].filter((side) => link[side]).map((side) => ({key: `${i}${side}`, side, end: link[side], now: links[i]?.[side]})));
+			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
+			const bare = Array.from({length: object.geom.length + 1}, (none, i) => i).filter((i) => !(i ? object.links[i - 1]?.b : object.links[0]?.a));
+			this.detailed = id;
+			this.showPanel(object.name, [
+				el('p', {class: 'bb-muted bb-facts'}, [BbService.KINDS[kindOf(object)].label, object.info.code, object.geom.length > 1 && `${object.geom.length + 1} locais`].filter(Boolean).join(' · ')),
+				object.descr && el('p', {class: 'bb-descr'}, object.descr),
+				flows.length > 0 && this.trafficBlock(id, flows),
+				...ends.map(({end, now, side}) => this.endCard(end, now, side, flows.length > 1)),
+				bare.length > 0 && el('p', {class: 'bb-muted'}, `Sem porta vinculada: ${BbLag.list(bare.map((i) => this.siteName(object, i)))}.`),
+				this.config.can_edit && el('div', {class: 'bb-actions'}, button('Editar', () => this.serviceForm(clone(object)), ''),
+					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
+						await this.edit('delete_objects', {objectids: [id]});
+						this.select(null);
+						await this.load();
+					}))
+			].filter(Boolean), () => this.select(null), now.linked ? el('span', {class: 'bb-chip', style: `--chip: ${now.color}`}, now.label) : '');
+			this.panel.scrollTop = scroll;
+			if (focus?.isConnected) focus.focus({preventScroll: true});
+		}
+
+		/* Onde o host fica: no ponto dele, na ponta de uma rota ligada a ele ou no inventário do Zabbix. */
+		hostPlace(hostid, inventory) {
+			const ends = [];
+			for (const {type, hostid: own, geom, name, links} of this.objects.values()) {
+				if (type === POINT && own === hostid) return {at: geom, from: `no ponto ${name}`};
+				if (type !== LINE) continue;
+				const side = ['a', 'b'].find((s) => links.some((link) => link[s]?.hostid === hostid));
+				if (side) ends.push({name, tips: [geom[0][0], geom[geom.length - 1].slice(-1)[0]], side});
+			}
+			// A ponta que se repete em outra rota do mesmo host é a certa. Com uma rota só, vale o lado do vínculo.
+			for (const one of ends) for (const tip of one.tips) {
+				if (ends.some((two) => two !== one && two.tips.some((other) => L.latLng(tip).distanceTo(other) < 1500))) return {at: tip, from: `na ponta da rota ${one.name}`};
+			}
+			if (ends.length) return {at: ends[0].tips[ends[0].side === 'a' ? 0 : 1], from: `em uma ponta da rota ${ends[0].name}. Confira se é a certa`};
+			return inventory ? {at: inventory, from: 'pelo inventário do Zabbix'} : null;
+		}
+
+		serviceForm(object = {type: SERVICE, layerid: '0', name: '', grp: '', descr: '', color: BbService.KINDS.l2vc.color, width: 3, geom: [], links: [], info: {kind: 'l2vc', code: '', sites: []}}) {
+			this.select(null);
+			this.dismissFocus(false);
+			const KINDS = BbService.KINDS;
+			let kind = kindOf(object), color = object.color;
+			const count = Math.max(2, object.geom.length + 1);
+			const sites = Array.from({length: count}, (none, i) => ({at: (i ? object.geom[i - 1]?.[1] : object.geom[0]?.[0]) || null, name: object.info.sites?.[i] || '', link: {a: i ? object.links[i - 1]?.b : object.links[0]?.a}}));
+			const used = () => kind === 'vpn' ? sites : sites.slice(0, 2);
+			const name = el('input', {type: 'text', value: object.name, maxLength: 255, placeholder: 'Ex.: Cliente, Sede x POP Norte'});
+			const code = el('input', {type: 'text', value: object.info.code || '', maxLength: 60});
+			const descr = el('textarea', {value: object.descr, rows: 2, maxLength: 4000});
+			const codeField = this.field('', code), colorBox = el('div'), list = el('div'), folds = this.foldList(list), more = button('+ Outro local', () => { sites.push({at: null, name: '', link: {}}); draw(); }, 'btn-link');
+			this.shapes.get(object.objectid)?.remove();
+			const layer = L.layerGroup().addTo(this.map);
+
+			const lines = () => {
+				layer.arcs?.forEach((line) => line.remove());
+				const [hub, ...rest] = used();
+				layer.arcs = rest.filter(({at}) => at && hub.at).map(({at}) => L.polyline(BbService.arc(this.map, hub.at, at), {color, weight: 4, dashArray: KINDS[kind].dash, interactive: false}).addTo(this.map));
+			};
+			const label = (i) => kind === 'vpn' ? (i ? `Local ${i + 1}` : 'Local principal') : `Ponta ${'AB'[i]}`;
+			const markers = () => {
+				layer.clearLayers();
+				used().forEach((site, i) => {
+					if (!site.at) return;
+					const mark = L.marker(site.at, {draggable: true, title: `${label(i)}: arraste para mudar o lugar`, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: 'bb-label-site', style: `--label: ${color}`}, kind === 'vpn' ? String(i + 1) : 'AB'[i])})});
+					mark.on('drag', () => { const {lat, lng} = mark.getLatLng(); site.at = [+lat.toFixed(6), +lng.toFixed(6)]; lines(); });
+					mark.on('dragend', () => { site.from = 'onde você colocou'; site.note?.(); });
+					layer.addLayer(mark);
+				});
+				lines();
+			};
+			/* Meio da parte do mapa que o formulário não cobre. */
+			const center = () => {
+				const size = this.map.getSize(), free = size.x - this.panel.offsetWidth - 20;
+				const p = this.map.containerPointToLatLng([(free > 120 ? free : size.x) / 2, size.y / 2 - 20]);
+				return [+p.lat.toFixed(6), +p.lng.toFixed(6)];
+			};
+			const draw = () => {
+				codeField.firstChild.textContent = KINDS[kind].code;
+				code.placeholder = KINDS[kind].hint;
+				const palette = BbUi.palette({label: 'Cor no mapa', value: color, colors: {'#a855f7': 'Roxo', '#f08a24': 'Laranja', '#12a594': 'Turquesa', '#2774a4': 'Azul', '#c2185b': 'Magenta', '#64748b': 'Cinza'}, onchange: (value) => { color = value ?? palette.value; markers(); }});
+				colorBox.replaceChildren(this.field('Cor no mapa', palette));
+				more.hidden = kind !== 'vpn' || sites.length > 60;
+				list.className = 'bb-service-sites' + (kind === 'vpn' ? '' : ' bb-sides');
+				list.replaceChildren(...used().map((site, i) => {
+					const where = el('div', {class: 'bb-muted bb-hint'}), own = el('div');
+					site.note = () => where.replaceChildren(site.at ? `No mapa ${site.from || 'no lugar gravado'}. Arraste o marcador para mudar.` : 'Ainda sem lugar no mapa. ',
+						site.at ? '' : button('Colocar no mapa', () => { site.at = center(); site.from = 'no meio da tela'; site.note(); markers(); }, 'btn-link'));
+					const change = () => {
+						const end = site.link.a;
+						if (end?.hostid && end.hostid !== site.host) {
+							const found = this.hostPlace(end.hostid, end.place);
+							site.at = found?.at || site.at || center();
+							site.from = found?.from || 'no meio da tela, porque este host não tem lugar cadastrado';
+							markers();
+							const known = L.latLngBounds(used().filter(({at}) => at).map(({at}) => at));
+							if (!this.map.getBounds().contains(known)) this.clearPanel({type: LINE, geom: [used().filter(({at}) => at).map(({at}) => at)]}, true);
+						}
+						site.host = end?.hostid;
+						const input = el('input', {type: 'text', value: site.name, maxLength: 255, oninput: () => { site.name = input.value; }});
+						own.replaceChildren(...(end ? [] : [this.field('Ou só o nome do local, sem porta', input)]));
+						site.note();
+					};
+					site.host = site.link.a?.hostid;
+					const picker = this.endPicker(site.link, 'a', true, change, false, label(i));
+					change();
+					return folds.add(site, () => label(i), () => this.endText(site.link.a) || site.name.trim(), picker, own, where, kind === 'vpn' && i > 0 && sites.length > 2 && button('Remover local', () => { sites.splice(i, 1); draw(); }, 'btn-link'));
+				}));
+				folds.sync();
+				markers();
+			};
+			const values = () => JSON.stringify([kind, color, name.value, code.value, descr.value, used().map(({at, name, link}) => [at, name, link.a])]);
+			const close = () => {
+				layer.arcs?.forEach((line) => line.remove());
+				layer.remove();
+				this.mode = 'view';
+				this.panel.hidden = true;
+				this.panel.replaceChildren();
+				this.drawAll();
+			};
+			const cancel = () => { close(); this.select(object.objectid || null); };
+			let before;
+			this.enter('form', null, cancel, () => values() !== before);
+			const save = button('Salvar', async () => {
+				const all = used(), stop = (text) => this.message(text, true);
+				if (!name.value.trim()) { name.focus(); stop('Dê um nome.'); return; }
+				for (const [i, {link: {a: end}, name: text, at}] of all.entries()) {
+					if (end && end.keep === undefined && !end.keys) { stop(`Escolha a porta de ${end.host_name}, ou remova esse host.`); return; }
+					if (!end && !text.trim()) { stop(`${label(i)}: escolha um host ou escreva o nome do local.`); return; }
+					if (!at) { stop(`${label(i)}: coloque no mapa.`); return; }
+				}
+				save.disabled = true;
+				await this.saving(async () => {
+					const [hub, ...rest] = all;
+					const {objectids} = await this.edit('save_objects', {objects: [{...object, layerid: '0', name: name.value, descr: descr.value, color, geom: rest.map(({at}) => [hub.at, at]),
+						links: rest.map(({link}, i) => ({...(!i && hub.link.a && {a: hub.link.a}), ...(link.a && {b: link.a})})),
+						info: {kind, code: code.value.trim(), sites: all.map(({link, name: text}) => link.a ? '' : text.trim())}}]});
+					close();
+					this.showServices((shown) => { shown.on = true; shown.off.delete(kind); shown.off.delete(objectids[0]); });
+					this.open.add('service-' + kind);
+					await this.load();
+					this.select(objectids[0]);
+					this.message('Salvo.');
+				});
+				save.disabled = false;
+			}, '');
+			const fold = button('Ver o mapa', () => {
+				const folded = this.panel.classList.toggle('bb-folded');
+				fold.textContent = folded ? 'Voltar ao formulário' : 'Ver o mapa';
+				fold.setAttribute('aria-expanded', String(!folded));
+			}, 'btn-link');
+			fold.title = 'Recolhe o formulário para ajustar os lugares. O que você preencheu fica guardado.';
+			fold.setAttribute('aria-expanded', 'true');
+			this.showPanel(object.objectid ? 'Editar serviço' : 'Novo serviço', [
+				el('div', {class: 'bb-form bb-service-form'},
+					BbUi.choices({label: 'Tipo', kind: 'segments', value: kind, options: Object.fromEntries(Object.entries(KINDS).map(([key, {label}]) => [key, label])), onchange: (value) => {
+						if (color === KINDS[kind].color) color = KINDS[value].color;
+						kind = value;
+						draw();
+					}}),
+					el('div', {class: 'bb-pair'}, this.field('Nome', name), codeField),
+					el('h5', {}, 'Locais e portas'),
+					el('p', {class: 'bb-muted bb-hint'}, 'Vincule a porta de onde sai o tráfego do serviço: a Vlanif, a subinterface ou a porta do cliente.'),
+					el('div', {class: 'bb-fold-all'}, folds.all), list, more,
+					el('div', {class: 'bb-pair'}, colorBox, this.field('Observações', descr))),
+				el('div', {class: 'bb-actions'}, save, button('Cancelar', cancel))
+			], cancel, fold);
+			this.panel.classList.add('bb-edit', 'bb-edit-route');
+			draw();
+			before = values();
+			const placed = used().filter(({at}) => at).map(({at}) => at);
+			if (placed.length) this.clearPanel({type: LINE, geom: [placed]});
+			if (!object.objectid) name.focus();
 		}
 
 		/* ----- enlaces protegidos (LAG) ----- */
@@ -1747,7 +2115,7 @@
 			const lines = [...this.objects.values()].filter(({type}) => type === LINE).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
 			const name = el('input', {type: 'text', value: group.name, maxLength: 255, placeholder: 'Ex.: Sede x POP Norte'});
 			const paths = group.paths.length ? group.paths : [[{}], [{}]];
-			const list = el('div'), notes = el('ul', {class: 'bb-card bb-lag-notes', 'aria-live': 'polite'});
+			const list = el('div'), folds = this.foldList(list), notes = el('ul', {class: 'bb-card bb-lag-notes', 'aria-live': 'polite'});
 			const chosen = () => paths.map((path) => path.filter(({route}) => route)).filter((path) => path.length);
 			const check = () => {
 				const bare = [...new Set(chosen().flat().map(({route}) => route))].map((id) => this.objects.get(id)).filter((line) => line && !line.links.length);
@@ -1756,8 +2124,8 @@
 				notes.hidden = !all.length;
 			};
 			const draw = () => {
-				list.replaceChildren(...paths.map((path, i) => el('div', {class: 'bb-card'},
-					el('div', {class: 'bb-chosen'}, el('b', {}, 'Caminho ' + (i + 1)), paths.length > 2 && button('Remover caminho', () => { paths.splice(i, 1); draw(); }, 'btn-link')),
+				list.replaceChildren(...paths.map((path, i) => folds.add(path, () => 'Caminho ' + (i + 1), () => path.map(({route}) => this.objects.get(route)?.name).filter(Boolean).join(' + '),
+					paths.length > 2 && button('Remover caminho', () => { paths.splice(i, 1); draw(); }, 'btn-link'),
 					path.map((member, k) => {
 						const route = el('select', {}, el('option', {value: ''}, 'Escolha a rota'), lines.map((line) => el('option', {value: line.objectid, selected: line.objectid === member.route}, line.name)));
 						route.addEventListener('change', () => { path[k] = route.value ? {route: route.value} : {}; draw(); });
@@ -1771,6 +2139,7 @@
 							path.length > 1 && button('Remover', () => { path.splice(k, 1); draw(); }, 'btn-link'));
 					}),
 					path.every(({route}) => route) && button('+ Outra rota neste caminho', () => { path.push({}); draw(); }, 'btn-link'))));
+				folds.sync();
 				check();
 			};
 			const change = () => { a.refresh(); b.refresh(); };
@@ -1802,7 +2171,7 @@
 					this.field('Nome da entrega', name),
 					el('h5', {}, 'Caminhos'),
 					el('p', {class: 'bb-muted bb-hint'}, 'Cada caminho é uma porta física do LAG. Se ele passa por mais de uma rota desenhada, acrescente todas.'),
-					list, button('+ Outro caminho', () => { paths.push([{}]); draw(); }, 'btn-link'), notes,
+					el('div', {class: 'bb-fold-all'}, folds.all), list, button('+ Outro caminho', () => { paths.push([{}]); draw(); }, 'btn-link'), notes,
 					el('h5', {}, 'Porta do LAG (opcional)'),
 					el('p', {class: 'bb-muted bb-hint'}, 'O Eth-Trunk ou Port-channel, de onde vem o tráfego total. Sem ela, o tráfego é a soma dos caminhos.'),
 					el('div', {class: 'bb-card'}, el('div', {class: 'bb-sides'}, a, b))),
@@ -2025,15 +2394,49 @@
 		}
 
 		/* Afasta o mapa quando o formulário cobre o traçado, se ainda sobrar espaço útil ao lado dele. */
-		clearPanel({type, geom}) {
+		clearPanel({type, geom}, far = false) {
 			const bounds = L.latLngBounds(type === POINT ? [geom] : geom.flat()), size = this.map.getSize(), cover = this.panel.offsetWidth + 20;
-			if (size.x - cover < 200 || this.map.latLngToContainerPoint(bounds.getNorthEast()).x < size.x - cover) return;
-			this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [cover + 20, 50], maxZoom: this.map.getZoom(), animate: false});
+			if (size.x - cover < 200 || !far && this.map.latLngToContainerPoint(bounds.getNorthEast()).x < size.x - cover) return;
+			this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [cover + 20, 50], maxZoom: far ? 14 : this.map.getZoom(), animate: false});
+		}
+
+		/* Cartões que recolhem para uma linha com o resumo. "add" cria um cartão e "all" recolhe ou abre todos. */
+		foldList(list) {
+			const folded = new Set(), cards = () => [...list.children].filter((card) => card.fold);
+			const sync = () => {
+				const open = cards().some(({key}) => !folded.has(key));
+				all.textContent = open ? 'Recolher todos' : 'Abrir todos';
+				all.hidden = cards().length < 2;
+			};
+			const all = button('', () => {
+				const open = cards().some(({key}) => !folded.has(key));
+				for (const card of cards()) card.fold(open);
+				sync();
+			}, 'btn-link');
+			const add = (key, title, summary, ...children) => {
+				const head = button('', () => { card.fold(!folded.has(key)); sync(); }, 'bb-fold');
+				const card = el('div', {class: 'bb-card'}, head, ...children);
+				card.key = key;
+				card.fold = (close) => {
+					close ? folded.add(key) : folded.delete(key);
+					card.classList.toggle('bb-card-folded', close);
+					head.setAttribute('aria-expanded', String(!close));
+					head.title = close ? 'Abrir' : 'Recolher';
+					head.replaceChildren(el('b', {}, (close ? '▸ ' : '▾ ') + title()), close ? el('span', {class: 'bb-muted'}, summary() || 'Ainda não preenchido') : '');
+				};
+				card.fold(folded.has(key));
+				return card;
+			};
+			return {add, all, sync, folded};
+		}
+
+		endText(end) {
+			return !end ? '' : end.keep !== undefined ? 'Host sem acesso' : [end.host_name, end.keys && portName(end)].filter(Boolean).join(' · ');
 		}
 
 		/* Pares de portas da rota. O que já está vinculado fica pronto para ajustar; um par novo só aparece se for pedido. */
 		linkEditor(links) {
-			const list = el('div');
+			const list = el('div'), folds = this.foldList(list);
 			const filled = (link) => !!(link.a || link.b);
 			const add = button('+ Outro par de portas', () => open({}, true), 'btn-link');
 			add.title = 'Para uma rota que usa mais de uma porta em cada ponta';
@@ -2053,7 +2456,8 @@
 					sync();
 				};
 				const a = this.endPicker(link, 'a', true, change), b = this.endPicker(link, 'b', true, change);
-				const card = el('div', {class: 'bb-card'}, el('div', {class: 'bb-sides'}, a, b), remove);
+				const card = folds.add(link, () => 'Par de portas ' + (links.indexOf(link) + 1), () => ['a', 'b'].map((side) => this.endText(link[side])).filter(Boolean).join('  ↔  '),
+					el('div', {class: 'bb-sides'}, a, b), remove);
 				card.sync = () => {
 					remove.textContent = filled(link) ? 'Remover vínculo' : 'Cancelar';
 					remove.hidden = !filled(link) && links.length === 1;
@@ -2064,17 +2468,18 @@
 			};
 			const sync = () => {
 				add.hidden = !links.every(filled);
-				for (const card of list.children) card.sync();
+				for (const card of list.children) { card.sync(); card.fold(folds.folded.has(card.key)); }
+				folds.sync();
 			};
 			[...links].forEach((link) => open(link));
 			if (!links.length) open({});
-			return el('div', {}, list, add);
+			return el('div', {}, el('div', {class: 'bb-fold-all'}, folds.all), list, add);
 		}
 
 		/* Escolha de host e porta. Grava direto em link[side]. */
-		endPicker(link, side, with_port = true, onchange = () => {}, with_light = true) {
+		endPicker(link, side, with_port = true, onchange = () => {}, with_light = true, heading = null) {
 			const box = el('div', {class: 'bb-end'});
-			const title = with_port ? 'Lado ' + side.toUpperCase() : 'Host deste ponto';
+			const title = heading || with_port ? heading || 'Lado ' + side.toUpperCase() : 'Host deste ponto';
 
 			const pickHost = (cancel = null) => {
 				const results = el('div', {class: 'bb-results'});
@@ -2085,7 +2490,7 @@
 						const {hosts} = await this.request('bbmap.ports', {search: input.value.trim()});
 						if (mine !== turn) return;
 						results.replaceChildren(...(hosts.length ? hosts.map((host) => button(host.name, () => {
-							link[side] = {hostid: host.hostid, host_name: host.name};
+							link[side] = {hostid: host.hostid, host_name: host.name, ...(host.place && {place: host.place})};
 							draw();
 							onchange();
 						}, 'bb-result')) : [el('div', {class: 'bb-note'}, 'Nenhum host com esse nome.')]));
@@ -2354,11 +2759,12 @@
 		}
 
 		async outageReport(body, turn) {
-			const lines = [...this.groups.map(({groupid, name}) => ({groupid, name})), ...this.lines.filter((line) => line.links.length)];
+			const lines = [...this.groups.map(({groupid, name}) => ({groupid, name})), ...this.services.filter((line) => this.shapes.has(line.objectid) && line.links.some((link) => link.a || link.b)), ...this.lines.filter((line) => line.links.length)];
+			const tag = (line) => line.groupid ? 'Entrega protegida' : line.type === SERVICE ? BbService.KINDS[kindOf(line)].label : '';
 			const list = el('div', {class: 'bb-report'}), state = el('p', {class: 'bb-muted'}), rows = [];
 			const days = this.reportDays || '30';
 			const csv = button('Baixar planilha', () => {
-				const kind = ({groupid}) => groupid ? 'Entrega protegida' : 'Rota';
+				const kind = (line) => tag(line) || 'Rota';
 				const table = [['Tipo', 'Nome', 'Início', 'Fim', 'Duração (min)']], sum = [['Tipo', 'Nome', 'Disponibilidade (%)', 'Quedas', 'Tempo fora (min)', 'Dados desde']];
 				const minutes = (s) => (s / 60).toLocaleString('pt-BR', {maximumFractionDigits: 1, useGrouping: false});
 				for (const {line, data, up} of rows) {
@@ -2377,10 +2783,10 @@
 			if (!lines.length) { state.textContent = 'Nenhuma rota com porta vinculada nas camadas marcadas.'; return; }
 
 			const draw = () => {
-				rows.sort((a, b) => !!b.line.groupid - !!a.line.groupid || (a.up ?? 101) - (b.up ?? 101) || a.line.name.localeCompare(b.line.name, 'pt-BR', {numeric: true}));
+				rows.sort((a, b) => !!b.line.groupid - !!a.line.groupid || (b.line.type === SERVICE) - (a.line.type === SERVICE) || (a.up ?? 101) - (b.up ?? 101) || a.line.name.localeCompare(b.line.name, 'pt-BR', {numeric: true}));
 				list.replaceChildren(...rows.map(({line, data, up}) => {
 					const partial = data.since && data.since - (data.now - days * 86400) > 7200;
-					const facts = up === null ? [line.groupid && 'Entrega protegida', 'Sem histórico do estado do link'] : [line.groupid && 'Entrega protegida', plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
+					const facts = up === null ? [tag(line), 'Sem histórico do estado do link'] : [tag(line), plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
 						partial && 'só há dados desde ' + moment(data.since), data.missing > 0 && `${plural(data.missing, 'porta', 'portas')} sem estado do link`];
 					const text = up === null ? '–' : (up === 100 ? '100' : Math.min(99.99, Math.floor(up * 100) / 100).toLocaleString('pt-BR', {minimumFractionDigits: 2})) + '%';
 					const head = [el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, text)), el('div', {class: 'bb-muted'}, facts.filter(Boolean).join(' · '))];
@@ -2462,7 +2868,7 @@
 				el('p', {class: 'bb-muted'}, 'Leva o desenho, os nomes, as cores e as observações. As portas vinculadas não vão.'),
 				...(this.config.can_edit ? [
 					el('h5', {}, 'Backup'),
-					el('p', {class: 'bb-muted'}, 'Guarda tudo: camadas, rotas, portas vinculadas, enlaces protegidos, animação e sons. Serve também para levar o mapa a outro Zabbix. O arquivo mostra a sua rede: guarde em lugar seguro.'),
+					el('p', {class: 'bb-muted'}, 'Guarda tudo: camadas, rotas, portas vinculadas, enlaces protegidos, serviços, animação e sons. Serve também para levar o mapa a outro Zabbix. O arquivo mostra a sua rede: guarde em lugar seguro.'),
 					el('div', {class: 'bb-row'}, button('Baixar backup', () => this.saveBackup().catch((e) => this.message(e.message, true)), ''), button('Restaurar…', () => { file.value = ''; file.click(); })), file
 				] : []),
 				el('div', {class: 'bb-actions'}, button('Fechar', close))
@@ -2506,11 +2912,11 @@
 
 		/* Grava tudo em camadas novas e só no fim apaga as antigas. Se falhar no meio, desfaz. */
 		async restore(data, hosts, replace, progress, close) {
-			const old = this.layers.map(({layerid}) => layerid), oldGroups = this.groups.map(({groupid}) => groupid), created = [], ids = {};
+			const old = this.layers.map(({layerid}) => layerid), oldGroups = this.groups.map(({groupid}) => groupid), oldServices = this.services.map(({objectid}) => objectid), created = [], saved = [], ids = {};
 			this.leave = null;
 			for (const node of this.panel.querySelectorAll('button')) node.disabled = true;
 			try {
-				if (replace && old.length) await this.saveBackup('mapa-de-rotas-antes-de-restaurar');
+				if (replace && this.objects.size) await this.saveBackup('mapa-de-rotas-antes-de-restaurar');
 				for (const layer of data.layers) {
 					ids[layer.layerid] = (await this.edit('save_layer', {name: layer.name, visible: layer.visible == 1})).layerid;
 					created.push(ids[layer.layerid]);
@@ -2520,9 +2926,9 @@
 					const {host, ...rest} = value;
 					return {...rest, hostid: hosts[host]};
 				};
-				const objects = data.objects.map(({host, ...object}) => ({...object, layerid: ids[object.layerid], hostid: hosts[host] || null,
-					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => link.a || link.b)}));
-				const saved = await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; });
+				const objects = data.objects.map(({host, ...object}) => ({...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid: hosts[host] || null,
+					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)}));
+				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; }, saved);
 				for (const group of data.groups || []) {
 					// Par de portas que perdeu os dois hosts não entrou na rota: os seguintes mudaram de posição.
 					const pairOf = ({object, pair}) => {
@@ -2542,6 +2948,9 @@
 					try { await this.edit('delete_layer', {layerid}); }
 					catch (undo) { text = `A restauração parou no meio: ${e.message} Confira as camadas criadas.`; }
 				}
+				const services = saved.filter((id, i) => data.objects[i].type === SERVICE);
+				if (services.length) try { await this.edit('delete_objects', {objectids: services}); }
+				catch (undo) { text = `A restauração parou no meio: ${e.message} Confira os serviços criados.`; }
 				close();
 				await this.load();
 				this.message(text, true);
@@ -2550,6 +2959,7 @@
 			try {
 				if (replace) {
 					for (const layerid of old) await this.edit('delete_layer', {layerid});
+					if (oldServices.length) await this.edit('delete_objects', {objectids: oldServices});
 					for (const groupid of oldGroups) await this.edit('delete_group', {groupid});
 					if (data.animation) await this.edit('save_animation', {animation: data.animation});
 					if (data.sound) await this.edit('save_sound', {sound: data.sound});
