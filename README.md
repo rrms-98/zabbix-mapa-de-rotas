@@ -25,11 +25,45 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- Testado no **Zabbix 8.0.1 com PostgreSQL**. Ainda não foi testado no 7.4 nem com MySQL.
+- **Zabbix 7.0 ou mais novo.** Testado no 7.0.33, 7.4.17 e 8.0.1, com PostgreSQL. Ainda não foi testado com MySQL.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 
 ## Instalação
+
+### Com o instalador
+
+O mesmo script serve para Docker e para Zabbix instalado direto na máquina. Ele descobre qual é o caso e pede confirmação antes de mudar algo.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rrms-98/zabbix-mapa-de-rotas/main/install.sh | sudo bash
+```
+
+Ou, para ler o script antes:
+
+```bash
+git clone https://github.com/rrms-98/zabbix-mapa-de-rotas
+cd zabbix-mapa-de-rotas
+sudo ./install.sh
+```
+
+Depois, no Zabbix: **Administração > Geral > Módulos > Procurar diretório**, ative **Mapa de rotas** e abra **Monitoramento > Mapa de rotas**.
+
+| Opção | Para que serve |
+|---|---|
+| `--docker` / `--native` | escolher, se a máquina tiver os dois |
+| `--container NOME` | escolher o container web, se houver mais de um |
+| `--path PASTA` | frontend fora da pasta padrão |
+| `--uninstall` | remover o módulo (as rotas continuam no banco) |
+| `--yes` | não pedir confirmação |
+
+Para atualizar, rode o instalador de novo e recarregue a página com Ctrl+F5.
+
+**No Docker Compose**, ele copia o módulo para `modules/backbone-map`, ao lado do seu compose, e monta a pasta por um arquivo `docker-compose.override.yml`. O seu arquivo não é alterado. O container web é recriado na primeira instalação, e o site fica fora por alguns segundos. Se já existir um override, ele não mexe: mostra a linha para você acrescentar.
+
+**Em container sem Compose**, o módulo é copiado para dentro dele e some se o container for recriado.
+
+### Manual
 
 1. Copie a pasta `backbone-map` para dentro da pasta `modules` do frontend (em geral `/usr/share/zabbix/modules`).
 2. No Zabbix, abra **Administração > Geral > Módulos** e clique em **Procurar diretório**.
@@ -45,7 +79,7 @@ services:
       - ./modules/backbone-map:/usr/share/zabbix/modules/backbone-map:ro
 ```
 
-Para atualizar, substitua a pasta e recarregue a página com Ctrl+F5.
+Para atualizar à mão, substitua a pasta e recarregue a página com Ctrl+F5.
 
 ## Permissões
 
