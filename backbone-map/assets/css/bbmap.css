@@ -212,3 +212,27 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-updated { padding-left: 6px; }
 }
 .bb-menu-text .bb-swatch { margin-right: 7px; }
+/* Cartão ao passar o mouse */
+#bbmap .bb-card-tip { padding: 0; background: var(--bb-bg); color: var(--bb-text); border: 1px solid var(--bb-line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); white-space: normal; font: inherit; }
+#bbmap .bb-card-tip::before { display: none; }
+.bb-cross .bb-card-tip { display: none; }
+.bb-tip { box-sizing: border-box; width: max-content; min-width: 200px; max-width: 290px; padding: 12px 14px; line-height: 18px; }
+.bb-tip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bb-tip-head strong { font-size: 14px; overflow-wrap: anywhere; }
+.bb-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 9px; background: color-mix(in srgb, var(--chip) 20%, transparent); white-space: nowrap; }
+.bb-chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--chip); }
+.bb-tip-part { margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--bb-line); overflow-wrap: anywhere; }
+.bb-tip-end { display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 0 8px; }
+.bb-tip-end + .bb-tip-end { margin-top: 6px; }
+.bb-tip-end i { width: 8px; height: 8px; border-radius: 50%; }
+.bb-tip-light { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; }
+.bb-tip-light small { color: var(--bb-muted); }
+.bb-tip-flow { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.bb-tip-flow b { display: block; font-size: 15px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bb-tip-use { margin-top: 8px; }
+.bb-tip-bar { height: 6px; margin-bottom: 4px; border-radius: 3px; background: var(--bb-line); overflow: hidden; }
+.bb-tip-bar i { display: block; height: 100%; border-radius: 3px; }
+.bb-tip-from { margin-top: 4px; }
+.bb-tip-alerts { list-style: none; }
+.bb-tip-alerts li { position: relative; padding-left: 16px; }
+.bb-tip-alerts li::before { content: ''; position: absolute; left: 0; top: 5px; width: 8px; height: 8px; border-radius: 2px; background: #e02f2f; transform: rotate(45deg) scale(.85); }

@@ -197,6 +197,18 @@
 
 	/* ---------- Mapa ---------- */
 
+	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
+	const CardTip = L.Tooltip.extend({
+		_setPosition(position) {
+			const node = this._container, area = this._map.getContainer().getBoundingClientRect();
+			node.style.margin = '0';
+			L.Tooltip.prototype._setPosition.call(this, position);
+			const box = node.getBoundingClientRect();
+			const inside = (start, end, from, to) => Math.max(from + 8 - start, Math.min(0, to - 8 - end));
+			node.style.margin = `${inside(box.top, box.bottom, area.top, area.bottom)}px 0 0 ${inside(box.left, box.right, area.left, area.right)}px`;
+		}
+	});
+
 	class BackboneMap {
 		constructor(root, config) {
 			this.root = root;
@@ -456,6 +468,7 @@
 				this.updateSound();
 				this.updateFocus();
 				if (this.choice?.popup.isOpen()) this.drawChoice();
+				for (const shape of this.shapes.values()) if (shape.isTooltipOpen()) shape.getTooltip().update();
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
@@ -482,7 +495,7 @@
 				if (!this.layerVisible(object.layerid)) continue;
 				const shape = this.shape(object);
 				shape.on('click', (e) => this.onShapeClick(object.objectid, e.latlng));
-				shape.bindTooltip(() => this.tooltip(object.objectid), {sticky: true});
+				shape.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.tooltip(object.objectid)));
 				shape.addTo(this.map);
 				this.shapes.set(object.objectid, shape);
 				this.style(object.objectid);
@@ -870,24 +883,48 @@
 			if (this.stateOf(id) === 'down' || active) shape.bringToFront();
 		}
 
+		/* Cartão que aparece ao passar o mouse. */
 		tooltip(id) {
-			const object = this.objects.get(id), status = this.status[id];
-			const box = el('div', {}, el('b', {}, object?.name || ''));
-			if (object?.type === LINE) box.append(' · ' + km(object.length_m));
-			for (const link of status?.links || []) {
-				const end = ['a', 'b'].map((side) => link[side]).find((e) => e && (e.in || e.out));
-				if (end) box.append(el('div', {}, `↓ ${end.in || '–'}  ↑ ${end.out || '–'}`));
-			}
-			(status?.links || []).forEach((link, index) => {
-				for (const side of ['a', 'b']) {
-					const end = link[side];
-					if (!end?.rx && !end?.tx) continue;
-					const host = object?.links[index]?.[side]?.host_name || 'Lado ' + side.toUpperCase();
-					box.append(el('div', {}, `${host}: RX ${end.rx || '–'} · TX ${end.tx || '–'}`));
-				}
-			});
-			if (this.stateOf(id)) box.append(el('div', {}, STATES[status.state].label));
-			return box;
+			const object = this.objects.get(id), status = this.status[id], state = STATES[status?.state];
+			if (!object) return el('div');
+			const facts = [object.type === LINE && km(object.length_m), object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
+			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
+			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
+				.map((problem) => problem.name.replace(/\s*\(\s*\)/g, '')))];
+			return el('div', {class: 'bb-tip'},
+				el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name),
+					state && el('span', {class: 'bb-chip', style: `--chip: ${state.color}`}, state.label)),
+				facts && el('div', {class: 'bb-muted'}, facts),
+				links.slice(0, 2),
+				links.length > 2 && el('div', {class: 'bb-tip-part bb-muted'}, `Mais ${plural(links.length - 2, 'vínculo', 'vínculos')}. Clique para ver.`),
+				object.hostid && el('div', {class: 'bb-tip-part'}, object.host_name || 'Host sem acesso'),
+				object.type === LINE && !links.length && el('div', {class: 'bb-tip-part bb-muted'}, 'Nenhuma porta vinculada'),
+				alerts.length > 0 && el('ul', {class: 'bb-tip-part bb-tip-alerts'}, alerts.slice(0, 3).map((name) => el('li', {}, name)),
+					alerts.length > 3 && el('li', {}, `e mais ${alerts.length - 3}`)));
+		}
+
+		tipLink(link, status) {
+			// A mesma porta nos dois lados aparece uma vez só.
+			const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
+			const sides = ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'));
+			const from = sides.find((side) => status?.[side]?.in || status?.[side]?.out), end = status?.[from];
+			const flow = (arrow, label, value) => el('div', {}, el('span', {class: 'bb-muted'}, `${arrow} ${label}`), el('b', {}, value || '–'));
+			return el('div', {class: 'bb-tip-part'},
+				sides.map((side) => {
+					const now = status?.[side], age = now?.state === 'unknown' && now.age ? Math.round(now.age / 60) : 0;
+					const light = [['RX', now?.rx], ['TX', now?.tx]].filter(([, value]) => value);
+					return el('div', {class: 'bb-tip-end'},
+						el('i', {style: 'background:' + (STATES[now?.state] || STATES.unknown).color}),
+						el('span', {}, link[side].host_name || 'Host sem acesso'),
+						link[side].port && el('span', {class: 'bb-muted'}, /^\d+$/.test(link[side].port) ? 'Porta ' + link[side].port : link[side].port),
+						light.length > 0 && el('div', {class: 'bb-tip-light'}, light.map(([name, value]) => el('span', {}, el('small', {}, name), ' ' + value))),
+						age > 0 && el('div', {class: 'bb-tip-light bb-muted'}, `Último dado há ${age < 120 ? age + ' min' : age < 2880 ? Math.round(age / 60) + ' h' : Math.round(age / 1440) + ' dias'}`));
+				}),
+				end && el('div', {class: 'bb-tip-flow'}, flow('↓', 'Entrada', end.in), flow('↑', 'Saída', end.out)),
+				end?.util !== undefined && el('div', {class: 'bb-tip-use'},
+					el('div', {class: 'bb-tip-bar'}, el('i', {style: `width:${Math.min(100, Math.max(1, end.util))}%;background:${end.util >= 80 ? STATES.high.color : STATES.ok.color}`})),
+					el('span', {class: 'bb-muted'}, `${end.util.toLocaleString('pt-BR')}% de ${end.speed || '–'}`)),
+				end && sides.length > 1 && el('div', {class: 'bb-muted bb-tip-from'}, `Tráfego visto de ${link[from].host_name || 'um dos lados'}`));
 		}
 
 		fit(ids) {
