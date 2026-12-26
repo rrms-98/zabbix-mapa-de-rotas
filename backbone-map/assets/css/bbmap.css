@@ -195,7 +195,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-base .bb-menu { width: 140px; }
 	.bb-toggle:not(.bb-blocked):not(.bb-mute):not(.bb-keys-button) > span:last-child, .bb-base > span { display: none; }
 }
-@container (max-width: 860px) {
+@container (max-width: 950px) {
 	.bb-legend { gap: 10px; padding: 0 8px; }
 	#bbmap .bb-keys-button { display: inline-flex; }
 	.bb-keys { display: none; position: absolute; left: 8px; bottom: 46px; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px; background: var(--bb-bg); border: 1px solid var(--bb-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
