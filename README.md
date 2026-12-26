@@ -11,6 +11,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Mostra ao vivo** tráfego, velocidade, uso, potência óptica RX/TX (dBm) e alertas, a cada 30 segundos.
 - **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
+- **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
 - **Tela cheia** para NOC.
 
@@ -26,7 +27,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.4 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
+- **Zabbix 7.0 ou mais novo.** A versão 1.5 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 
@@ -87,6 +88,10 @@ Para atualizar à mão, substitua a pasta e recarregue a página com Ctrl+F5.
 - **Editar:** usuários do tipo Admin e Super admin.
 - **Ver:** os demais usuários. Dados de hosts sem permissão de leitura não são enviados ao navegador.
 - Os nomes e o traçado das rotas são visíveis para todos os usuários do Zabbix.
+
+## Som na TV do NOC
+
+O navegador só libera som depois de um clique na página. Para uma TV que abre sozinha, permita o som do site nas configurações do Chrome ou abra-o com `--autoplay-policy=no-user-gesture-required`. Com a aba em segundo plano, o navegador pode atrasar o aviso.
 
 ## Como as portas são encontradas
 

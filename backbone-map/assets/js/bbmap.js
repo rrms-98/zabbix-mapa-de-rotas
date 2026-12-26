@@ -209,6 +209,7 @@
 				button('Importar KMZ', () => this.guard() && this.fileInput.click()),
 				button('Selecionar várias', () => this.startMulti()),
 				button('Animação geral', () => this.guard() && this.animationForm()),
+				button('Sons 8-bit', () => this.guard() && this.soundForm()),
 				this.fileInput
 			);
 			this.tree = el('div', {class: 'bb-tree'});
@@ -230,7 +231,9 @@
 				el('label', {class: 'bb-base'}, 'Mapa: ', this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
 					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
 				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
-				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'), this.info
+				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'),
+				this.soundLink = button('', () => this.guard() && this.soundForm(), 'btn-link'),
+				this.muteButton = button('Silenciar alarme', () => this.silence()), this.info
 			);
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
 			this.toggle = button('‹', () => {
@@ -251,6 +254,12 @@
 			let motion = null;
 			try { motion = localStorage.getItem('bbmap.motion'); } catch (e) { /* sem armazenamento local */ }
 			this.setMotion(motion === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : motion === '1', false);
+			this.sound = new RouteSound(() => this.drawSound());
+			this.soundConfig = {...RouteSound.DEFAULTS};
+			this.known = new Map(); // último estado certo de cada rota, sem contar "sem dado"
+			this.alarmed = new Set(); // rotas caídas que ainda devem repetir o som
+			this.drawSound();
+			setInterval(() => this.repeatAlarm(), 1000);
 			this.focus = {list: [], current: null, view: null, dismissed: new Set()};
 			let focus = null;
 			try { focus = localStorage.getItem('bbmap.focus'); } catch (e) { /* sem armazenamento local */ }
@@ -265,7 +274,8 @@
 			this.map.on('moveend', () => this.geomEdit && this.drawHandles());
 			new ResizeObserver(() => this.map.invalidateSize()).observe(this.canvas);
 			document.addEventListener('keydown', (e) => this.onKey(e));
-			setInterval(() => document.hidden || this.loadStatus(), REFRESH);
+			// Com o som ligado, continua consultando mesmo com a aba em segundo plano.
+			setInterval(() => document.hidden && !this.sound.on || this.loadStatus(), REFRESH);
 			document.addEventListener('visibilitychange', () => document.hidden || this.loadStatus());
 		}
 
@@ -334,6 +344,7 @@
 				const data = await this.request('bbmap.data');
 				this.layers = data.layers;
 				this.animation = {...RouteAnimation.DEFAULTS, ...data.animation};
+				if (this.mode === 'view') this.soundConfig = {...RouteSound.DEFAULTS, ...data.sound};
 				if (fit) this.open = new Set(data.layers.length === 1 ? [data.layers[0].layerid] : []);
 				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
 				this.drawAll();
@@ -352,6 +363,7 @@
 				this.info.classList.remove('bb-error');
 				for (const id of this.shapes.keys()) this.style(id);
 				this.syncAnimation();
+				this.updateSound();
 				this.updateFocus();
 				if (this.mode === 'view') {
 					this.renderTree();
@@ -471,7 +483,7 @@
 				...(list.length > 1 ? [button(`${list.indexOf(current) + 1} de ${list.length} ›`, () =>
 					this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length], true))] : []),
 				button('Ver rota', () => { this.focusOnRoute(current, true); this.select(current); }),
-				button('Voltar ao mapa', () => { this.select(null); this.dismissFocus(true); })
+				button('Voltar ao mapa', () => { this.select(null); this.silence(); this.dismissFocus(true); })
 			);
 			this.alarm.hidden = false;
 		}
@@ -484,6 +496,103 @@
 		/* Fica apagada quem não está caída enquanto há uma rota em foco. */
 		dimmed(id) {
 			return !!this.focus.current && this.stateOf(id) !== 'down' && id !== this.selected;
+		}
+
+		/* ----- som ----- */
+
+		/* Toca só na mudança de estado, um som por leitura: a queda tem preferência. */
+		updateSound() {
+			const events = new Set(), down = new Set();
+			for (const id of this.shapes.keys()) {
+				const state = this.stateOf(id);
+				if (this.objects.get(id).type !== LINE || !state) continue;
+				if (state === 'unknown') {
+					if (this.known.get(id) === 'down') down.add(id);
+					continue;
+				}
+				const old = this.known.get(id);
+				this.known.set(id, state);
+				if (state === 'down') {
+					down.add(id);
+					if (old !== 'down') {
+						this.alarmed.add(id);
+						// Na primeira leitura a rota já estava caída: só entra na repetição.
+						if (old) events.add('down');
+					}
+				}
+				else if (old === 'down') events.add('back');
+				else if (state === 'high' && old === 'ok') events.add('high');
+			}
+			const quiet = !this.alarmed.size;
+			for (const id of this.alarmed) if (!down.has(id)) this.alarmed.delete(id);
+			const event = ['down', 'back', 'high'].find((name) => events.has(name) && this.soundConfig[name] !== 'none');
+			if (event) this.sound.play(this.soundConfig[event]);
+			if (event === 'down' || quiet || !this.lastAlarm) this.lastAlarm = Date.now();
+			this.drawSound();
+		}
+
+		get repeating() {
+			return this.sound.on && this.alarmed.size > 0 && this.soundConfig.repeat > 0 && this.soundConfig.down !== 'none';
+		}
+
+		repeatAlarm() {
+			if (!this.repeating || Date.now() - this.lastAlarm < this.soundConfig.repeat * 1000) return;
+			this.lastAlarm = Date.now();
+			this.sound.play(this.soundConfig.down);
+		}
+
+		/* Para de repetir o som das quedas atuais. Uma queda nova volta a tocar. */
+		silence() {
+			this.alarmed.clear();
+			this.drawSound();
+		}
+
+		drawSound() {
+			this.soundLink.textContent = 'Som: ' + (!this.sound?.on ? 'desligado' : this.sound.blocked ? 'clique para liberar' : 'ligado');
+			this.soundLink.classList.toggle('bb-blocked', !!this.sound?.on && this.sound.blocked);
+			this.muteButton.hidden = !this.repeating;
+		}
+
+		soundForm() {
+			this.select(null);
+			this.mode = 'form';
+			const cfg = {...this.soundConfig};
+			const on = el('input', {type: 'checkbox', class: 'bb-check', checked: this.sound.on});
+			const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), onchange: () => listen('blip')});
+			const listen = (name) => this.sound.preview(name, volume.value / 100);
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); this.drawSound(); };
+			const choice = (event, label) => {
+				const select = el('select', {'aria-label': label}, el('option', {value: 'none'}, 'Sem som'),
+					Object.entries(RouteSound.SOUNDS).map(([value, sound]) => el('option', {value, selected: value === cfg[event]}, sound.label)));
+				select.addEventListener('change', () => { cfg[event] = select.value; listen(select.value); });
+				return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, select, button('▶ Ouvir', () => listen(select.value))));
+			};
+			const repeat = el('select', {}, Object.entries({0: 'Não repetir', 30: 'A cada 30 segundos', 60: 'A cada 1 minuto', 300: 'A cada 5 minutos'})
+				.map(([value, label]) => el('option', {value, selected: +value === cfg.repeat}, label)));
+			repeat.addEventListener('change', () => { cfg.repeat = +repeat.value; });
+
+			this.showPanel('Sons 8-bit', [
+				el('h5', {}, 'Neste navegador'),
+				el('label', {class: 'bb-inline'}, on, 'Tocar sons'),
+				this.field('Volume', volume),
+				...(this.config.can_edit ? [
+					el('h5', {}, 'Para todos os usuários'),
+					choice('down', 'Rota caiu'),
+					this.field('Repetir enquanto estiver caída', repeat),
+					choice('back', 'Rota voltou'),
+					choice('high', 'Uso alto ou alerta')
+				] : []),
+				el('div', {class: 'bb-actions'}, button('Salvar', async () => {
+					try {
+						if (this.config.can_edit) await this.edit('save_sound', {sound: cfg});
+						this.soundConfig = cfg;
+						this.sound.save(on.checked, volume.value / 100);
+						close();
+						this.message('Salvo.');
+					}
+					catch (e) { this.message(e.message, true); }
+				}, ''), button('Cancelar', close))
+			], close);
 		}
 
 		/* ----- animação ----- */

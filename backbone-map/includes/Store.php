@@ -28,6 +28,8 @@ class Store {
 		'unlinked' => [false, true]
 	];
 
+	private const SOUNDS = ['none', 'ship', 'boss', 'gameover', 'explosion', 'hit', 'laser', 'coin', 'powerup', 'stage', 'blip'];
+
 	public static function ensureTables(): void {
 		global $DB;
 
@@ -72,12 +74,17 @@ class Store {
 	}
 
 	/**
-	 * Animação padrão do mapa, ou null enquanto ninguém mudou a de fábrica.
+	 * Configuração geral gravada, ou null enquanto ninguém mudou a de fábrica.
 	 */
-	public static function getAnimation(): ?array {
-		$row = DBfetch(DBselect("SELECT value FROM bbmap_config WHERE name='animation'"));
+	public static function getConfig(string $name): ?array {
+		$row = DBfetch(DBselect('SELECT value FROM bbmap_config WHERE name='.zbx_dbstr($name)));
 
 		return $row ? json_decode($row['value'], true) : null;
+	}
+
+	private static function saveConfig(string $name, array $value): void {
+		self::exec('DELETE FROM bbmap_config WHERE name='.zbx_dbstr($name));
+		self::exec('INSERT INTO bbmap_config (name,value) VALUES ('.zbx_dbstr($name).','.zbx_dbstr(json_encode($value)).')');
 	}
 
 	public static function saveAnimation($animation): void {
@@ -86,11 +93,27 @@ class Store {
 		}
 
 		// Página aberta antes de uma atualização pode não mandar as opções novas: mantém o valor atual delas.
-		$animation += (self::getAnimation() ?? []) + ['unlinked' => false];
-		$value = zbx_dbstr(json_encode(self::animation($animation)));
+		self::saveConfig('animation',
+			self::animation($animation + (self::getConfig('animation') ?? []) + ['unlinked' => false])
+		);
+	}
 
-		self::exec("DELETE FROM bbmap_config WHERE name='animation'");
-		self::exec("INSERT INTO bbmap_config (name,value) VALUES ('animation',".$value.')');
+	public static function saveSound($sound): void {
+		$result = [];
+
+		foreach (['down', 'back', 'high'] as $event) {
+			if (!is_array($sound) || !in_array($sound[$event] ?? null, self::SOUNDS, true)) {
+				throw new Exception('Opção de som inválida.');
+			}
+
+			$result[$event] = $sound[$event];
+		}
+
+		if (!in_array($sound['repeat'] ?? null, [0, 30, 60, 300], true)) {
+			throw new Exception('Repetição do som inválida.');
+		}
+
+		self::saveConfig('sound', $result + ['repeat' => $sound['repeat']]);
 	}
 
 	private static function animation($animation): array {

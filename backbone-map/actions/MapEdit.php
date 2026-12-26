@@ -16,7 +16,7 @@ class MapEdit extends Base {
 
 	protected function checkInput(): bool {
 		$ret = $this->validateInput([
-			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation',
+			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound',
 			'payload' => 'required|array'
 		]);
 
@@ -52,6 +52,10 @@ class MapEdit extends Base {
 
 				case 'save_objects':
 					$result['objectids'] = Store::saveObjects($payload['objects'] ?? []);
+					break;
+
+				case 'save_sound':
+					Store::saveSound($payload['sound'] ?? null);
 					break;
 
 				case 'save_animation':
