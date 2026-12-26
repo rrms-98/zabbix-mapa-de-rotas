@@ -1,7 +1,6 @@
 #bbmap { --bb-bg: #fff; --bb-line: #dfe4e7; --bb-text: #1f2c33; --bb-muted: #5f6d75; --bb-hover: #edf4f8; --bb-link: #0275b8;
-	display: flex; height: calc(100vh - 110px); min-height: 420px; border: 1px solid var(--bb-line); background: var(--bb-bg); color: var(--bb-text); position: relative; }
+	display: flex; min-height: 320px; background: var(--bb-bg); color: var(--bb-text); position: relative; }
 [color-scheme=dark] #bbmap { --bb-bg: #2b2b2b; --bb-line: #4a4a4a; --bb-text: #f2f2f2; --bb-muted: #acb6bc; --bb-hover: #383838; --bb-link: #4fb0e8; }
-.layout-kioskmode #bbmap { height: calc(100vh - 20px); }
 #bbmap [hidden] { display: none !important; }
 #bbmap a, #bbmap .btn-link { color: var(--bb-link); }
 .bb-side { width: 300px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--bb-line); }
@@ -70,3 +69,15 @@
 .bb-tiles-light { filter: grayscale(1) brightness(1.08) contrast(.9); }
 .bb-tiles-dark { filter: invert(1) hue-rotate(180deg) grayscale(.5) brightness(.95) contrast(.9); }
 #bbmap .bb-base select { min-height: 22px; height: 22px; padding: 0 4px; }
+.bb-alarm { position: absolute; z-index: 3; top: 10px; left: 56px; max-width: calc(100% - 400px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+	padding: 10px 14px; background: #a81e1e; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+.bb-alarm strong { font-size: 16px; overflow-wrap: anywhere; }
+#bbmap .bb-alarm button { color: #fff; border-color: #fff; background: transparent; }
+#bbmap .bb-alarm button:hover { background: rgba(255, 255, 255, .2); }
+main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
+.bb-wrapper { overflow: hidden; }
+#bbmap footer { flex: none; min-height: 0; height: auto; margin: 0; padding: 6px 10px; border-top: 1px solid var(--bb-line); font-size: 11px; line-height: 14px; text-align: left; color: var(--bb-muted); }
+.bb-header { height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; overflow: hidden; }
+.bb-corner { position: absolute; z-index: 2; left: 10px; top: 84px; display: flex; flex-direction: column; gap: 6px; }
+#bbmap .bb-corner button { width: 34px; height: 34px; min-height: 34px; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: var(--bb-bg); color: var(--bb-text); border: 1px solid var(--bb-line); border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+#bbmap .bb-corner button:hover { background: var(--bb-hover); }

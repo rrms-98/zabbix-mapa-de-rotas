@@ -23,6 +23,8 @@
 			attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'}]}
 	};
 	const REFRESH = 30000;
+	const FOCUS_TURN = 15000; // tempo em cada rota quando há mais de uma caída
+	const FOCUS_IDLE = 20000; // não puxa o mapa de quem mexeu nele há menos que isso
 	const MAX_HANDLES = 250;
 
 	const el = (tag, props = {}, ...children) => {
@@ -190,6 +192,7 @@
 			this.open = new Set();
 			this.search = '';
 			this.build();
+			this.fillPage();
 			this.load(true);
 		}
 
@@ -226,15 +229,17 @@
 				el('span', {}, el('i', {class: 'bb-own'}), 'Sem porta vinculada'),
 				el('label', {class: 'bb-base'}, 'Mapa: ', this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
 					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
-				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'), this.info
+				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
+				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'), this.info
 			);
+			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
 			this.toggle = button('‹', () => {
 				const closed = this.root.classList.toggle('bb-closed');
 				this.toggle.textContent = closed ? '›' : '‹';
 				this.map.invalidateSize();
 			}, 'bb-toggle');
 			this.toggle.title = 'Mostrar ou esconder a lista';
-			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.toggle, this.bar, this.legend, this.panel));
+			this.root.append(this.side, el('div', {class: 'bb-stage'}, this.canvas, this.toggle, this.bar, this.alarm, this.legend, this.panel));
 
 			this.map = L.map(this.canvas, {preferCanvas: true, doubleClickZoom: false, renderer: L.canvas({tolerance: 6, padding: 0.3})}).setView([-15, -52], 4);
 			this.map.setMaxZoom(19);
@@ -246,6 +251,14 @@
 			let motion = null;
 			try { motion = localStorage.getItem('bbmap.motion'); } catch (e) { /* sem armazenamento local */ }
 			this.setMotion(motion === null ? !matchMedia('(prefers-reduced-motion: reduce)').matches : motion === '1', false);
+			this.focus = {list: [], current: null, view: null, dismissed: new Set()};
+			let focus = null;
+			try { focus = localStorage.getItem('bbmap.focus'); } catch (e) { /* sem armazenamento local */ }
+			this.setFocus(focus !== '0', false);
+			for (const name of ['mousedown', 'wheel', 'touchstart', 'keydown']) {
+				this.root.addEventListener(name, () => { this.touched = Date.now(); }, {capture: true, passive: true});
+			}
+			setInterval(() => this.nextFocus(), FOCUS_TURN);
 			this.map.on('click', (e) => this.onMapClick(e));
 			this.map.on('dblclick', (e) => this.mode === 'draw' ? this.finishDraw() : this.mode === 'view' && this.map.setZoomAround(e.latlng, this.map.getZoom() + 1));
 			this.map.on('mousemove', (e) => this.onMapMove(e));
@@ -254,6 +267,46 @@
 			document.addEventListener('keydown', (e) => this.onKey(e));
 			setInterval(() => document.hidden || this.loadStatus(), REFRESH);
 			document.addEventListener('visibilitychange', () => document.hidden || this.loadStatus());
+		}
+
+		/* Ocupa a página inteira: sem o título, sem as margens e com o rodapé do Zabbix dentro da lista. */
+		fillPage() {
+			const main = this.root.closest('main') || this.root.parentElement;
+			main.classList.add('bb-main');
+			main.closest('.wrapper')?.classList.add('bb-wrapper');
+			this.moveHeader();
+			const fit = () => {
+				this.root.style.height = Math.max(320, window.innerHeight - Math.max(0, this.root.getBoundingClientRect().top)) + 'px';
+			};
+			const footer = () => {
+				const node = document.querySelector('footer[role=contentinfo]');
+				if (node) this.side.append(node);
+				fit();
+			};
+			fit();
+			window.addEventListener('resize', fit);
+			// Mensagens do Zabbix aparecem e somem acima do mapa.
+			new MutationObserver(fit).observe(main, {childList: true});
+			document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', footer) : footer();
+		}
+
+		/* Recolhe a faixa do título e traz para o mapa os botões que ficam nela. */
+		moveHeader() {
+			const header = document.querySelector('.header-title')?.closest('header');
+			if (!header) return;
+			const full = header.querySelector('button.layout-mode'), menu = header.querySelector('#sidebar-button-toggle');
+			const corner = el('div', {class: 'bb-corner'});
+			if (full) corner.append(full);
+			if (menu) {
+				corner.append(menu);
+				// Só faz falta quando o menu do Zabbix está no modo escondido.
+				const sidebar = document.querySelector('aside.sidebar');
+				const update = () => { menu.hidden = !sidebar?.classList.contains('is-hidden'); };
+				update();
+				if (sidebar) new MutationObserver(update).observe(sidebar, {attributes: true, attributeFilter: ['class']});
+			}
+			this.canvas.parentElement.append(corner);
+			header.classList.add('bb-header');
 		}
 
 		/* ----- comunicação ----- */
@@ -299,6 +352,7 @@
 				this.info.classList.remove('bb-error');
 				for (const id of this.shapes.keys()) this.style(id);
 				this.syncAnimation();
+				this.updateFocus();
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
@@ -343,6 +397,95 @@
 			if (save) try { localStorage.setItem('bbmap.base', name); } catch (e) { /* sem armazenamento local */ }
 		}
 
+		/* ----- foco na rota caída ----- */
+
+		setFocus(on, save = true) {
+			this.focusOn = on;
+			this.focusToggle.textContent = 'Zoom na queda: ' + (on ? 'ligado' : 'desligado');
+			this.focusToggle.title = 'Vale só para este navegador';
+			if (save) try { localStorage.setItem('bbmap.focus', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+			if (on) this.focus.dismissed.clear();
+			this.touched = 0;
+			on ? this.updateFocus() : this.endFocus(true);
+		}
+
+		/* Compara com a leitura anterior: foca quem caiu agora e solta quem voltou. */
+		updateFocus() {
+			const {focus} = this;
+			if (!this.focusOn || this.mode !== 'view') return;
+			const down = [...this.shapes.keys()].filter((id) => this.objects.get(id).type === LINE && this.stateOf(id) === 'down');
+			for (const id of focus.dismissed) if (!down.includes(id)) focus.dismissed.delete(id);
+			const list = down.filter((id) => !focus.dismissed.has(id));
+			const fresh = list.filter((id) => !focus.list.includes(id));
+			const back = focus.list.filter((id) => ['ok', 'high'].includes(this.stateOf(id))).map((id) => this.objects.get(id)?.name).filter(Boolean);
+			focus.list = list;
+
+			if (back.length) this.message((back.length === 1 ? 'Rota voltou: ' : 'Rotas voltaram: ') + back.join(', '));
+			if (!list.length) this.endFocus(true);
+			else if (fresh.length) this.focusOnRoute(fresh[0]);
+			else if (!list.includes(focus.current)) this.focusOnRoute(list[0]);
+			else this.drawAlarm();
+		}
+
+		focusOnRoute(id, force = false) {
+			const {focus} = this;
+			if (!focus.current) focus.view = {center: this.map.getCenter(), zoom: this.map.getZoom()};
+			focus.current = id;
+			this.restyle();
+			this.drawAlarm();
+			if (!force && Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
+			const move = this.anim.enabled && !document.hidden;
+			this.map[move ? 'flyToBounds' : 'fitBounds'](this.shapes.get(id).getBounds(),
+				{paddingTopLeft: [50, 90], paddingBottomRight: [50, 90], maxZoom: 15, ...(move ? {duration: 1.5} : {animate: false})});
+		}
+
+		nextFocus() {
+			const {list, current} = this.focus;
+			if (list.length < 2 || this.mode !== 'view' || this.selected || document.hidden || Date.now() - (this.touched || 0) < FOCUS_IDLE) return;
+			this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length]);
+		}
+
+		endFocus(restore) {
+			const {focus} = this;
+			this.alarm.hidden = true;
+			focus.list = [];
+			if (!focus.current) return;
+			focus.current = null;
+			this.restyle();
+			if (restore && Date.now() - (this.touched || 0) >= FOCUS_IDLE) this.map.setView(focus.view.center, focus.view.zoom, {animate: false});
+		}
+
+		/* A pessoa já viu: não foca de novo estas rotas até elas voltarem e caírem outra vez. */
+		dismissFocus(restore) {
+			this.focus.list.forEach((id) => this.focus.dismissed.add(id));
+			if (restore) this.touched = 0;
+			this.endFocus(restore);
+		}
+
+		drawAlarm() {
+			const {list, current} = this.focus, object = this.objects.get(current);
+			const ports = object.links.flatMap((link, index) => ['a', 'b'].filter((side) => this.status[current]?.links?.[index]?.[side]?.state === 'down')
+				.map((side) => `${link[side].host_name}, porta ${link[side].port}`));
+			this.alarm.replaceChildren(
+				el('div', {}, el('strong', {}, 'Rota caída: ' + object.name), ports.length > 0 && el('div', {}, 'Sem link: ' + ports.join(' · '))),
+				...(list.length > 1 ? [button(`${list.indexOf(current) + 1} de ${list.length} ›`, () =>
+					this.focusOnRoute(list[(list.indexOf(current) + 1) % list.length], true))] : []),
+				button('Ver rota', () => { this.focusOnRoute(current, true); this.select(current); }),
+				button('Voltar ao mapa', () => { this.select(null); this.dismissFocus(true); })
+			);
+			this.alarm.hidden = false;
+		}
+
+		restyle() {
+			for (const id of this.shapes.keys()) this.style(id);
+			this.syncAnimation();
+		}
+
+		/* Fica apagada quem não está caída enquanto há uma rota em foco. */
+		dimmed(id) {
+			return !!this.focus.current && this.stateOf(id) !== 'down' && id !== this.selected;
+		}
+
 		/* ----- animação ----- */
 
 		setMotion(on, save = true) {
@@ -368,11 +511,11 @@
 		syncAnimation() {
 			const routes = [];
 			for (const [id, shape] of this.shapes) {
-				const cfg = this.map.hasLayer(shape) && this.motionOf(id);
+				const cfg = this.map.hasLayer(shape) && !this.dimmed(id) && this.motionOf(id);
 				if (!cfg) continue;
 				const object = this.objects.get(id), state = this.stateOf(id);
 				const utils = (this.status[id]?.links || []).flatMap((link) => ['a', 'b'].map((side) => link[side]?.util || 0));
-				routes.push({id, geom: object.geom, width: object.width, color: STATES[state]?.color || object.color, down: state === 'down',
+				routes.push({id, geom: object.geom, width: object.width + (id === this.focus.current ? 4 : 0), color: STATES[state]?.color || object.color, down: state === 'down',
 					util: Math.max(0, ...utils), cfg});
 			}
 			this.anim.set(routes);
@@ -463,13 +606,13 @@
 			const active = id === this.selected || this.multi.has(id);
 			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
 			if (object.type === POINT) {
-				shape.setStyle({color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: 1, opacity: 1});
+				shape.setStyle({color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
 				return;
 			}
 			const down = this.stateOf(id) === 'down';
 			const effect = down && this.anim.enabled ? this.motionOf(id)?.down : null;
 			shape.setStyle({
-				color, weight: object.width + (active ? 4 : 0), opacity: effect === 'blink' ? 0.25 : state || active ? 1 : 0.75,
+				color, weight: object.width + (active || id === this.focus.current ? 4 : 0), opacity: this.dimmed(id) ? 0.2 : effect === 'blink' ? 0.25 : state || active ? 1 : 0.75,
 				dashArray: down && (!effect || effect === 'rings') ? '10 8' : null, fillOpacity: 0.15
 			});
 			if (this.stateOf(id) === 'down' || active) shape.bringToFront();
@@ -564,7 +707,7 @@
 		/* ----- interação ----- */
 
 		guard() {
-			if (this.mode === 'view') return true;
+			if (this.mode === 'view') { this.dismissFocus(false); return true; }
 			this.message('Salve ou cancele o que está aberto antes de continuar.', true);
 			return false;
 		}
@@ -906,6 +1049,7 @@
 		}
 
 		objectForm(object, replaced = []) {
+			this.dismissFocus(false);
 			this.mode = 'form';
 			this.setBar();
 			const names = {[LINE]: 'rota', [POINT]: 'ponto', [AREA]: 'área'};
