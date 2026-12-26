@@ -1616,14 +1616,7 @@
 			if (object.type === LINE) {
 				this.lengthLabel = el('span', {}, km(lengthOf(object.geom)));
 				content.push(el('p', {class: 'bb-muted'}, 'Distância: ', this.lengthLabel));
-				const list = el('div');
-				const draw = () => {
-					list.replaceChildren(...object.links.map((link, index) => el('div', {class: 'bb-card'},
-						this.endPicker(link, 'a'), this.endPicker(link, 'b'),
-						button('Remover vínculo', () => { object.links.splice(index, 1); draw(); }, 'btn-link'))));
-				};
-				draw();
-				content.push(el('h5', {}, 'Portas vinculadas'), list, button('Vincular portas', () => { object.links.push({}); draw(); }));
+				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
 				host = {a: object.hostid ? {hostid: object.hostid, host_name: object.host_name || 'Host sem acesso'} : undefined};
@@ -1643,13 +1636,13 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links, host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value]);
+			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
 				if (!name.value.trim()) { name.focus(); this.message('Dê um nome.', true); return; }
-				const incomplete = object.links.some((link) => ['a', 'b'].some((s) => link[s] && link[s].keep === undefined && !link[s].keys));
-				if (incomplete) { this.message('Escolha a porta do host, ou limpe esse lado.', true); return; }
+				const incomplete = object.links.flatMap((link) => [link.a, link.b]).find((end) => end && end.keep === undefined && !end.keys);
+				if (incomplete) { this.message(`Escolha a porta de ${incomplete.host_name}, ou remova esse host.`, true); return; }
 				save.disabled = true;
 				const {leave} = this;
 				this.leave = null;
@@ -1673,12 +1666,52 @@
 			if (!object.objectid) name.focus();
 		}
 
+		/* Pares de portas da rota. O que já está vinculado fica pronto para ajustar; um par novo só aparece se for pedido. */
+		linkEditor(links) {
+			const list = el('div');
+			const filled = (link) => !!(link.a || link.b);
+			const add = button('+ Outro par de portas', () => open({}, true), 'btn-link');
+			add.title = 'Para uma rota que usa mais de uma porta em cada ponta';
+			const open = (link, focus = false) => {
+				if (!links.includes(link)) links.push(link);
+				const drop = () => {
+					links.splice(links.indexOf(link), 1);
+					card.remove();
+					if (!links.length) open({});
+					sync();
+				};
+				const remove = button('', drop, 'btn-link');
+				const change = () => {
+					if (!filled(link) && links.length > 1) { drop(); return; }
+					a.refresh();
+					b.refresh();
+					sync();
+				};
+				const a = this.endPicker(link, 'a', true, change), b = this.endPicker(link, 'b', true, change);
+				const card = el('div', {class: 'bb-card'}, a, b, remove);
+				card.sync = () => {
+					remove.textContent = filled(link) ? 'Remover vínculo' : 'Cancelar';
+					remove.hidden = !filled(link) && links.length === 1;
+				};
+				list.append(card);
+				if (focus) { a.querySelector('input').focus(); card.scrollIntoView({block: 'nearest'}); }
+				sync();
+			};
+			const sync = () => {
+				add.hidden = !links.every(filled);
+				for (const card of list.children) card.sync();
+			};
+			[...links].forEach((link) => open(link));
+			if (!links.length) open({});
+			return el('div', {}, list, add);
+		}
+
 		/* Escolha de host e porta. Grava direto em link[side]. */
-		endPicker(link, side, with_port = true) {
+		endPicker(link, side, with_port = true, onchange = () => {}) {
 			const box = el('div', {class: 'bb-end'});
 			const title = with_port ? 'Lado ' + side.toUpperCase() : 'Host deste ponto';
 
-			const pickHost = () => {
+			const pickHost = (cancel = null) => {
 				const results = el('div', {class: 'bb-results'});
 				let timer, turn = 0;
 				const find = async () => {
@@ -1689,13 +1722,15 @@
 						results.replaceChildren(...(hosts.length ? hosts.map((host) => button(host.name, () => {
 							link[side] = {hostid: host.hostid, host_name: host.name};
 							draw();
+							onchange();
 						}, 'bb-result')) : [el('div', {class: 'bb-note'}, 'Nenhum host com esse nome.')]));
 					}
 					catch (e) { this.message(e.message, true); }
 				};
 				const input = el('input', {type: 'text', placeholder: 'Buscar host', 'aria-label': title + ': buscar host', onfocus: find,
 					oninput: () => { clearTimeout(timer); timer = setTimeout(find, 250); }});
-				box.replaceChildren(el('span', {class: 'bb-muted'}, title), input, results);
+				box.replaceChildren(el('div', {class: 'bb-chosen'}, el('span', {class: 'bb-muted'}, title), cancel && button('Cancelar', cancel, 'btn-link')), input, results);
+				if (cancel) input.focus();
 			};
 
 			const pickPort = async (end) => {
@@ -1747,13 +1782,21 @@
 			};
 
 			const draw = () => {
-				const end = link[side];
-				if (!end) { pickHost(); return; }
+				const end = link[side], other = link[side === 'a' ? 'b' : 'a'];
+				if (!end) {
+					// O segundo lado é opcional: vira um botão, e só depois que o primeiro foi escolhido.
+					if (with_port && other) box.replaceChildren(button(`+ Adicionar lado ${side.toUpperCase()}`, () => pickHost(draw), 'btn-link'));
+					else if (with_port && side === 'b') box.replaceChildren();
+					else pickHost();
+					return;
+				}
 				box.replaceChildren(el('span', {class: 'bb-muted'}, title), el('div', {class: 'bb-chosen'},
 					el('b', {}, end.keep !== undefined ? 'Host sem acesso (mantido)' : end.host_name),
-					button('Trocar', () => { delete link[side]; draw(); }, 'btn-link')));
+					button('Trocar', () => pickHost(draw), 'btn-link'),
+					button('Remover', () => { delete link[side]; draw(); onchange(); }, 'btn-link')));
 				if (with_port && end.keep === undefined) pickPort(end);
 			};
+			box.refresh = () => { if (!link[side]) draw(); };
 			draw();
 			return box;
 		}
