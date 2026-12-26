@@ -767,7 +767,7 @@
 				const lane = this.drawn?.get(id);
 				routes.push({id, geom: lane || object.geom, width: object.width + (id === this.focus.current ? 4 : 0), color: STATES[state]?.color || object.color, down: state === 'down',
 					// Na faixa, a animação fica menor para não cobrir a rota do lado.
-					util: Math.max(0, ...utils), tight: !!lane, cfg: lane ? {...cfg, size: Math.min(cfg.size, 1)} : cfg});
+					util: Math.max(0, ...utils), cfg: lane ? {...cfg, size: Math.min(cfg.size, 1)} : cfg});
 			}
 			this.anim.set(routes);
 		}

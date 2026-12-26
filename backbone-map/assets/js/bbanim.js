@@ -69,16 +69,6 @@
 		}
 	};
 
-	/* O mesmo caminho deslocado para a direita de quem segue o desenho (negativo = esquerda). Fica guardado até a próxima projeção. */
-	const beside = (path, offset) => {
-		path.sides = path.sides || new Map();
-		if (!path.sides.has(offset)) path.sides.set(offset, path.runs.map((run) => run.map((p, i) => {
-			const a = run[Math.max(0, i - 1)], b = run[Math.min(run.length - 1, i + 1)], size = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-			return {x: p.x - (b.y - a.y) / size * offset, y: p.y + (b.x - a.x) / size * offset, d: p.d};
-		})));
-		return path.sides.get(offset);
-	};
-
 	const dashes = (ctx, runs, phase, width, color, size) => {
 		const dash = 8 + size * 4;
 		ctx.lineCap = 'butt';
@@ -86,6 +76,21 @@
 		for (const run of runs) {
 			ctx.lineDashOffset = run[0].d - phase;
 			stroke(ctx, [run], width, color, 0.9);
+		}
+		ctx.setLineDash([]);
+		ctx.lineCap = 'round';
+	};
+
+	/* Riscos com a cauda sumindo atrás: numa linha só, dá para ver para que lado cada um vai. */
+	const trails = (ctx, runs, phase, way, width, color, size) => {
+		const parts = 6, piece = 2.5 + size, gap = 70 + size * 15;
+		ctx.lineCap = 'butt';
+		ctx.setLineDash([piece + 0.5, gap - piece - 0.5]);
+		for (const run of runs) {
+			for (let i = 0; i < parts; i++) {
+				ctx.lineDashOffset = run[0].d - phase + way * i * piece;
+				stroke(ctx, [run], width, color, (1 - i / parts) ** 1.6);
+			}
 		}
 		ctx.setLineDash([]);
 		ctx.lineCap = 'round';
@@ -108,7 +113,7 @@
 		return find(path.length / 2) || (run && find((run[0].d + run[run.length - 1].d) / 2));
 	};
 
-	/* route: {path, width, color, down, cfg, phase, cycle, w, h, tight}. "tight" = há outra rota colada ao lado. */
+	/* route: {path, width, color, down, cfg, phase, cycle, w, h} */
 	const paint = (ctx, route) => {
 		const {path, width, color, cfg} = route, runs = path.runs;
 		if (!runs.length) return;
@@ -155,21 +160,17 @@
 		const both = cfg.dir === 'both', ways = both ? [1, -1] : [cfg.dir === 'ba' ? -1 : 1];
 		if (cfg.up === 'glow') stroke(ctx, runs, width + 3 + cfg.size * 4, color, 0.1 + wave * 0.4);
 		else if (cfg.up === 'dash' && both) {
-			// Duas pistas, uma para cada sentido, sobre a rota um pouco mais larga.
-			const total = route.tight ? width + 1 : Math.max(6, width + 2 + cfg.size * 1.5);
-			stroke(ctx, runs, total, color, 1);
-			for (const way of ways) dashes(ctx, beside(path, way * total / 4), route.phase * way, Math.max(1.5, total / 2 - 1.5), cfg.color, cfg.size);
+			for (const way of ways) trails(ctx, runs, route.phase * way, way, Math.max(2, width * 0.6), cfg.color, cfg.size);
 		}
 		else if (cfg.up === 'dash') dashes(ctx, runs, route.phase * ways[0], Math.max(1.5, width * 0.5), cfg.color, cfg.size);
 		else for (const way of ways) {
 			const gap = 50 + cfg.size * 10, phase = route.phase * way + (way < 0 ? gap / 2 : 0);
-			const track = both ? beside(path, way * (route.tight ? 1 : width / 2 + cfg.size)) : runs;
 			ctx.fillStyle = cfg.color;
 			ctx.strokeStyle = color;
 			ctx.lineWidth = 1.5;
 			if (cfg.up === 'dots') {
 				const radius = Math.max(width / 2, 1.5) + cfg.size * 0.8;
-				along(track, gap, phase, (x, y) => {
+				along(runs, gap, phase, (x, y) => {
 					ctx.globalAlpha = 0.35;
 					ctx.beginPath(); ctx.arc(x, y, radius * 1.9, 0, 7); ctx.fill();
 					ctx.globalAlpha = 1;
@@ -178,7 +179,7 @@
 			}
 			else if (cfg.up === 'arrows') {
 				const s = width / 2 + 2 + cfg.size * 1.5;
-				along(track, gap, phase, (x, y, angle) => {
+				along(runs, gap, phase, (x, y, angle) => {
 					ctx.save();
 					ctx.translate(x, y);
 					ctx.rotate(way < 0 ? angle + Math.PI : angle);
