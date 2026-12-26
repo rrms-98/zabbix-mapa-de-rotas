@@ -258,9 +258,8 @@
 		}
 
 		/* Desenha a prévia num canvas pequeno enquanto ele estiver na página. */
-		static preview(canvas, get) {
-			const w = 280, h = 46;
-			const points = Array.from({length: 40}, (_, i) => ({x: 10 + i * (w - 20) / 39, y: h / 2 + Math.sin(i / 6.2) * 11}));
+		static preview(canvas, get, w = 280, h = 46) {
+			const points = Array.from({length: 40}, (_, i) => ({x: 10 + i * (w - 20) / 39, y: h / 2 + Math.sin(i / 6.2) * h * 0.24}));
 			const route = {path: trace([points], w, h), phase: 0, cycle: 0, w, h};
 			let last = performance.now();
 			const tick = (now) => {

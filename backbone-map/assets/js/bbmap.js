@@ -14,12 +14,12 @@
 	const SATELLITE = esri('World_Imagery', 'Imagens &copy; Esri, Maxar, Earthstar Geographics');
 	// Sem "tiles", usa o mapa configurado no Zabbix, com ou sem filtro de cor.
 	const BASES = {
-		streets: {label: 'Ruas'},
-		light: {label: 'Claro', className: 'bb-tiles-light'},
-		dark: {label: 'Escuro', className: 'bb-tiles-dark'},
-		satellite: {label: 'Satélite', tiles: [SATELLITE]},
-		hybrid: {label: 'Satélite com nomes', tiles: [SATELLITE, esri('Reference/World_Transportation', ''), esri('Reference/World_Boundaries_and_Places', '')]},
-		topo: {label: 'Relevo', tiles: [{native: 17, url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+		streets: {label: 'Ruas', back: '#f2efe9'},
+		light: {label: 'Claro', back: '#f2f2f2', className: 'bb-tiles-light'},
+		dark: {label: 'Escuro', back: '#1b1a18', className: 'bb-tiles-dark'},
+		satellite: {label: 'Satélite', back: '#3b4436', tiles: [SATELLITE]},
+		hybrid: {label: 'Satélite com nomes', back: '#3b4436', tiles: [SATELLITE, esri('Reference/World_Transportation', ''), esri('Reference/World_Boundaries_and_Places', '')]},
+		topo: {label: 'Relevo', back: '#dfe8cf', tiles: [{native: 17, url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
 			attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'}]}
 	};
 	const REFRESH = 30000;
@@ -256,8 +256,8 @@
 			this.legend = el('div', {class: 'bb-legend'},
 				Object.values(STATES).map((state) => el('span', {}, el('i', {style: 'background:' + state.color}), state.label)),
 				el('span', {}, el('i', {class: 'bb-own'}), 'Sem porta vinculada'),
-				el('label', {class: 'bb-base'}, 'Mapa: ', this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
-					Object.entries(BASES).map(([value, {label}]) => el('option', {value}, label)))),
+				el('div', {class: 'bb-base'}, 'Mapa:', BbUi.menu(this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
+					Object.entries(BASES).map(([value, {label, back}]) => el('option', {value, 'data-swatch': back}, label))), {label: 'Mapa de fundo'})),
 				this.animToggle = button('', () => this.setMotion(!this.anim.enabled), 'btn-link'),
 				this.focusToggle = button('', () => this.setFocus(!this.focusOn), 'btn-link'),
 				this.lanesToggle = button('', () => this.setLanes(!this.lanesOn), 'btn-link'),
@@ -344,6 +344,7 @@
 
 		set mode(value) {
 			this.currentMode = value;
+			BbUi.closeMenu();
 			if (value === 'view') this.leave = null;
 			for (const node of Object.values(this.toolNodes)) node.setAttribute('aria-pressed', 'false');
 		}
@@ -519,6 +520,8 @@
 			this.baseLayers?.forEach((layer) => layer.remove());
 			this.baseLayers = (BASES[name].tiles || [{url, native: max_zoom, attribution, className: BASES[name].className}]).map((tile) =>
 				L.tileLayer(tile.url, {maxZoom: 19, maxNativeZoom: tile.native, attribution: tile.attribution, className: tile.className || ''}).addTo(this.map));
+			// Mesma cor do mapa por trás dele: sem isso as emendas e o carregamento aparecem como um quadriculado.
+			this.canvas.style.background = BASES[name].back;
 			this.baseSelect.value = name;
 			if (save) try { localStorage.setItem('bbmap.base', name); } catch (e) { /* sem armazenamento local */ }
 		}
@@ -670,17 +673,17 @@
 		soundForm() {
 			this.select(null);
 			const cfg = {...this.soundConfig};
-			const on = el('input', {type: 'checkbox', class: 'bb-check', checked: this.sound.on});
+			const on = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.sound.on});
 			const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), onchange: () => listen('blip')});
 			const listen = (name) => this.sound.preview(name, volume.value / 100);
 			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); this.drawSound(); };
 			const before = JSON.stringify([cfg, on.checked, volume.value]);
 			this.enter('form', 'sound', close, () => JSON.stringify([cfg, on.checked, volume.value]) !== before);
 			const choice = (event, label) => {
-				const select = el('select', {'aria-label': label}, el('option', {value: 'none'}, 'Sem som'),
+				const select = el('select', {}, el('option', {value: 'none'}, 'Sem som'),
 					Object.entries(RouteSound.SOUNDS).map(([value, sound]) => el('option', {value, selected: value === cfg[event]}, sound.label)));
 				select.addEventListener('change', () => { cfg[event] = select.value; listen(select.value); });
-				return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, select, button('▶ Ouvir', () => listen(select.value))));
+				return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, BbUi.menu(select, {label, play: listen}), button('▶ Ouvir', () => listen(select.value))));
 			};
 			const repeat = el('select', {}, Object.entries({0: 'Não repetir', 30: 'A cada 30 segundos', 60: 'A cada 1 minuto', 300: 'A cada 5 minutos'})
 				.map(([value, label]) => el('option', {value, selected: +value === cfg.repeat}, label)));
@@ -693,7 +696,7 @@
 				...(this.config.can_edit ? [
 					el('h5', {}, 'Para todos os usuários'),
 					choice('down', 'Rota caiu'),
-					this.field('Repetir enquanto estiver caída', repeat),
+					this.field('Repetir enquanto estiver caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
 					choice('back', 'Rota voltou'),
 					choice('high', 'Uso alto ou alerta')
 				] : []),
@@ -746,23 +749,28 @@
 
 		/* Campos da animação, com prévia. Altera "cfg" direto e avisa em onchange. */
 		animationFields(cfg, onchange) {
-			const select = (field, options) => {
-				const node = el('select', {}, Object.entries(options).map(([value, label]) => el('option', {value, selected: value === String(cfg[field])}, label)));
-				node.addEventListener('change', () => { cfg[field] = field === 'size' ? +node.value : node.value; update(); onchange(); });
-				return node;
-			};
-			const color = el('input', {type: 'color', value: cfg.color, oninput: () => { cfg.color = color.value; onchange(); }});
-			const dir = select('dir', {ab: 'Sentido do desenho', ba: 'Sentido contrário', both: 'Dois sentidos'});
-			const speed = this.field('Velocidade', select('speed', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida', traffic: 'Conforme o tráfego'}));
+			const pick = (kind, field, label, options) => BbUi.choices({kind, label, value: String(cfg[field]),
+				options: Object.fromEntries(Object.entries(options).map(([value, option]) => [value, typeof option === 'string' ? {label: option} : option])),
+				onchange: (value) => { cfg[field] = field === 'size' ? +value : value; update(); onchange(); }});
+			// Cada cartão mostra o próprio efeito em movimento.
+			const effects = (field, label, options) => pick('cards', field, label, Object.fromEntries(Object.entries(options).map(([value, text]) => {
+				const canvas = el('canvas', {'aria-hidden': 'true'}), down = field === 'down';
+				RouteAnimation.preview(canvas, () => ({cfg: {...cfg, [field]: value, size: 1}, down, util: 40, width: 4, color: down ? STATES.down.color : STATES.ok.color}), 82, 34);
+				return [value, {label: text, node: canvas}];
+			})));
+			const color = BbUi.palette({label: 'Cor da animação', value: cfg.color, onchange: (value) => { cfg.color = value; onchange(); },
+				colors: {'#ffffff': 'Branco', '#ffe14d': 'Amarelo', '#ff9f1c': 'Laranja', '#ff5fa2': 'Rosa', '#4dd8ff': 'Azul-claro', '#1f2c33': 'Preto'}});
+			const dir = pick('segments', 'dir', 'Sentido', {ab: {label: '→ Ida', title: 'Sentido do desenho'}, ba: {label: '← Volta', title: 'Sentido contrário'}, both: {label: '⇄ Os dois', title: 'Dois sentidos'}});
+			const speed = this.field('Velocidade', pick('segments', 'speed', 'Velocidade', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida', traffic: {label: 'Tráfego', title: 'Conforme o tráfego da porta'}}));
 			const dirField = this.field('Sentido', dir), colorField = this.field('Cor da animação', color);
-			const downSpeed = this.field('Velocidade', select('down_speed', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida'}));
+			const downSpeed = this.field('Velocidade', pick('segments', 'down_speed', 'Velocidade da rota caída', {slow: 'Lenta', normal: 'Normal', fast: 'Rápida'}));
 			const update = () => {
 				speed.hidden = cfg.up === 'none';
 				dirField.hidden = ['none', 'glow'].includes(cfg.up);
 				colorField.hidden = ['none', 'glow'].includes(cfg.up);
 				downSpeed.hidden = cfg.down === 'none';
-				dir.querySelector('[value=both]').disabled = cfg.up === 'dash';
-				if (cfg.up === 'dash' && cfg.dir === 'both') { cfg.dir = 'ab'; dir.value = 'ab'; }
+				dir.disable('both', cfg.up === 'dash');
+				if (cfg.up === 'dash' && cfg.dir === 'both') { cfg.dir = 'ab'; dir.set('ab'); }
 			};
 			const preview = (down) => {
 				const canvas = el('canvas', {class: 'bb-preview', 'aria-hidden': 'true'});
@@ -771,12 +779,13 @@
 			};
 			const node = el('div', {},
 				el('h5', {}, 'Rota no ar'), preview(false),
-				this.field('Efeito', select('up', {dots: 'Luzes correndo', arrows: 'Setas correndo', dash: 'Traço correndo', glow: 'Brilho', none: 'Sem animação'})),
+				effects('up', 'Efeito da rota no ar', {dots: 'Luzes', arrows: 'Setas', dash: 'Traço', glow: 'Brilho', none: 'Parada'}),
 				speed, dirField, colorField,
 				el('h5', {}, 'Rota caída'), preview(true),
-				this.field('Efeito', select('down', {blink: 'Piscar', pulse: 'Pulsar', rings: 'Ondas de alerta no meio da rota', dash: 'Traço correndo', none: 'Sem animação'})),
+				effects('down', 'Efeito da rota caída', {blink: 'Piscar', pulse: 'Pulsar', rings: 'Ondas', dash: 'Traço', none: 'Parada'}),
 				downSpeed,
-				this.field('Tamanho dos efeitos', select('size', {1: 'Pequeno', 2: 'Médio', 3: 'Grande'}))
+				el('h5', {}, 'As duas'),
+				this.field('Tamanho dos efeitos', pick('segments', 'size', 'Tamanho dos efeitos', {1: 'Pequeno', 2: 'Médio', 3: 'Grande'}))
 			);
 			update();
 			return node;
@@ -794,7 +803,7 @@
 				this.panel.replaceChildren();
 			};
 			this.enter('form', 'motion', () => close(), () => JSON.stringify(this.animation) !== JSON.stringify(saved));
-			const unlinked = el('input', {type: 'checkbox', class: 'bb-check', checked: this.animation.unlinked, onchange: () => {
+			const unlinked = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.animation.unlinked, onchange: () => {
 				this.animation.unlinked = unlinked.checked;
 				apply();
 			}});
@@ -1253,7 +1262,7 @@
 			const update = () => { name.hidden = select.value !== 'new'; };
 			select.addEventListener('change', update);
 			update();
-			return {node: el('div', {}, select, name), get: async () => {
+			return {select, node: el('div', {}, BbUi.menu(select, {label: 'Camada'}), name), get: async () => {
 				if (select.value !== 'new') return select.value;
 				const {layerid} = await this.edit('save_layer', {name: name.value.trim() || 'Backbone'});
 				this.layers.push({layerid, name: name.value.trim() || 'Backbone', visible: 1});
@@ -1265,12 +1274,12 @@
 			}, setName: (text) => { name.value = text; }};
 		}
 
-		field(label, node) { return el('label', {class: 'bb-field'}, el('span', {}, label), node); }
+		field(label, node) { return el(node.matches('input, textarea') ? 'label' : 'div', {class: 'bb-field'}, el('span', {}, label), node); }
 
 		layerForm(layer) {
 			this.select(null);
 			const name = el('input', {type: 'text', value: layer.name, maxLength: 255});
-			const visible = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1});
+			const visible = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: layer.visible == 1});
 			const count = [...this.objects.values()].filter((o) => o.layerid === layer.layerid).length;
 			const close = () => { this.mode = 'view'; this.panel.hidden = true; };
 			this.enter('form', null, close, () => name.value !== layer.name || visible.checked !== (layer.visible == 1));
@@ -1303,7 +1312,7 @@
 			const name = el('input', {type: 'text', value: object.name, maxLength: 255});
 			const grp = el('input', {type: 'text', value: object.grp, maxLength: 255});
 			const descr = el('textarea', {value: object.descr, rows: 3, maxLength: 4000});
-			const color = el('input', {type: 'color', value: object.color});
+			const color = BbUi.palette({label: 'Cor do desenho', value: object.color, colors: {'#2774a4': 'Azul', '#00a3a3': 'Turquesa', '#7e57c2': 'Roxo', '#c2185b': 'Magenta', '#8d5a2b': 'Marrom', '#37474f': 'Grafite'}});
 			const width = el('input', {type: 'range', min: 1, max: 12, value: object.width});
 			const content = [this.field('Nome', name), this.field('Camada', layer.node), this.field('Pasta', grp)];
 			let host = null;
@@ -1338,7 +1347,7 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links, host, name.value, grp.value, descr.value, color.value, width.value, layer.node.firstChild.value]);
+			const values = () => JSON.stringify([object.geom, object.links, host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
@@ -1394,9 +1403,9 @@
 			};
 
 			const pickPort = async (end) => {
-				const select = el('select', {'aria-label': title + ': porta'}, el('option', {value: ''}, 'Carregando portas…'));
+				const select = el('select', {}, el('option', {value: ''}, 'Carregando portas…'));
 				const signal = el('div');
-				box.append(select, signal);
+				box.append(BbUi.menu(select, {label: title + ': porta'}), signal);
 				try {
 					const {ports, optical} = await this.request('bbmap.ports', {hostid: end.hostid});
 					const label = (port) => {
@@ -1426,7 +1435,7 @@
 								if (choice.value) end.keys[role] = choice.value;
 								else delete end.keys[role];
 							});
-							signal.append(this.field(title, choice));
+							signal.append(this.field(title, BbUi.menu(choice, {label: title})));
 						}
 					};
 					drawSignal();
@@ -1558,7 +1567,7 @@
 			const chosen = () => data.items.filter((item) => on.has(item.grp) && types[item.type]);
 			const summary = el('p'), layer = this.layerSelect('new');
 			layer.setName(data.name);
-			layer.node.firstChild.value = 'new';
+			layer.select.value = 'new';
 			layer.node.firstChild.dispatchEvent(new Event('change'));
 			this.preview = L.layerGroup().addTo(this.map);
 			const total = (type) => data.items.filter((item) => item.type === type).length;
