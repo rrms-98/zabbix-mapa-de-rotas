@@ -28,7 +28,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 
 ## Requisitos
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.9 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
+- **Zabbix 7.0 ou mais novo.** A versão 1.10 foi testada no 8.0.1, e a 1.3 também no 7.0.33 e no 7.4.17, com PostgreSQL. Ainda não foi testado com MySQL.
 - O usuário do banco usado pelo frontend precisa poder criar tabelas.
 - O navegador precisa de internet para carregar os mapas de fundo.
 
