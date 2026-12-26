@@ -65,6 +65,8 @@
 		motion: '<path d="M2 10h4M7.5 5l5 5-5 5M13 5l5 5-5 5"/>',
 		sound: '<path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.5 3.5 0 0 1 0 5M15.5 5a7 7 0 0 1 0 10"/>',
 		collapse: '<path d="M10 5l-5 5 5 5M16 5l-5 5 5 5"/>',
+		widen: '<path d="M11.5 3H17v5.5M17 3l-6 6M8.5 17H3v-5.5M3 17l6-6"/>',
+		shrink: '<path d="M16.5 9H11V3.5M11 9l6-6M3.5 11H9v5.5M9 11l-6 6"/>',
 		panel: '<rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M8 4v12M11.5 8l2 2-2 2"/>',
 		focus: '<circle cx="10" cy="10" r="4.5"/><path d="M10 2v3.5M10 14.5V18M2 10h3.5M14.5 10H18"/>',
 		lanes: '<path d="M3 16c5 0 4-9 14-9M3 12c4 0 3-8 14-8M6 17c6 0 4-7 11-7"/>',
@@ -321,6 +323,9 @@
 			);
 			this.canvas = el('div', {class: 'bb-map'});
 			this.panel = el('div', {class: 'bb-panel', hidden: true});
+			this.roomy = true;
+			try { this.roomy = localStorage.getItem('bbmap.roomy') !== '0'; } catch (e) { /* sem armazenamento local */ }
+			this.roomyButton = el('button', {type: 'button', class: 'bb-icon bb-size', onclick: () => this.setRoomy(!this.roomy)});
 			this.bar = el('div', {class: 'bb-bar', hidden: true, role: 'status'});
 			this.info = el('span', {class: 'bb-updated'});
 			const toggle = (name, label, action) => el('button', {type: 'button', class: 'bb-toggle', onclick: action}, icon(name), el('span', {}, label));
@@ -927,7 +932,7 @@
 			this.map.closePopup();
 			this.select(tour.id);
 			this.restyle();
-			const {x} = this.map.getSize(), side = x > 720 ? 392 : 40;
+			const side = tour.id ? this.panelSide() : 40;
 			if (tour.id) this.map.fitBounds(this.boundsOf(tour.id), {paddingTopLeft: [60, 80], paddingBottomRight: [side, 50], maxZoom: 15, animate: false});
 			else this.fit(this.tourRoutes());
 			// Corte com transição curta: voar entre enlaces distantes carrega mapa demais para uma TV.
@@ -1320,12 +1325,12 @@
 			}, 180);
 		}
 
-		fit(ids) {
+		fit(ids, side = 40) {
 			const bounds = L.latLngBounds([]);
 			for (const id of ids) {
 				if (this.shapes.has(id)) bounds.extend(this.boundsOf(id));
 			}
-			if (bounds.isValid()) this.map.fitBounds(bounds, {padding: [40, 40], maxZoom: 16, animate: false});
+			if (bounds.isValid()) this.map.fitBounds(bounds, {paddingTopLeft: [40, 40], paddingBottomRight: [side, 40], maxZoom: 16, animate: false});
 		}
 
 		/* ----- lista ----- */
@@ -1469,9 +1474,10 @@
 				return;
 			}
 			if (this.mode !== 'view' && !(zoom && this.guard(() => this.onObjectClick(id, true)))) return;
-			if (zoom) this.fit([id]);
 			this.clickedObject = !zoom;
 			this.select(id);
+			// Depois de abrir o painel, para a rota caber na parte livre do mapa.
+			if (zoom) this.fit([id], this.panelSide());
 		}
 
 		select(id) {
@@ -1653,12 +1659,29 @@
 
 		/* ----- painel ----- */
 
+		/* Painel amplo ou compacto, em cada navegador. Só muda os painéis com gráfico: nos outros sobraria espaço vazio. */
+		setRoomy(on, save = true) {
+			this.roomy = on;
+			this.panel.classList.toggle('bb-roomy', on && this.panel.contains(this.roomyButton));
+			this.roomyButton.replaceChildren(icon(on ? 'shrink' : 'widen'));
+			this.roomyButton.title = on ? 'Painel compacto' : 'Painel amplo';
+			this.roomyButton.setAttribute('aria-label', this.roomyButton.title);
+			if (save) try { localStorage.setItem('bbmap.roomy', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+		}
+
+		/* Quanto do lado direito do mapa o painel cobre. */
+		panelSide() {
+			return this.map.getSize().x > 720 && !this.panel.hidden ? this.panel.offsetWidth + 30 : 40;
+		}
+
 		showPanel(title, content, onclose, extra = null) {
+			const sized = extra !== null && content.some((node) => node.classList?.contains('bb-traffic'));
 			this.panel.classList.toggle('bb-detail', extra !== null);
 			this.panel.classList.remove('bb-wide', 'bb-edit', 'bb-edit-route', 'bb-folded');
 			this.panel.replaceChildren(
-				el('div', {class: 'bb-head'}, el('h4', {}, title), extra, el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
+				el('div', {class: 'bb-head'}, el('h4', {}, title), extra, sized ? this.roomyButton : null, el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
 			);
+			this.setRoomy(this.roomy, false);
 			this.panel.hidden = false;
 		}
 
@@ -1671,14 +1694,17 @@
 			const focus = again && this.panel.contains(document.activeElement) ? document.activeElement : null;
 			const status = this.status[id], state = STATES[status?.state];
 			const content = [];
-			const facts = [object.type === LINE && km(object.length_m), object.grp].filter(Boolean).join(' · ');
-			if (facts) content.push(el('p', {class: 'bb-muted bb-facts'}, facts));
-			if (object.descr) content.push(el('p', {class: 'bb-descr'}, object.descr));
+			// Descrição curta fica na linha dos dados; a longa ganha o próprio parágrafo.
+			const descr = (object.descr || '').trim(), short = descr.length <= 60 && !descr.includes('\n');
+			const facts = [object.type === LINE && ['Traçado', km(object.length_m)], object.type === LINE && object.info?.fiber_m && ['Fibra', km(object.info.fiber_m)],
+				object.grp && ['Pasta', object.grp], descr && short && ['Descrição', descr]].filter(Boolean);
+			if (facts.length) content.push(el('p', {class: 'bb-muted bb-facts'}, facts.map(([name, value]) => el('span', {}, name + ' ', el('b', {}, value)))));
+			if (descr && !short) content.push(el('p', {class: 'bb-descr'}, descr));
 
 			const ends = object.links.flatMap((link, index) => {
 				const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
 				return ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'))
-					.map((side) => ({key: `${index}${side}`, side, end: link[side], now: status?.links?.[index]?.[side]}));
+					.map((side) => ({key: `${index}${side}`, index, side, end: link[side], now: status?.links?.[index]?.[side]}));
 			});
 			for (const group of this.groupsOf(id)) {
 				content.push(el('div', {class: 'bb-card bb-lag-of'}, this.lagLine(group), button('Ver enlace', () => this.selectLag(group.groupid), 'btn-link')));
@@ -1686,7 +1712,10 @@
 			if (object.info?.fault) content.push(this.faultCard(object));
 			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
 			if (flows.length) content.push(this.trafficBlock(id, flows));
-			for (const {end, now, side} of ends) content.push(this.endCard(end, now, side, flows.length > 1));
+			// Cada par de portas na sua linha: lado A à esquerda e lado B à direita.
+			for (const index of new Set(ends.map((end) => end.index))) {
+				content.push(el('div', {class: 'bb-ends'}, ends.filter((end) => end.index === index).map(({end, now, side}) => this.endCard(end, now, side))));
+			}
 			if (object.hostid) {
 				content.push(el('div', {class: 'bb-card'}, el('b', {}, object.host_name || 'Host sem acesso'), this.problems(status?.problems),
 					object.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
@@ -1888,7 +1917,7 @@
 				el('p', {class: 'bb-muted bb-facts'}, [BbService.KINDS[kindOf(object)].label, object.info.code, object.geom.length > 1 && `${object.geom.length + 1} locais`].filter(Boolean).join(' · ')),
 				object.descr && el('p', {class: 'bb-descr'}, object.descr),
 				flows.length > 0 && this.trafficBlock(id, flows),
-				...ends.map(({end, now, side}) => this.endCard(end, now, side, flows.length > 1)),
+				ends.length > 0 && el('div', {class: 'bb-ends'}, ends.map(({end, now}) => this.endCard(end, now))),
 				bare.length > 0 && el('p', {class: 'bb-muted'}, `Sem porta vinculada: ${BbLag.list(bare.map((i) => this.siteName(object, i)))}.`),
 				this.config.can_edit && el('div', {class: 'bb-actions'}, button('Editar', () => this.serviceForm(clone(object)), ''),
 					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
@@ -2143,7 +2172,7 @@
 			this.renderTree();
 			const routes = this.lagRoutes(id).filter((route) => this.shapes.has(route)), bounds = L.latLngBounds([]);
 			for (const route of routes) bounds.extend(this.boundsOf(route));
-			if (bounds.isValid()) this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [this.map.getSize().x > 720 ? 392 : 40, 50], maxZoom: 15, animate: false});
+			if (bounds.isValid()) this.map.fitBounds(bounds, {paddingTopLeft: [60, 40], paddingBottomRight: [this.panelSide(), 50], maxZoom: 15, animate: false});
 		}
 
 		/* Caminhos que passam pelo mesmo lugar: um rompimento só derruba os dois. */
@@ -2181,7 +2210,7 @@
 				now.traffic !== null && now.capacity ? el('div', {class: 'bb-card'}, el('b', {}, 'Capacidade no ar'),
 					el('div', {class: 'bb-muted'}, `${BbLag.bps(now.traffic)} de ${BbLag.bps(now.capacity)}`),
 					this.useBar({util: Math.round(now.traffic / now.capacity * 1000) / 10, speed: BbLag.bps(now.capacity)})) : null,
-				...now.paths.map((path, i) => {
+				el('div', {class: 'bb-ends'}, now.paths.map((path, i) => {
 					const state = STATES[path.state];
 					return el('div', {class: 'bb-card'},
 						el('div', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), el('b', {}, 'Caminho ' + (i + 1)), el('span', {class: 'bb-muted'}, state.label)),
@@ -2193,7 +2222,7 @@
 									el('div', {class: 'bb-muted'}, link[side].keep !== undefined ? 'Host sem acesso' : `${link[side].host_name} · ${portName(link[side], links[k]?.[side])}`))));
 						}),
 						path.traffic !== null && el('div', {class: 'bb-lag-load'}, `${BbLag.bps(path.traffic)}${path.capacity ? ' de ' + BbLag.bps(path.capacity) : ''}`));
-				}),
+				})),
 				this.config.can_edit && el('div', {class: 'bb-actions'}, button('Editar', () => this.lagForm(clone(group)), ''),
 					this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
 						await this.edit('delete_group', {groupid: id});
@@ -2305,23 +2334,27 @@
 			return list?.length ? el('ul', {class: 'bb-problems'}, list.map((p) => el('li', {}, p.name))) : null;
 		}
 
-		endCard(end, status, side, flow) {
-			if (end.keep !== undefined) return el('div', {class: 'bb-card'}, `Lado ${side.toUpperCase()}: host sem acesso para o seu usuário.`);
+		/* Cartão de uma ponta, em três partes: quem é, os números e os atalhos. Lado a lado, as partes ficam na mesma altura. */
+		endCard(end, status, side = null) {
+			const tag = side && el('small', {class: 'bb-end-side'}, 'Lado ' + side.toUpperCase());
+			if (end.keep !== undefined) return el('div', {class: 'bb-card bb-end-card'}, el('div', {}, tag, el('div', {class: 'bb-muted'}, 'Host sem acesso para o seu usuário.')));
 			const state = STATES[status?.state] || STATES.unknown;
 			const note = status?.label ? portLabel(status.label).match(/\(([\s\S]+)\)$/)?.[1].trim() : '';
-			const light = [['RX', 'Potência RX', status?.rx], ['TX', 'Potência TX', status?.tx]].filter(([, , value]) => value);
+			const rows = [['↓ Download', status?.in], ['↑ Upload', status?.out], ['Potência RX', status?.rx], ['Potência TX', status?.tx]].filter(([, value]) => value);
 			const graph = ['in', 'out'].map((role) => status?.itemids?.[role]).filter(Boolean);
 			const optical = ['rx', 'tx'].map((role) => status?.itemids?.[role]).filter(Boolean);
 			const chart = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
-			return el('div', {class: 'bb-card'},
-				el('div', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), el('b', {}, end.host_name)),
-				el('div', {class: 'bb-muted'}, `${portName(end, status)} · ${state.label}`),
-				note && el('div', {class: 'bb-muted bb-port-note'}, note),
-				flow && (status?.in || status?.out) && el('div', {class: 'bb-end-flow'}, el('span', {}, `↓ ${status.in || '–'}`), el('span', {}, `↑ ${status.out || '–'}`)),
-				this.useBar(status),
-				light.length > 0 && el('div', {class: 'bb-light'}, light.map(([name, title, value]) => el('div', {title}, el('small', {}, name), el('b', {}, value)))),
-				status?.rx_loss !== undefined && el('div', {class: 'bb-loss'}, `Sinal ${status.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal (${end.ref.rx} dBm)`),
-				this.problems(status?.problems),
+			return el('div', {class: 'bb-card bb-end-card'},
+				el('div', {},
+					el('div', {class: 'bb-end-top'}, tag, el('span', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), state.label)),
+					el('b', {class: 'bb-end-host'}, end.host_name),
+					el('div', {class: 'bb-end-port'}, portName(end, status)),
+					note && el('div', {class: 'bb-muted bb-port-note'}, note)),
+				el('div', {class: 'bb-end-data'},
+					rows.length > 0 && el('dl', {class: 'bb-end-rows'}, rows.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
+					this.useBar(status),
+					status?.rx_loss !== undefined && el('div', {class: 'bb-loss'}, `Sinal ${status.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal (${end.ref.rx} dBm)`),
+					this.problems(status?.problems)),
 				(graph.length > 0 || optical.length > 0) && el('div', {class: 'bb-links'},
 					graph.length > 0 && el('a', {href: chart(graph), target: '_blank'}, 'Gráfico de tráfego'),
 					optical.length > 0 && el('a', {href: chart(optical), target: '_blank'}, 'Gráfico da potência'))

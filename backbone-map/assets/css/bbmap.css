@@ -267,13 +267,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-detail .bb-facts { margin: 2px 0 10px; }
 .bb-detail .bb-card { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; }
 .bb-detail .bb-state i { width: 8px; height: 8px; }
-.bb-detail .bb-state b { overflow-wrap: anywhere; }
 .bb-port-note { overflow-wrap: anywhere; }
-.bb-end-flow { display: flex; gap: 18px; margin-top: 6px; font-weight: bold; font-variant-numeric: tabular-nums; }
-.bb-light { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-.bb-light div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 5px 10px; border-radius: 7px; background: var(--bb-field); white-space: nowrap; }
-.bb-light small { color: var(--bb-muted); }
-.bb-light b { font-variant-numeric: tabular-nums; }
 .bb-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
 .bb-links a { margin: 0; }
 .bb-traffic { display: grid; gap: 8px; }
@@ -441,3 +435,28 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-service-sites > .bb-card { min-width: 0; }
 .bb-mesh { margin: 10px 0 14px; }
 .bb-label > .bb-label-flow > b { margin-left: 0; }
+/* Painel da rota: dados do cabeçalho, pontas e tamanho amplo */
+.bb-facts:has(> span) { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.bb-facts > span { min-width: 0; overflow-wrap: anywhere; }
+.bb-facts b { color: var(--bb-text); font-weight: normal; }
+.bb-end-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.bb-end-side { font-size: 11px; color: var(--bb-muted); }
+.bb-end-host { display: block; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.bb-end-port { overflow-wrap: anywhere; }
+.bb-end-data:not(:empty) { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--bb-line); }
+#bbmap .bb-end-rows { display: block; margin: 0; }
+.bb-end-rows > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 5px 0; }
+.bb-end-rows dd { font-weight: bold; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#bbmap .bb-size { display: none; width: 26px; height: 26px; min-height: 26px; }
+.bb-size .bb-svg { width: 16px; height: 16px; }
+@container (min-width: 1000px) {
+	#bbmap .bb-size { display: inline-flex; }
+	#bbmap .bb-panel.bb-roomy { width: clamp(480px, 48%, 560px); padding: 16px 16px 14px; }
+	.bb-stage:has(> .bb-roomy:not([hidden])) :is(.bb-tour, .bb-bar, .bb-alarm) { max-width: calc(100% - clamp(480px, 48%, 560px) - 80px); box-sizing: border-box; }
+	/* As partes de cada cartão dividem as mesmas linhas: os números de um lado ficam na altura dos do outro. */
+	.bb-roomy .bb-ends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+	.bb-roomy .bb-ends > :only-child { grid-column: 1 / -1; }
+	#bbmap .bb-roomy .bb-ends > .bb-card { margin: 0; padding: 12px 14px; }
+	.bb-roomy .bb-ends > .bb-end-card { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; align-content: start; }
+	.bb-roomy > .bb-actions { bottom: -14px; margin: 14px -16px -14px; padding: 12px 16px 14px; }
+}

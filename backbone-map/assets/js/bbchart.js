@@ -2,7 +2,7 @@
 
 /* Gráfico do painel da rota. Tráfego: duas áreas na mesma escala. Potência: RX e TX, cada uma na sua faixa. */
 (function () {
-	const W = 336, H = 158, TOP = 14, BOTTOM = 20, PLOT = H - TOP - BOTTOM;
+	const TOP = 14, BOTTOM = 20;
 	const KINDS = {
 		traffic: [['in', '↓ Download', 'Download'], ['out', '↑ Upload', 'Upload']],
 		light: [['in', 'Potência RX', 'RX'], ['out', 'Potência TX', 'TX']]
@@ -40,6 +40,8 @@
 		constructor(load) {
 			this.load = load;
 			this.hours = 6;
+			this.w = 336;
+			this.h = 158;
 			try { if (RANGES[localStorage.getItem('bbmap.range')]) this.hours = +localStorage.getItem('bbmap.range'); } catch (e) { /* sem armazenamento */ }
 			this.tiles = {};
 			const tiles = html('div', 'bb-flow-tiles', ...['in', 'out'].map((role) => {
@@ -47,7 +49,7 @@
 				this.tiles[role] = {now, more, name};
 				return html('div', 'bb-flow-' + role, html('span', '', html('i', ''), name), now, more);
 			}));
-			this.svg = svg('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0});
+			this.svg = svg('svg', {viewBox: `0 0 ${this.w} ${this.h}`, role: 'img', tabindex: 0});
 			this.tip = html('div', 'bb-flow-tip');
 			this.tip.hidden = true;
 			this.note = html('div', 'bb-flow-note bb-muted');
@@ -56,7 +58,8 @@
 				try { localStorage.setItem('bbmap.range', hours); } catch (e) { /* sem armazenamento */ }
 				this.refresh(true);
 			}});
-			this.node = html('div', 'bb-flow', tiles, html('div', 'bb-flow-plot', this.svg, this.tip, this.note), ranges);
+			this.node = html('div', 'bb-flow', tiles, html('div', 'bb-flow-plot', this.plot = html('div', '', this.svg), this.tip, this.note), ranges);
+			new ResizeObserver(([{contentRect}]) => this.resize(Math.round(contentRect.width))).observe(this.plot);
 			this.svg.addEventListener('pointermove', (e) => {
 				const box = this.svg.getBoundingClientRect();
 				this.point((e.clientX - box.left) / box.width);
@@ -68,9 +71,17 @@
 				if (!step || !this.times?.length) return;
 				e.preventDefault();
 				const at = this.at === null ? this.times.length - 1 : this.nearest(this.at) + step;
-				this.point(this.x(this.times[Math.max(0, Math.min(this.times.length - 1, at))]) / W);
+				this.point(this.x(this.times[Math.max(0, Math.min(this.times.length - 1, at))]) / this.w);
 			});
 			this.at = null;
+		}
+
+		/* Desenha no tamanho real do painel: as letras não esticam junto. */
+		resize(width) {
+			if (!width || width === this.w) return;
+			this.w = width;
+			this.svg.setAttribute('viewBox', `0 0 ${this.w} ${this.h}`);
+			if (this.data) this.draw(this.note.textContent);
 		}
 
 		/* Mostra a porta. Chamado de novo a cada atualização do estado, sem piscar. normal: potência RX de referência. */
@@ -106,7 +117,7 @@
 			}
 		}
 
-		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * W; }
+		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * this.w; }
 		y(role, value) {
 			const {lo, hi, top, height} = this.scales[role];
 			return top + height * (1 - (value - lo) / (hi - lo));
@@ -116,7 +127,7 @@
 		measure(data) {
 			if (this.kind === 'traffic') {
 				const hi = roundTop(Math.max(...this.series.flatMap(([role]) => data[role].map((p) => p[1])), 0));
-				const scale = {lo: 0, hi, top: TOP, height: PLOT, marks: [0, hi / 2, hi]};
+				const scale = {lo: 0, hi, top: TOP, height: this.h - TOP - BOTTOM, marks: [0, hi / 2, hi]};
 				this.scales = {in: scale, out: scale};
 				return;
 			}
@@ -127,7 +138,7 @@
 				if (role === 'in' && this.normal !== null) values.push(this.normal);
 				let lo = Math.floor(Math.min(...values) - .3), hi = Math.ceil(Math.max(...values) + .3);
 				if (hi - lo < 3) { lo--; hi = Math.max(hi, lo + 3); }
-				const height = (PLOT - gap * (shown.length - 1)) / shown.length;
+				const height = (this.h - TOP - BOTTOM - gap * (shown.length - 1)) / shown.length;
 				this.scales[role] = {lo, hi, top: TOP + i * (height + gap), height, marks: [lo, hi]};
 			});
 		}
@@ -162,7 +173,7 @@
 			this.svg.append(defs);
 			const level = (scale, value) => scale.top + scale.height * (1 - (value - scale.lo) / (scale.hi - scale.lo));
 			for (const scale of scales) for (const value of scale.marks) {
-				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: 0, x2: W, y1: level(scale, value), y2: level(scale, value)}));
+				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: 0, x2: this.w, y1: level(scale, value), y2: level(scale, value)}));
 			}
 			const said = [];
 			for (const [role, , name] of this.series) {
@@ -186,8 +197,8 @@
 			}
 			if (light && this.normal !== null && this.scales.in) {
 				const y = this.y('in', this.normal);
-				this.svg.append(svg('line', {class: 'bb-flow-normal', x1: 0, x2: W, y1: y, y2: y}),
-					svg('text', {class: 'bb-flow-axis', x: W, y: y - 3, 'text-anchor': 'end'}, 'normal ' + dbm(this.normal)));
+				this.svg.append(svg('line', {class: 'bb-flow-normal', x1: 0, x2: this.w, y1: y, y2: y}),
+					svg('text', {class: 'bb-flow-axis', x: this.w, y: y - 3, 'text-anchor': 'end'}, 'normal ' + dbm(this.normal)));
 			}
 			for (const [role, , name] of this.series) {
 				const scale = this.scales[role];
@@ -197,7 +208,7 @@
 				}
 			}
 			const format = this.hours > 24 ? {day: '2-digit', month: '2-digit'} : {hour: '2-digit', minute: '2-digit'};
-			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: part * W, y: H - 5,
+			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: part * this.w, y: this.h - 5,
 				'text-anchor': ['start', 'middle', 'middle', 'end'][i]}, clock(data.from + part * (data.to - data.from), format))));
 			this.svg.setAttribute('aria-label', `${light ? 'Potência óptica' : 'Tráfego'}, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
 			this.mark = svg('g');
@@ -212,7 +223,7 @@
 			this.tip.hidden = at === null || !this.times?.length;
 			if (this.tip.hidden) return;
 			const time = this.times[this.nearest(at)], x = this.x(time);
-			this.mark.append(svg('line', {class: 'bb-flow-cross', x1: x, x2: x, y1: TOP, y2: H - BOTTOM}));
+			this.mark.append(svg('line', {class: 'bb-flow-cross', x1: x, x2: x, y1: TOP, y2: this.h - BOTTOM}));
 			const rows = [];
 			// Entrada e saída podem ser coletadas com alguns segundos de diferença.
 			const near = (this.data.to - this.data.from) / 60;
@@ -223,7 +234,7 @@
 				rows.push(html('div', 'bb-flow-' + role, html('i', ''), html('span', '', name), html('b', '', this.kind === 'light' ? dbm(p[1]) : bps(p[1]))));
 			}
 			this.tip.replaceChildren(html('div', 'bb-muted', clock(time, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})), ...rows);
-			const left = x / W * 100;
+			const left = x / this.w * 100;
 			this.tip.style.left = left > 50 ? 'auto' : `calc(${left}% + 10px)`;
 			this.tip.style.right = left > 50 ? `calc(${100 - left}% + 10px)` : 'auto';
 		}

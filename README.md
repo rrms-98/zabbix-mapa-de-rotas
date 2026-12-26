@@ -9,7 +9,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Junta trechos** de um KMZ em uma rota só.
 - **Vincula portas dos hosts** aos dois lados da rota, a partir dos itens que o Zabbix já coleta.
 - **Mostra ao vivo** tráfego, velocidade, uso, potência óptica RX/TX (dBm) e alertas, a cada 30 segundos.
-- **Gráfico no painel da rota:** clique na rota para ver download e upload em gradiente, com média e pico de 1 hora, 6 horas, 24 horas ou 7 dias.
+- **Gráfico no painel da rota:** clique na rota para ver download e upload em gradiente, com média e pico de 1 hora, 6 horas, 24 horas ou 7 dias. Embaixo, os hosts dos dois lados aparecem lado a lado, com tráfego, potência e uso. O painel pode ser amplo ou compacto, em cada navegador.
 - **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
 - **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
 - **Tour pelos enlaces:** passa sozinho por cada rota com porta vinculada, com o painel e o gráfico abertos. O tempo por enlace é configurável, de 5 segundos a 2 minutos, em cada navegador. Pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
