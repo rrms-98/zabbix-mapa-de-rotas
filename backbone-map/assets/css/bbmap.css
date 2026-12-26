@@ -429,4 +429,8 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-service-sites .bb-end .bb-chosen:not(:has(button)) { display: none; }
 /* Janela bem estreita: fica o que se usa no dia a dia. */
 @container (max-width: 600px) { #bbmap .bb-toggle.bb-extra { display: none; } }
-@container (max-width: 450px) { #bbmap .bb-toggle.bb-extra2, .bb-updated { display: none; } }
+@container (max-width: 450px) { #bbmap .bb-toggle.bb-extra2, .bb-base { display: none; } }
+/* Seções da lista */
+.bb-lag-head + .bb-routes-head { margin-top: 4px; }
+#bbmap .bb-routes-head .bb-count { margin-right: 31px; }
+#bbmap .bb-routes-head ~ .bb-layer { padding-left: 12px; }

@@ -4,7 +4,7 @@
 	"type": "module",
 	"name": "Mapa de rotas",
 	"namespace": "BackboneMap",
-	"version": "1.28",
+	"version": "1.29",
 	"author": "rrms-98",
 	"description": "Rotas de backbone no mapa: desenho, importação de KMZ/KML e vínculo com portas dos hosts.",
 	"actions": {

@@ -267,6 +267,8 @@
 			this.mode = 'view'; // view | draw | form | multi | import
 			this.multi = new Set();
 			this.open = new Set();
+			this.folded = new Set(); // seções recolhidas da lista: services, lag, routes
+			try { this.folded = new Set(JSON.parse(localStorage.getItem('bbmap.folded')) || []); } catch (e) { /* sem armazenamento local */ }
 			this.search = '';
 			this.groups = [];
 			this.lags = {};
@@ -1353,6 +1355,7 @@
 				const check = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1, title: 'Mostrar no mapa', onchange: () => {
 					layer.visible = check.checked ? 1 : 0;
 					this.drawAll();
+					this.renderTree();
 				}});
 				nodes.push(el('div', {class: 'bb-layer'}, check,
 					button((open ? '▾ ' : '▸ ') + layer.name, () => this.flip(layer.layerid), 'bb-name'),
@@ -1388,8 +1391,33 @@
 			}
 			if (!nodes.length) nodes.push(el('div', {class: 'bb-note'}, this.search ? 'Nada encontrado.'
 				: this.config.can_edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.'));
-			this.tree.replaceChildren(...this.serviceTree(), ...this.lagTree(), ...nodes);
+			this.tree.replaceChildren(...this.serviceTree(), ...this.lagTree(), ...(this.layers.length ? this.routesHead() : []), ...(this.sectionOpen('routes') ? nodes : []));
 			this.tree.scrollTop = scroll;
+		}
+
+		/* Seções da lista. Na busca e na seleção ficam sempre abertas. */
+		sectionOpen(name) { return !!this.search || this.mode === 'multi' || !this.folded.has(name); }
+
+		sectionName(name, label) {
+			const open = this.sectionOpen(name);
+			const node = button((open ? '▾ ' : '▸ ') + label, () => {
+				this.folded.has(name) ? this.folded.delete(name) : this.folded.add(name);
+				try { localStorage.setItem('bbmap.folded', JSON.stringify([...this.folded])); } catch (e) { /* sem armazenamento local */ }
+				this.renderTree();
+			}, 'bb-name');
+			node.title = open ? 'Recolher' : 'Abrir';
+			node.setAttribute('aria-expanded', String(open));
+			return node;
+		}
+
+		routesHead() {
+			const shown = this.layers.filter(({visible}) => visible == 1).length, total = this.layers.length;
+			const check = el('input', {type: 'checkbox', class: 'bb-check', checked: shown === total, indeterminate: shown > 0 && shown < total, title: 'Mostrar no mapa', 'aria-label': 'Mostrar no mapa: todos os enlaces', onchange: () => {
+				for (const layer of this.layers) layer.visible = check.checked ? 1 : 0;
+				this.drawAll();
+				this.renderTree();
+			}});
+			return [el('div', {class: 'bb-layer bb-lag-head bb-routes-head'}, check, this.sectionName('routes', 'Enlaces'), el('span', {class: 'bb-count'}, String(total)))];
 		}
 
 		flip(key) {
@@ -1779,9 +1807,10 @@
 			const flip = (key) => (shown) => { shown.off.has(key) ? shown.off.delete(key) : shown.off.add(key); };
 			const nodes = [el('div', {class: 'bb-layer bb-lag-head'},
 				all.length > 0 && check(on, 'todos os serviços', (shown) => { shown.on = !shown.on; }),
-				el('span', {class: 'bb-name' + (all.length ? '' : ' bb-muted')}, 'Serviços (L2VC, L3VPN)'),
+				all.length ? this.sectionName('services', 'Serviços (L2VC, L3VPN)') : el('span', {class: 'bb-name bb-muted'}, 'Serviços (L2VC, L3VPN)'),
 				all.length > 0 && el('span', {class: 'bb-count'}, String(all.length)),
 				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo serviço', 'aria-label': 'Novo serviço', onclick: () => this.guard(add) && add()}, '+'))];
+			if (!this.sectionOpen('services')) return nodes;
 			for (const [kind, {label}] of Object.entries(BbService.KINDS)) {
 				const list = match.filter((object) => kindOf(object) === kind);
 				if (!list.length) continue;
@@ -2026,10 +2055,10 @@
 			const edit = this.config.can_edit && this.objects.size > 0;
 			const match = this.groups.filter(({name}) => name.toLowerCase().includes(this.search));
 			if (this.mode === 'multi' || (this.search ? !match.length : !this.groups.length && !edit)) return [];
-			const open = this.search || !this.open.has('lag-closed');
+			const open = this.sectionOpen('lag');
 			const add = () => this.lagForm({name: '', lag: {}, paths: []});
 			return [el('div', {class: 'bb-layer bb-lag-head'},
-				this.groups.length ? button((open ? '▾ ' : '▸ ') + 'Enlaces protegidos (LAG)', () => this.flip('lag-closed'), 'bb-name') : el('span', {class: 'bb-name bb-muted'}, 'Enlaces protegidos (LAG)'),
+				this.groups.length ? this.sectionName('lag', 'Enlaces protegidos (LAG)') : el('span', {class: 'bb-name bb-muted'}, 'Enlaces protegidos (LAG)'),
 				this.groups.length > 0 && el('span', {class: 'bb-count'}, String(this.groups.length)),
 				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo enlace protegido', 'aria-label': 'Novo enlace protegido', onclick: () => this.guard(add) && add()}, '+')),
 			...(open ? match : []).map((group) => {
