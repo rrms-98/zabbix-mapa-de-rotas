@@ -90,7 +90,7 @@ class MapStatus extends Base {
 		}
 
 		$found = API::Item()->get([
-			'output' => ['itemid', 'hostid', 'key_', 'value_type', 'units', 'status', 'state'],
+			'output' => ['itemid', 'hostid', 'key_', 'name', 'value_type', 'units', 'status', 'state'],
 			'hostids' => array_keys($keys),
 			'filter' => ['key_' => array_map('strval', array_keys($all_keys))],
 			'preservekeys' => true
@@ -156,6 +156,16 @@ class MapStatus extends Base {
 
 			$itemid = $items[$end['hostid']][$key]['itemid'];
 			$result['itemids'][$role] = $itemid;
+
+			// Nome da porta no equipamento, ex. "Interface MEth0/0/1()": o vínculo pode ter só o índice SNMP.
+			if (!isset($result['label']) && in_array($role, ['status', 'in', 'out'], true)) {
+				$pos = strrpos($items[$end['hostid']][$key]['name'], ': ');
+
+				if ($pos) {
+					$result['label'] = substr($items[$end['hostid']][$key]['name'], 0, $pos);
+				}
+			}
+
 			$result['problems'] += $problems[$itemid] ?? [];
 
 			if ($role === 'rx' || $role === 'tx') {

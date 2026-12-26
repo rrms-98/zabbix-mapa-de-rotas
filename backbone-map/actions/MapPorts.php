@@ -114,7 +114,8 @@ class MapPorts extends Base {
 		if (preg_match('/^[^\[]*(?:\bif\b|eth|port|interface)[^\[]*\[(.+)\]$/i', $item['key_'], $match)) {
 			$param = trim(explode(',', $match[1])[0], '" ');
 
-			return preg_match('/^[a-z0-9]+\.([0-9.]+)$/i', $param, $index) ? $index[1] : $param;
+			// Huawei: ifHCInOctets.vlan.26 e ifHCOutOctets.vlan.26 são a mesma porta.
+			return preg_match('/^[a-z0-9]+\.(?:vlan\.)?([0-9.]+)$/i', $param, $index) ? $index[1] : $param;
 		}
 
 		return null;

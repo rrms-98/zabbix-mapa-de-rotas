@@ -197,6 +197,16 @@
 
 	/* ---------- Mapa ---------- */
 
+	/* Nome da porta: o vínculo pode guardar só o índice SNMP, que não é o número da porta. */
+	const isIndex = (port) => /^[\d.]+$|octets/i.test(port);
+	const portLabel = (label) => label.replace(/\s*\(\s*\)$/, '').replace(/(\S)\(/, '$1 (').replace(/^interface\s+/i, '');
+	const portName = (end, status) => {
+		const port = String(end.port ?? '');
+		if (!isIndex(port)) return port;
+		const name = status?.label ? portLabel(status.label).replace(/\s+\([\s\S]*\)$/, '') : '';
+		return name || (/^\d+$/.test(port) ? 'Porta ' + port : port);
+	};
+
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
 	const CardTip = L.Tooltip.extend({
 		_setPosition(position) {
@@ -631,7 +641,7 @@
 		drawAlarm() {
 			const {list, current} = this.focus, object = this.objects.get(current);
 			const ports = object.links.flatMap((link, index) => ['a', 'b'].filter((side) => this.status[current]?.links?.[index]?.[side]?.state === 'down')
-				.map((side) => `${link[side].host_name}, porta ${link[side].port}`));
+				.map((side) => `${link[side].host_name}, ${portName(link[side], this.status[current].links[index][side]).replace(/^Porta /, 'porta ')}`));
 			this.alarm.replaceChildren(
 				el('div', {}, el('strong', {}, 'Rota caída: ' + object.name), ports.length > 0 && el('div', {}, 'Sem link: ' + ports.join(' · '))),
 				...(list.length > 1 ? [button(`${list.indexOf(current) + 1} de ${list.length} ›`, () =>
@@ -916,7 +926,7 @@
 					return el('div', {class: 'bb-tip-end'},
 						el('i', {style: 'background:' + (STATES[now?.state] || STATES.unknown).color}),
 						el('span', {}, link[side].host_name || 'Host sem acesso'),
-						link[side].port && el('span', {class: 'bb-muted'}, /^\d+$/.test(link[side].port) ? 'Porta ' + link[side].port : link[side].port),
+						link[side].port && el('span', {class: 'bb-muted'}, portName(link[side], now)),
 						light.length > 0 && el('div', {class: 'bb-tip-light'}, light.map(([name, value]) => el('span', {}, el('small', {}, name), ' ' + value))),
 						age > 0 && el('div', {class: 'bb-tip-light bb-muted'}, `Último dado há ${age < 120 ? age + ' min' : age < 2880 ? Math.round(age / 60) + ' h' : Math.round(age / 1440) + ' dias'}`));
 				}),
@@ -1285,7 +1295,7 @@
 			const chart = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
 			return el('div', {class: 'bb-card'},
 				el('div', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), el('b', {}, end.host_name)),
-				el('div', {class: 'bb-muted'}, `Porta ${end.port} · ${state.label}`),
+				el('div', {class: 'bb-muted'}, `${portName(end, status)} · ${state.label}`),
 				rows.length > 0 && el('dl', {}, rows.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)])),
 				this.problems(status?.problems),
 				graph.length > 0 && el('a', {href: chart(graph), target: '_blank'}, 'Gráfico de tráfego'),
@@ -1469,8 +1479,8 @@
 				try {
 					const {ports, optical} = await this.request('bbmap.ports', {hostid: end.hostid});
 					const label = (port) => {
-						const text = port.label.replace(/\s*\(\s*\)$/, '').replace(/(\S)\(/, '$1 (');
-						return text.toLowerCase().includes(port.port.toLowerCase()) ? text : `${port.port} · ${text}`;
+						const text = portLabel(port.label);
+						return isIndex(port.port) || text.toLowerCase().includes(port.port.toLowerCase()) ? text : `${port.port} · ${text}`;
 					};
 					select.replaceChildren(el('option', {value: ''}, ports.length ? 'Escolha a porta' : 'Este host não tem portas monitoradas'),
 						...ports.map((port, i) => el('option', {value: i, selected: port.port === end.port}, label(port))));
