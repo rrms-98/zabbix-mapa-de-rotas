@@ -77,7 +77,7 @@ class MapEdit extends Base {
 					break;
 
 				case 'save_device':
-					Store::saveDevice(Store::id($payload['hostid'] ?? ''), $payload['model'] ?? null);
+					Store::saveDevice(Store::id($payload['hostid'] ?? ''), $payload['model'] ?? null, $payload['supply'] ?? null);
 					break;
 
 				case 'save_refs':

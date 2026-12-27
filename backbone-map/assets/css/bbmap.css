@@ -518,6 +518,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-hint { position: absolute; max-width: 320px; padding: 4px 8px; background: var(--bb-bg); border: 1px solid var(--bb-line); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bb-device-info { flex: 1 1 270px; min-height: 130px; overflow: auto; padding: 0 16px 16px; }
 .bb-device-info > p, .bb-device-info > dl { margin: 12px 0 0; }
+.bb-device-supply { display: flex; align-items: center; gap: 12px; margin: 12px 0 0; }
 .bb-device-info h5 { margin: 14px 0 4px; }
 .bb-device-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 12px 0; }
 .bb-device-head strong { font-size: 14px; overflow-wrap: anywhere; }

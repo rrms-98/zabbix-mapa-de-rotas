@@ -2701,10 +2701,28 @@
 					used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
 					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
 			};
+			// Tipo da fonte escolhido à mão, para quando o Zabbix não informa.
+			const partKey = (slot) => `${unit ?? 0}:${slot.id}`, picked = (slot) => data.supply?.[partKey(slot)] || null;
+			const setSupply = (slot, kind) => {
+				const before = data.supply, supply = {...before};
+				if (kind) supply[partKey(slot)] = kind; else delete supply[partKey(slot)];
+				data.supply = supply;
+				draw();
+				this.edit('save_device', {hostid: String(hostid), model, supply}).catch((e) => { data.supply = before; draw(); this.message(e.message, true); });
+			};
+			const supplyInfo = (slot, items) => {
+				if (slot.type !== 'power' || !(slot.dc || slot.swap)) return null;
+				const told = BbDevice.supplyOf(items), own = picked(slot);
+				return [edit && el('div', {class: 'bb-device-supply'}, el('span', {}, 'Tipo da fonte'),
+					BbUi.choices({kind: 'segments', label: 'Tipo da fonte', value: own || '', options: {'': 'Automático', ac: 'AC', dc: 'DC'}, onchange: (value) => setSupply(slot, value)})),
+				!own && !told && el('p', {class: 'bb-muted'}, 'O Zabbix não informa o tipo desta fonte, por isso ela aparece como AC.' + (edit ? ' Se for DC, escolha acima.' : '')),
+				own && told && own !== told && el('p', {class: 'bb-muted'}, `O Zabbix informa ${told.toUpperCase()}. Vale a escolha feita aqui.`)];
+			};
 			const partInfo = (slot) => {
 				const {items, shared} = itemsOf(slot), now = BbDevice.partHealth(slot, items);
 				return [head(titleOf(slot), now && (now === 'ok' ? 'Normal' : 'Com problema'), now && STATES[now].color),
 					slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
+					supplyInfo(slot, items),
 					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
 					shared.length > 0 && [el('h5', {}, 'Sem número no nome do item'), table(shared)]];
 			};
@@ -2789,7 +2807,7 @@
 				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
 					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
 				if (!view?.ready) return;
-				view.supply(new Set(BbDevice.slots(MODELS[model]).filter((one) => one.type === 'power' && BbDevice.isDc(itemsOf(one).items)).map(({id}) => id)));
+				view.supply(new Set(BbDevice.slots(MODELS[model]).filter((one) => one.type === 'power' && (picked(one) || BbDevice.supplyOf(itemsOf(one).items)) === 'dc').map(({id}) => id)));
 				view.paint(states(), chosen, traffic());
 			};
 			const pick = (id) => { chosen = id; info.scrollTop = 0; draw(); };

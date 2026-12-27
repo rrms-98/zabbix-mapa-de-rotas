@@ -69,10 +69,10 @@
 			],
 			parts: [
 				{type: 'M', n: 1, side: 'back', box: [.25, 1.75, -1.2, -.02, -20.85]},
-				{type: 'power', n: 1, side: 'back', box: [11.65, 22, -2.05, 2.05, -20.85]},
+				{type: 'power', n: 1, side: 'back', swap: true, box: [11.65, 22, -2.05, 2.05, -20.85]},
 				{type: 'fan', n: 1, side: 'back', box: [2.35, 11.55, -2.05, 2.05, -20.85]},
 				{type: 'fan', n: 2, side: 'back', box: [-11.4, -2.2, -2.05, 2.05, -20.85]},
-				{type: 'power', n: 2, side: 'back', box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
+				{type: 'power', n: 2, side: 'back', swap: true, box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
 			]
 		},
 		'S6720-54C-EI-48S-DC': {
@@ -195,9 +195,9 @@
 	};
 
 	/* Situação de uma peça do desenho. Entrada de reserva sem energia não é defeito, a não ser que haja alerta. */
-	/* A fonte é DC? Diz o item de tipo de alimentação ou o modelo do módulo (PDC...). Sem isso, fica como AC. */
-	const isDc = (items) => items.some(({name, value}) => /\bPDC[-\d]/i.test(`${name} ${value ?? ''}`)
-		|| (/tipo|type|mod[eo]|aliment/i.test(name) && /^\s*(dc|cc|corrente cont[ií]nua)\b/i.test(value ?? '')));
+	/* Tipo da fonte, ac ou dc: diz o item de tipo de alimentação ou o modelo do módulo (PDC..., PAC...). Sem isso, null. */
+	const supplyOf = (items) => ['dc', 'ac'].find((kind) => items.some(({name, value}) => new RegExp(`\\bP${kind}[-\\d]`, 'i').test(`${name} ${value ?? ''}`)
+		|| (/tipo|type|mod[eo]|aliment/i.test(name) && (kind === 'dc' ? /^\s*(dc|cc|corrente cont[ií]nua)\b/i : /^\s*(ac|ca|corrente alternada)\b/i).test(value ?? '')))) ?? null;
 
 	const partHealth = (slot, items) => {
 		const now = health(items);
@@ -1092,5 +1092,5 @@
 
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
-	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, isDc, guess};
+	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, supplyOf, guess};
 })();

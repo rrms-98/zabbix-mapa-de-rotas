@@ -143,6 +143,7 @@ class MapDevice extends Base {
 		$this->json([
 			'host_name' => $hosts[0]['name'],
 			'model' => Store::getDevices()[$hostid] ?? null,
+			'supply' => (object) Store::getSupply($hostid),
 			'about' => implode("\n", $about),
 			'ports' => $result,
 			'parts' => $list,

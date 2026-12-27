@@ -266,12 +266,32 @@ class Store {
 		return array_filter($result);
 	}
 
-	public static function saveDevice(string $hostid, $model): void {
+	/** Tipo das fontes escolhido à mão: ["unidade:peça" => "ac" ou "dc"]. */
+	public static function getSupply(string $hostid): array {
+		return (array) (self::getConfig('device:'.self::id($hostid))['supply'] ?? []);
+	}
+
+	/** Sem $supply, mantém o tipo das fontes que já estava gravado. */
+	public static function saveDevice(string $hostid, $model, $supply = null): void {
 		if (!is_string($model) || !preg_match('/^[A-Za-z0-9-]{1,60}$/', $model)) {
 			throw new Exception('Modelo inválido.');
 		}
 
-		self::saveConfig('device:'.self::id($hostid), ['model' => $model]);
+		if ($supply === null) {
+			$supply = self::getSupply($hostid);
+		}
+
+		if (!is_array($supply) || count($supply) > 40) {
+			throw new Exception('Tipo de fonte inválido.');
+		}
+
+		foreach ($supply as $part => $kind) {
+			if (!preg_match('/^[0-9]{1,3}:power[0-9]{1,2}$/', (string) $part) || !in_array($kind, ['ac', 'dc'], true)) {
+				throw new Exception('Tipo de fonte inválido.');
+			}
+		}
+
+		self::saveConfig('device:'.self::id($hostid), ['model' => $model] + ($supply ? ['supply' => $supply] : []));
 	}
 
 	/** Troca rotas dentro dos enlaces protegidos, ou tira de lá as apagadas (sem "to"). */
