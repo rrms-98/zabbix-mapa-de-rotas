@@ -2622,15 +2622,16 @@
 		openDevice(hostid, name) {
 			this.closeDevice?.();
 			const before = document.activeElement, edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
-			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front';
+			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front', tab = null;
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
-			const stage = el('div', {class: 'bb-device-stage'}, box, state, hint), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
+			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + STATES[key].color}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
+			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
 			const time = el('span', {class: 'bb-muted'});
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				stage, info);
+				sums, stage, tabs, info);
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
@@ -2679,20 +2680,24 @@
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
-				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, '‹ Resumo'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text));
+				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text));
 
+			const cell = (title, value, note) => el('div', {}, el('span', {class: 'bb-muted'}, title), el('strong', {}, value), note && el('small', {class: 'bb-muted'}, note));
+			const use = ({util}) => util === undefined ? null : el('span', {class: 'bb-device-use'}, el('span', {}, el('i', {style: `width:${Math.min(100, Math.max(1, util))}%;background:${STATES[util >= 80 ? 'high' : 'ok'].color}`})), util.toLocaleString('pt-BR') + '%');
+			const mark = (key, text) => el('span', {class: 'bb-device-mark'}, el('i', {style: 'background:' + STATES[key].color}), text);
+			const grid = (titles, rows, empty) => rows.length ? el('table', {class: 'bb-device-table'}, el('thead', {}, el('tr', {}, titles.map((title) => el('th', {scope: 'col'}, title)))), el('tbody', {}, rows)) : el('p', {class: 'bb-muted'}, empty);
 			const portInfo = (slot, port) => {
 				if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
 				const now = port.state === 'down' ? {color: STATES[uses(port).length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
-				const rows = [['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value);
 				const chart = (roles) => roles.map((role) => port.itemids[role]).filter(Boolean), url = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
 				const flow = chart(['in', 'out']), light = chart(['rx', 'tx']), used = uses(port);
 				return [head(label(port), now.label, now.color, note(port)),
-					el('div', {class: 'bb-device-cols'},
-						rows.length > 0 && el('dl', {class: 'bb-end-rows'}, rows.map(([title, value]) => el('div', {}, el('dt', {}, title), el('dd', {}, value)))),
-						el('div', {}, this.useBar(port), this.problems(port.problems),
-							used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa: '), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
-							(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))))];
+					el('div', {class: 'bb-device-cells'},
+						[['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value).map(([title, value]) => cell(title, value)),
+						port.util !== undefined ? cell('Uso', use(port), port.speed && 'de ' + port.speed) : port.speed && cell('Velocidade', port.speed)),
+					this.problems(port.problems),
+					used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
+					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
 			};
 			const partInfo = (slot) => {
 				const {items, shared} = itemsOf(slot), now = BbDevice.health(items);
@@ -2700,14 +2705,56 @@
 					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
 					shared.length > 0 && [el('h5', {}, 'Sem número no nome do item'), table(shared)]];
 			};
-			const summary = () => {
-				const found = [...ports()], up = found.filter(([, port]) => ['ok', 'high'].includes(port.state)), chip = ([id, port]) => el('button', {type: 'button', class: 'bb-device-port', onclick: () => pick(id)}, el('i', {style: 'background:' + STATES[port.state].color}), el('b', {}, label(port)), el('span', {class: 'bb-muted'}, note(port)));
-				const kinds = {power: 'Fontes', fan: 'Ventiladores', health: 'Equipamento'};
+			const isUp = (port) => ['ok', 'high'].includes(port.state);
+			const listed = () => { const found = ports(); return BbDevice.slots(MODELS[model]).filter(({id}) => found.has(id)).map(({id}) => [id, found.get(id)]); };
+			const alerts = () => [...listed().flatMap(([, port]) => port.problems.map((one) => [label(port), one.name])), ...data.parts.flatMap((part) => part.problems.map((one) => [part.name, one.name]))];
+			const portTable = (rows) => grid(['Porta', 'Descrição', 'Estado', 'Download', 'Upload', 'Uso'], rows.map(([id, port]) => {
+				const missing = port.state === 'down' && (port.problems.length || uses(port).length);
+				return el('tr', {onclick: () => pick(id)}, el('td', {}, el('button', {type: 'button', class: 'btn-link'}, label(port))), el('td', {class: 'bb-muted'}, note(port)),
+					el('td', {}, mark(port.state === 'down' ? missing ? 'down' : 'unknown' : port.problems.length ? 'high' : port.state, port.state === 'down' ? 'Sem link' : STATES[port.state].label)),
+					el('td', {}, isUp(port) && port.in), el('td', {}, isUp(port) && port.out), el('td', {}, isUp(port) && use(port)));
+			}), 'Nenhuma porta no ar.');
+			// Uma linha por peça: "Fonte 0/PWR1: status" e "Fonte 0/PWR1: potência" são da mesma.
+			const partTable = () => {
+				const groups = new Map();
+				for (const part of data.parts.filter(({kind}) => kind !== 'health')) {
+					const [, name, reading] = part.name.match(/^(.+?):\s+(.+)$/) || [null, part.name, ''];
+					groups.set(name, [...groups.get(name) || [], {...part, reading}]);
+				}
+				return grid(['Peça', 'Situação', 'Leituras'], [...groups].filter(([, items]) => items.some(({value, problems}) => value !== null || problems.length)).map(([name, items]) => {
+					const now = BbDevice.health(items);
+					return el('tr', {}, el('td', {}, name), el('td', {}, now ? mark(now, now === 'ok' ? 'Normal' : 'Com problema') : el('span', {class: 'bb-muted'}, '–')),
+						el('td', {}, el('div', {class: 'bb-device-reads'}, items.filter(({value}) => value !== null).map((item) => el('span', {}, item.reading && el('span', {class: 'bb-muted'}, item.reading + ' '), item.value + old(item.age))))));
+				}), 'Este host não tem itens de fonte nem de ventilador no Zabbix.');
+			};
+			const sumUp = () => {
+				const found = listed(), up = found.filter(([, port]) => isUp(port)), list = alerts();
+				const pieces = (kind, title) => {
+					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.health(itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
+					return [title, all.length ? `${all.length - bad} de ${all.length}` : 'Sem dado', all.length ? bad ? 'down' : 'ok' : null, 'parts'];
+				};
+				const heat = data.parts.filter(({kind, value}) => kind === 'health' && /°\s*C/.test(value || '')).map(({value}) => parseFloat(value.replace(',', '.'))).filter(Number.isFinite);
+				const has = (kind) => MODELS[model].parts.some(({type}) => type === kind);
 				return [
-					el('div', {class: 'bb-device-head'}, el('strong', {}, found.length ? `${up.length} de ${plural(found.length, 'porta', 'portas')} no ar` : 'Nenhuma porta deste modelo nos itens do Zabbix'), el('span', {class: 'bb-muted'}, ['Clique numa porta, fonte ou ventilador.', MODELS[model].note].filter(Boolean).join(' '))),
-					up.length > 0 && el('div', {class: 'bb-device-ports'}, up.map(chip)),
-					Object.entries(kinds).map(([kind, title]) => { const items = data.parts.filter((part) => part.kind === kind); return items.length > 0 && [el('h5', {}, title), table(items)]; }),
-					!data.parts.some(({kind}) => kind !== 'health') && el('p', {class: 'bb-muted'}, 'Este host não tem itens de fonte nem de ventilador no Zabbix.')
+					['Portas no ar', found.length ? `${up.length} de ${found.length}` : 'Sem dado', up.length ? 'ok' : null, 'up'],
+					has('power') && pieces('power', 'Fontes normais'), has('fan') && pieces('fan', 'Ventiladores normais'),
+					heat.length > 0 && ['Maior temperatura', Math.max(...heat).toLocaleString('pt-BR') + ' °C', null, 'health'],
+					['Alertas', String(list.length), list.length ? 'down' : null, list.length ? 'alerts' : null]
+				].filter(Boolean).map(([title, value, key, to]) => el(to ? 'button' : 'div', to ? {type: 'button', onclick: () => { tab = to; pick(null); }} : {},
+					el('span', {class: 'bb-muted'}, title), el('strong', {}, key && el('i', {style: 'background:' + STATES[key].color}), value)));
+			};
+			const summary = () => {
+				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), list = alerts();
+				const options = {up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, ...list.length && {alerts: `Alertas (${list.length})`}};
+				if (!options[tab]) tab = up.length || !found.length ? 'up' : 'all';
+				const focus = tabs.contains(document.activeElement);
+				tabs.replaceChildren(BbUi.choices({kind: 'line', label: 'Informações', value: tab, options, onchange: (value) => { tab = value; pick(null); }}));
+				if (focus) tabs.querySelector('[aria-checked=true]')?.focus({preventScroll: true});
+				return [
+					['up', 'all'].includes(tab) && !found.length ? el('p', {class: 'bb-muted'}, 'Nenhuma porta deste modelo nos itens do Zabbix.')
+						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
+						: grid(['Onde', 'Alerta'], list.map(([where, text]) => el('tr', {}, el('td', {}, where), el('td', {}, mark('down', text))))),
+					['up', 'all', 'parts'].includes(tab) && MODELS[model].note && el('p', {class: 'bb-muted'}, MODELS[model].note)
 				];
 			};
 			const modelForm = () => [
@@ -2721,12 +2768,16 @@
 				const focus = info.contains(document.activeElement), scroll = info.scrollTop;
 				time.textContent = 'Atualizado às ' + data.time;
 				faces.hidden = !model;
-				stage.hidden = !model;
+				stage.hidden = sums.hidden = !model;
+				tabs.hidden = !model;
 				if (!model) { info.replaceChildren(...modelForm()); extra.replaceChildren(time); return; }
 				const all = units();
 				if (!all.includes(unit)) unit = all[0] ?? 0;
 				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen);
-				const nodes = (!slot ? summary() : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
+				// As abas ficam também com uma peça aberta: assim a janela não muda de altura.
+				const page = summary();
+				const nodes = (!slot ? page : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
+				sums.replaceChildren(...sumUp());
 				info.replaceChildren(...nodes);
 				info.scrollTop = scroll;
 				if (focus) (info.querySelector('button') || node).focus({preventScroll: true});
@@ -2742,7 +2793,7 @@
 				view?.close();
 				hint.hidden = true;
 				if (!model) return;
-				state.hidden = false;
+				state.hidden = legend.hidden = false;
 				state.textContent = 'Carregando o 3D…';
 				const mine = view = new BbDevice.View(box, MODELS[model], model, this.config.device, {pick, hover: (id, e) => {
 					const slot = id && BbDevice.slots(MODELS[model]).find((one) => one.id === id), port = slot && data ? ports().get(id) : null;
@@ -2763,6 +2814,7 @@
 					if (view !== mine || closed) return;
 					// Sem placa de vídeo ou sem o arquivo: a lista de baixo continua servindo.
 					state.textContent = 'Não foi possível abrir o 3D neste navegador. Os dados estão abaixo.';
+					legend.hidden = true;
 				});
 			};
 			const setModel = (value, save) => {
@@ -2798,6 +2850,7 @@
 			};
 			const timer = setInterval(() => document.hidden || load(), REFRESH);
 			faces.hidden = stage.hidden = !model;
+			sums.hidden = tabs.hidden = true;
 			info.append(el('p', {class: 'bb-muted'}, 'Carregando…'));
 			this.root.append(back);
 			node.focus();

@@ -592,7 +592,8 @@
 			if (!w || !h) return;
 			this.renderer.setSize(w, h, false);
 			this.camera.aspect = w / h;
-			this.camera.updateProjectionMatrix();
+			// Um pouco acima do meio: embaixo fica a legenda, e em cima sobra o vazio da tampa.
+			this.camera.setViewOffset(w, h, 0, Math.round(h * .1), w, h);
 			const half = Math.tan(this.camera.fov * Math.PI / 360);
 			const before = this.far;
 			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * 1.1 / half) * 1.06 + this.size.z / 2;
