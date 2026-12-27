@@ -2669,14 +2669,14 @@
 			const states = () => {
 				const all = new Map(), found = ports();
 				for (const slot of BbDevice.slots(MODELS[model])) {
-					if (!isPort(slot.type)) { all.set(slot.id, BbDevice.health(itemsOf(slot).items)); continue; }
+					if (!isPort(slot.type)) { all.set(slot.id, BbDevice.partHealth(slot, itemsOf(slot).items)); continue; }
 					const port = found.get(slot.id);
 					// Porta sem link só fica vermelha se fizer falta: tem alerta ou é de uma rota.
 					all.set(slot.id, !port || port.state === 'unknown' ? null : port.state !== 'down' ? port.problems.length ? 'high' : port.state : port.problems.length || uses(port).length ? 'down' : null);
 				}
 				return all;
 			};
-			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/0/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
+			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
@@ -2700,8 +2700,9 @@
 					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
 			};
 			const partInfo = (slot) => {
-				const {items, shared} = itemsOf(slot), now = BbDevice.health(items);
+				const {items, shared} = itemsOf(slot), now = BbDevice.partHealth(slot, items);
 				return [head(titleOf(slot), now && (now === 'ok' ? 'Normal' : 'Com problema'), now && STATES[now].color),
+					slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
 					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
 					shared.length > 0 && [el('h5', {}, 'Sem número no nome do item'), table(shared)]];
 			};
@@ -2722,7 +2723,7 @@
 					groups.set(name, [...groups.get(name) || [], {...part, reading}]);
 				}
 				return grid(['Peça', 'Situação', 'Leituras'], [...groups].filter(([, items]) => items.some(({value, problems}) => value !== null || problems.length)).map(([name, items]) => {
-					const now = BbDevice.health(items);
+					const now = BbDevice.partHealth(BbDevice.slots(MODELS[model]).find((slot) => !isPort(slot.type) && itemsOf(slot).items.some(({name}) => name === items[0].name)), items);
 					return el('tr', {}, el('td', {}, name), el('td', {}, now ? mark(now, now === 'ok' ? 'Normal' : 'Com problema') : el('span', {class: 'bb-muted'}, '–')),
 						el('td', {}, el('div', {class: 'bb-device-reads'}, items.filter(({value}) => value !== null).map((item) => el('span', {}, item.reading && el('span', {class: 'bb-muted'}, item.reading + ' '), item.value + old(item.age))))));
 				}), 'Este host não tem itens de fonte nem de ventilador no Zabbix.');
@@ -2730,10 +2731,10 @@
 			const sumUp = () => {
 				const found = listed(), up = found.filter(([, port]) => isUp(port)), list = alerts();
 				const pieces = (kind, title) => {
-					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.health(itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
+					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.partHealth(slot, itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
 					return [title, all.length ? `${all.length - bad} de ${all.length}` : 'Sem dado', all.length ? bad ? 'down' : 'ok' : null, 'parts'];
 				};
-				const heat = data.parts.filter(({kind, value}) => kind === 'health' && /°\s*C/.test(value || '')).map(({value}) => parseFloat(value.replace(',', '.'))).filter(Number.isFinite);
+				const heat = data.parts.filter(({kind, name, value}) => kind === 'health' && !/limit|threshold|m[áa]xim/i.test(name) && /°\s*C/.test(value || '')).map(({value}) => parseFloat(value.replace(',', '.'))).filter(Number.isFinite);
 				const has = (kind) => MODELS[model].parts.some(({type}) => type === kind);
 				return [
 					['Portas no ar', found.length ? `${up.length} de ${found.length}` : 'Sem dado', up.length ? 'ok' : null, 'up'],

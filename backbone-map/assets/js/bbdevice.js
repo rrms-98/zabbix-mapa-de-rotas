@@ -88,6 +88,18 @@
 				{type: 'power', n: 1, side: 'back', box: [-22, -11.42, -2, 2, -21.32]}
 			]
 		},
+		'DM4370': {
+			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, file: 'S6730-S24X6Q',
+			blocks: [
+				{type: 'G', first: 1, cols: 2, fill: .82, shape: 'rj45', box: [-3.305, .035, -1.46, 1.16, 21.24]},
+				...[['G', 5, 1.09], ['G', 7, 3], ['T', 1, 4.9], ['T', 3, 6.8]].map(([type, first, x]) => ({type, first, cols: 1, box: [x - .724, x + .724, -1.431, 1.111, 21.5]}))
+			],
+			parts: [
+				{type: 'fan', n: 1, side: 'back', box: [1.33, 4.98, -1.76, 1.89, 2.25]},
+				{type: 'power', n: 1, side: 'back', box: [-7.75, -4.35, -1.05, 1.45, 2.25]},
+				{type: 'power', n: 2, side: 'back', box: [-3.77, -2.71, -1.47, -.2, 2.25], spare: 'Entrada 12 V de reserva: sem fonte externa ligada, é normal ficar sem energia.'}
+			]
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -109,6 +121,9 @@
 		Q: {test: '40GE', name: '40GE'},
 		C: {test: '100GE|40GE', name: '100GE'},
 		M: {test: 'MEth', name: 'MEth'},
+		// Datacom: gigabit-ethernet-1/1/5. Nele a placa é a 1.
+		G: {test: 'gigabit-ethernet-', name: 'gigabit-ethernet-', card: 1},
+		T: {test: 'ten-gigabit-ethernet-', name: 'ten-gigabit-ethernet-', card: 1},
 		// Só o número, como "Porta 5" ou "5".
 		N: {plain: /^(?:porta |port )?(\d+)$/i, name: 'Porta '}
 	};
@@ -133,15 +148,15 @@
 		let other = null;
 		for (const text of [String(port.port ?? ''), String(port.label ?? '').split('(')[0]]) {
 			for (const type of new Set(all.map((slot) => slot.type).filter(isPort))) {
-				const {plain, test} = PORTS[type];
+				const {plain, test, card = 0} = PORTS[type];
 				if (plain) {
 					const number = text.trim().match(plain);
 					if (number) return {unit: 0, id: type + +number[1]};
 					continue;
 				}
-				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/0/(\\d+)\\s*$`, 'i'));
+				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/${card}/(\\d+)\\s*$`, 'i'));
 				if (!found) continue;
-				// Há modelos com 40GE em dois tipos de porta: vale o que tem esse número. O do meio é a placa; 0 é o próprio equipamento.
+				// Há modelos com 40GE em dois tipos de porta: vale o que tem esse número. O número do meio é a placa: nos Huawei, 0 é o próprio equipamento.
 				const at = {unit: +found[1], id: type + +found[2]};
 				if (drawn.has(at.id)) return at;
 				other ??= at;
@@ -173,8 +188,14 @@
 	const health = (items) => {
 		if (items.some(({problems}) => problems.length)) return 'down';
 		const words = items.map(({value}) => String(value ?? '').toLowerCase());
-		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|n[ãa]o fornec|\bdown\b|alarm|critical|unregist/.test(word))) return 'down';
+		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|sem energia|n[ãa]o fornec|\bdown\b|alarm|critical|unregist/.test(word))) return 'down';
 		return words.some((word) => /^(normal|ok|up|on|suppl(y|ied)|fornecendo|presente?|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
+	};
+
+	/* Situação de uma peça do desenho. Entrada de reserva sem energia não é defeito, a não ser que haja alerta. */
+	const partHealth = (slot, items) => {
+		const now = health(items);
+		return now === 'down' && slot?.spare && !items.some(({problems}) => problems.length) ? null : now;
 	};
 
 	/* Contorno de uma peça, do centro. O conector de rede tem o encaixe da trava, para cima ou para baixo. */
@@ -454,25 +475,93 @@
 				p.text('NEG(-)', 20.25, -.9, .27, '#ddd');
 				p.text('-48V~-60V;11A', 18, -1.84, .26, '#ddd');
 			}
+		},
+		// Datacom, pelas fotos do fabricante. Os conectores de rede e os SFP são vazados.
+		'DM4370': {
+			width: 19.1, height: 4.38, depth: 18.9, columns: [1.09, 3, 4.9, 6.8],
+			cages: [], handles: [],
+			holes: [.29, 2.2, 4.1, 6].map((x) => [x + .08, x + 1.52]),
+			jacks: [[-7.27, -6, .01, 1.1, true], [-7.27, -6, -1.4, -.31, false], [-3.17, -1.76, .02, 1.1, true], [-1.5, -.09, .02, 1.1, true], [-3.17, -1.76, -1.4, -.32, false], [-1.5, -.09, -1.4, -.32, false]],
+			front: (p) => {
+				const white = '#e6e8e9', metal = '#aaa59f';
+				p.rect(-9.55, 9.55, -2.19, 2.19, '#2d2e30');
+				p.rect(-9.55, 9.55, 2.02, 2.19, '#1f2022');
+				p.rect(-9.55, 9.55, -2.19, -2.02, '#b9bec2');
+				for (let x = -9.3; x < 9.3; x += .72) p.rect(x, x + .46, -2.14, -2.04, '#26272a');
+				p.text('DATACOM', -9, 1.66, .4, white);
+				p.text('DM4370 4GT+4GX+4XS', -6.5, 1.63, .27, white);
+				p.rect(-7.5, -5.77, -1.47, 1.18, metal, '#d8dadb');
+				p.rect(-3.37, .11, -1.47, 1.18, metal, '#d8dadb');
+				// Luzes de cada conector: amarela à esquerda e verde à direita.
+				for (const [x0, x1] of [[-7.45, -5.82], [-3.32, -1.63], [-1.63, .06]]) for (const y of [1.0, -1.29]) { p.rect(x0 + .03, x0 + .22, y - .09, y + .09, '#c9a92c'); p.rect(x1 - .22, x1 - .03, y - .09, y + .09, '#3f9e55'); }
+				p.text('MGMT', -6.63, 1.34, .22, white, 'center');
+				p.text('CONSOLE', -6.63, -1.66, .22, white, 'center');
+				p.text('PWR', -8.1, -1.05, .22, white, 'center');
+				p.text('ALARM', -5.07, -.85, .22, white, 'center');
+				p.text('FAIL', -5.07, -1.07, .22, white, 'center');
+				for (const x of [-8.1, -5.07]) p.rect(x - .09, x + .09, -1.48, -1.3, '#8d8f88', '#111');
+				p.rect(-4.32, -3.72, -.75, -.72, white);
+				p.dot(-4.32, -.735, .06, white);
+				p.path([[-3.72, -.66], [-3.58, -.735], [-3.72, -.81]], white);
+				p.path([[-4.45, -1.02], [-3.6, -1.02], [-3.6, -1.3], [-3.75, -1.47], [-4.3, -1.47], [-4.45, -1.3]], '#0d0d0e', '#c4c7c9');
+				p.rect(-4.28, -3.77, -1.24, -1.14, '#6d7073');
+				p.text('CONSOLE', -4.03, -1.66, .2, white, 'center');
+				[[-2.46, 1, 2], [-.8, 3, 4], [1.09, 5, 6], [3, 7, 8], [4.9, 1, 2], [6.8, 3, 4]].forEach(([x, low, high]) => { p.text(String(high), x, 1.33, .22, white, 'center'); p.text(String(low), x, -1.63, .22, white, 'center'); });
+				for (const x of [.29, 2.2, 4.1, 6]) p.rect(x, x + 1.6, -1.46, 1.16, '#8f8b84', '#d8dadb');
+				for (const [x0, x1, x, word] of [[-3.37, 3.8, .24, 'GE'], [4.1, 7.6, 5.85, '10GE']]) { p.rect(x0, x1, -1.89, -1.86, white); p.rect(x - .32, x + .32, -1.97, -1.78, '#2d2e30'); p.text(word, x, -1.875, .2, white, 'center'); }
+				for (let i = 0; i < 5; i++) p.rect(7.83, 8.88, 1.38 - i * .5, 1.69 - i * .5, '#070708', '#d8dadb');
+				for (const x of [-8.83, 8.78]) { p.path([[x - .38, -1.75], [x + .38, -1.75], [x, -1.08]], '#2d2e30', white); p.dot(x, -1.52, .1, white); p.rect(x - .2, x + .2, -1.54, -1.5, white); }
+			},
+			side: (p, depth) => {
+				p.rect(-depth / 2, depth / 2, -2.19, 2.19, '#323336');
+				for (let j = 0; j < 5; j++) for (let i = 0; i < 13; i++) p.dot(-2.6 + i * .72 + (j % 2 ? .36 : 0), 1.15 - j * .55, .13, '#050506');
+				for (const x of [-6.6, 7.9]) p.screw(x, -1.2, .22);
+			},
+			back: (p) => {
+				p.rect(-9.55, 9.55, -2.19, 2.19, '#3a3a3c');
+				p.rect(-9.55, 9.55, -2.19, -2.08, '#b9bec2');
+				const cells = [];
+				for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) if (!([0, 5].includes(i) && [0, 5].includes(j))) cells.push([-4.93 + i * .595, 1.84 - j * .595]);
+				for (const [x, y] of cells) p.rect(x, x + .55, y - .55, y, '#0a0a0b');
+				p.dot(-3.16, .07, .92, '#dfe2e3', '#555');
+				p.rect(-3.35, -3.1, -.82, .96, '#2f9e57');
+				for (let i = 1; i < 6; i++) { p.rect(-4.95 + i * .595 - .025, -4.95 + i * .595 + .025, -1.71, 1.84, '#3a3a3c'); p.rect(-4.93, -1.38, 1.84 - i * .595 + .02, 1.84 - i * .595 + .07, '#3a3a3c'); }
+				p.rect(2.76, 3.72, -1.42, -.25, '#151517', '#08080a');
+				p.dot(3.22, -.75, .3, '#050506', '#55575a');
+				p.dot(3.22, -.75, .1, '#b7a274');
+				p.path([[4.65, 1.4], [7.45, 1.4], [7.7, 1.15], [7.7, -.75], [7.45, -1], [4.65, -1], [4.4, -.75], [4.4, 1.15]], '#17181a', '#08080a');
+				p.path([[5.15, 1.05], [6.95, 1.05], [7.35, .65], [7.35, -.65], [4.75, -.65], [4.75, .65]], '#060607', '#3d3f42');
+				for (const [x, y] of [[5.1, -.1], [5.92, .32], [6.6, -.1]]) p.rect(x, x + .18, y, y + .42, '#d9dcde');
+			}
 		}
 	};
 
-	const chassis = (T, source, {cages, holes, height, depth, front, back, handles}) => {
-		const W = 44.2, H = height, group = new T.Group(), rear = FRONT - depth;
+	const chassis = (T, source, {cages, holes, width = 44.2, height, depth, front, back, side, handles, columns = [], jacks = []}) => {
+		const W = width, H = height, group = new T.Group(), rear = FRONT - depth;
 		const add = (geometry, material, x = 0, y = 0, z = 0) => { const mesh = new T.Mesh(geometry, material); mesh.position.set(x, y, z); group.add(mesh); return mesh; };
 		const shell = new T.MeshStandardMaterial({color: '#3a3c3f', roughness: .55, metalness: .25}), none = new T.MeshBasicMaterial({visible: false});
 		add(new T.BoxGeometry(W, H, depth), [shell, shell, shell, shell, none, none], 0, 0, FRONT - depth / 2);
-		add(new T.PlaneGeometry(W - .1, H - .1), new T.MeshBasicMaterial({color: '#0d0d0e'}), 0, 0, 14.8);
+		// Por dentro é escuro: sem isto, dava para ver o fundo da janela através das portas.
+		add(new T.BoxGeometry(W - .1, H - .1, FRONT - 14.8), new T.MeshBasicMaterial({color: '#0d0d0e', side: T.BackSide}), 0, 0, (FRONT + 14.8) / 2 - .02);
 
 		// A frente é vazada onde ficam as portas.
 		const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((point) => new T.Vector2(...point));
 		const face = new T.Shape(box(-W / 2, W / 2, -H / 2, H / 2));
 		for (const [x0, x1] of holes) face.holes.push(new T.Path(box(x0 + .04, x1 - .04, -1.42, 1.08).reverse()));
+		// Conector de rede: furo com o encaixe da trava, uma caixa escura atrás e os contatos dourados.
+		for (const [x0, x1, y0, y1, up] of jacks) {
+			const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = x1 - x0, h = y1 - y0;
+			face.holes.push(new T.Path(outline({shape: 'rj45'}, w, h, up).map(([x, y]) => new T.Vector2(cx + x, cy + y)).reverse()));
+			add(new T.BoxGeometry(w, h, 1.4), new T.MeshStandardMaterial({color: '#2b2d30', side: T.BackSide, roughness: .9}), cx, cy, FRONT - .7);
+			const gold = new T.MeshStandardMaterial({color: '#c79a45', roughness: .5});
+			for (let i = 0; i < 8; i++) add(new T.BoxGeometry(.04, .04, .9), gold, cx + (i - 3.5) * w * .085, cy - h * .38 * (up ? 1 : -1), FRONT - .75);
+		}
 		const plate = new T.ShapeGeometry(face), {position, uv} = plate.attributes;
 		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
-		const drawn = (draw) => { const p = painter(T, W, H); draw(p); return new T.MeshStandardMaterial({map: p.map(), roughness: .7}); };
+		const drawn = (draw, wide = W) => { const p = painter(T, wide, H); draw(p, wide); return new T.MeshStandardMaterial({map: p.map(), roughness: .7}); };
 		add(plate, drawn(front), 0, 0, FRONT);
 		add(new T.PlaneGeometry(W, H), drawn(back), 0, 0, rear).rotation.y = Math.PI;
+		if (side) add(new T.PlaneGeometry(depth, H), drawn(side, depth), -W / 2 - .01, 0, FRONT - depth / 2).rotation.y = -Math.PI / 2;
 
 		source.updateMatrixWorld(true);
 		for (const [name, x] of cages) {
@@ -480,6 +569,28 @@
 			from.matrixWorld.decompose(cage.position, cage.quaternion, cage.scale);
 			cage.position.x += x;
 			group.add(cage);
+		}
+		// Uma coluna só, com duas portas, recortada do bloco de oito.
+		if (columns.length) {
+			const from = source.getObjectByName('optical_interface_12'), whole = from.geometry.toNonIndexed(), at = whole.attributes.position, x0 = -9.478, x1 = x0 + 5.79 / 4, keep = [], shade = [];
+			for (let i = 0, v = new T.Vector3(); i < at.count; i += 3) {
+				if ([0, 1, 2].every((j) => { const {x} = v.fromBufferAttribute(at, i + j).applyMatrix4(from.matrixWorld); return x > x0 - .05 && x < x1 + .05; })) keep.push(i, i + 1, i + 2);
+			}
+			// As chapas de dentro ficam escuras, como na foto.
+			for (let k = 0, v = new T.Vector3(); k < keep.length; k += 3) {
+				const inside = [0, 1, 2].some((n) => v.fromBufferAttribute(at, keep[k + n]).applyMatrix4(from.matrixWorld).z < FRONT - 1);
+				shade.push(...Array(9).fill(inside ? .12 : 1));
+			}
+			const part = new T.BufferGeometry();
+			for (const [name, all] of Object.entries(whole.attributes)) part.setAttribute(name, new T.Float32BufferAttribute(keep.flatMap((k) => Array.from({length: all.itemSize}, (none, n) => all.getComponent(k, n))), all.itemSize));
+			part.setAttribute('color', new T.Float32BufferAttribute(shade, 3));
+			const look = from.material.clone();
+			look.vertexColors = true;
+			for (const x of columns) {
+				const cage = add(part, look);
+				from.matrixWorld.decompose(cage.position, cage.quaternion, cage.scale);
+				cage.position.x += x - (x0 + x1) / 2;
+			}
 		}
 		const metal = new T.MeshStandardMaterial({color: '#d3d6d8', roughness: .35, metalness: .3});
 		for (const x of handles) {
@@ -608,7 +719,7 @@
 			this.camera.setViewOffset(w, h, 0, Math.round(h * .1), w, h);
 			const half = Math.tan(this.camera.fov * Math.PI / 360);
 			const before = this.far;
-			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * 1.1 / half) * 1.06 + this.size.z / 2;
+			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * .8 / half) * 1.06 + this.size.z / 2;
 			this.controls.minDistance = this.size.z / 2 + 8;
 			this.controls.maxDistance = this.far * 2;
 			// Ao mudar a janela, mantém o ângulo e a aproximação de antes.
@@ -672,5 +783,5 @@
 
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
-	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, guess};
+	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, guess};
 })();
