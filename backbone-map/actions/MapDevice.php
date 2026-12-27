@@ -3,6 +3,7 @@
 namespace Modules\BackboneMap\Actions;
 
 use API;
+use CSeverityHelper;
 use Modules\BackboneMap\Includes\Store;
 
 /**
@@ -14,13 +15,17 @@ class MapDevice extends Base {
 	private const STALE_STATUS = 86400;
 	private const HIGH_UTILIZATION = 80;
 	private const MAX_PARTS = 200;
+	private const MAX_ALERTS = 100;
+	private const HISTORY_DAYS = 7;
+	private const MAX_EVENTS = 500;
+	private const MAX_RESOLVED = 30;
 
 	protected function init(): void {
 		$this->disableCsrfValidation();
 	}
 
 	protected function checkInput(): bool {
-		$ret = $this->validateInput(['hostid' => 'required|db hosts.hostid']);
+		$ret = $this->validateInput(['hostid' => 'required|db hosts.hostid', 'history' => 'in 0,1']);
 
 		if (!$ret) {
 			$this->json(['error' => 'Parâmetros inválidos.']);
@@ -102,7 +107,9 @@ class MapDevice extends Base {
 		}
 		unset($port);
 
-		$used = $parts + $texts;
+		$triggers = $this->loadTriggers($hostid);
+		$problems = self::problemsByItem($triggers);
+		$used = $parts + $texts + array_intersect_key($problems, $items);
 		foreach ($ports as $port) {
 			$used += array_fill_keys($port['items'], true);
 		}
@@ -111,7 +118,6 @@ class MapDevice extends Base {
 			? API::Item()->get(['output' => ['itemid', 'lastvalue', 'lastclock'], 'itemids' => array_keys($used), 'preservekeys' => true])
 			: [];
 		$values = array_filter($values, static fn(array $value): bool => $value['lastclock'] > 0);
-		$problems = $this->loadProblems($hostid);
 
 		$result = [];
 		foreach ($ports as $name => $port) {
@@ -147,8 +153,9 @@ class MapDevice extends Base {
 			'about' => implode("\n", $about),
 			'ports' => $result,
 			'parts' => $list,
+			'alerts' => $this->loadAlerts($triggers, $items, $values),
 			'time' => date('H:i:s')
-		]);
+		] + ($this->getInput('history', 0) ? ['history' => $this->loadHistory($hostid)] : []));
 	}
 
 	/** Fonte, ventilador ou dado geral de saúde. */
@@ -168,16 +175,23 @@ class MapDevice extends Base {
 		return preg_match('/(temperat|\bcpu\b|memory util|memória|uptime|tempo ligado)/u', $text) ? 'health' : null;
 	}
 
-	private function loadProblems(string $hostid): array {
-		$triggers = API::Trigger()->get([
-			'output' => ['triggerid', 'description', 'priority'],
+	/** Triggers em alerta, da mais grave para a menos grave. */
+	private function loadTriggers(string $hostid): array {
+		return API::Trigger()->get([
+			'output' => ['triggerid', 'description', 'priority', 'comments', 'lastchange'],
 			'selectItems' => ['itemid'],
 			'hostids' => $hostid,
 			'filter' => ['value' => TRIGGER_VALUE_TRUE],
 			'monitored' => true,
 			'skipDependent' => true,
-			'expandDescription' => true
-		]);
+			'expandDescription' => true,
+			'expandComment' => true,
+			'sortfield' => 'priority',
+			'sortorder' => ZBX_SORT_DOWN
+		]) ?: [];
+	}
+
+	private static function problemsByItem(array $triggers): array {
 		$result = [];
 
 		foreach ($triggers as $trigger) {
@@ -187,6 +201,156 @@ class MapDevice extends Base {
 		}
 
 		return $result;
+	}
+
+	/** Tudo de cada alerta aberto: desde quando, o que foi medido, quem reconheceu e o que comentou. */
+	private function loadAlerts(array $triggers, array $items, array $values): array {
+		$triggers = array_slice($triggers, 0, self::MAX_ALERTS);
+		$problems = $triggers
+			? API::Problem()->get([
+				'output' => ['eventid', 'objectid', 'clock', 'name', 'severity', 'acknowledged', 'opdata', 'suppressed'],
+				'selectAcknowledges' => ['userid', 'clock', 'message', 'action'],
+				'source' => EVENT_SOURCE_TRIGGERS,
+				'object' => EVENT_OBJECT_TRIGGER,
+				'objectids' => array_column($triggers, 'triggerid'),
+				'sortfield' => 'eventid',
+				'sortorder' => ZBX_SORT_DOWN,
+				'limit' => self::MAX_ALERTS
+			]) ?: []
+			: [];
+		$users = $this->loadUsers($problems);
+		$by_trigger = [];
+
+		foreach ($problems as $problem) {
+			$by_trigger[$problem['objectid']][] = $problem;
+		}
+
+		$result = [];
+
+		foreach ($triggers as $trigger) {
+			$measured = [];
+
+			foreach ($trigger['items'] as ['itemid' => $itemid]) {
+				if (!isset($items[$itemid])) {
+					continue;
+				}
+
+				$value = $values[$itemid] ?? null;
+				$measured[] = [
+					'itemid' => (string) $itemid,
+					'name' => $items[$itemid]['name'],
+					'value' => $value ? self::text($items[$itemid], $value['lastvalue']) : null,
+					'age' => $value ? time() - $value['lastclock'] : null,
+					'numeric' => in_array($items[$itemid]['value_type'], [ITEM_VALUE_TYPE_FLOAT, ITEM_VALUE_TYPE_UINT64])
+				];
+			}
+
+			// Sem o registro do problema (ex.: já apagado pela limpeza) ainda dá para mostrar a trigger.
+			$found = $by_trigger[$trigger['triggerid']] ?? [[
+				'eventid' => null, 'clock' => $trigger['lastchange'], 'name' => $trigger['description'], 'severity' => $trigger['priority'],
+				'acknowledged' => 0, 'opdata' => '', 'suppressed' => 0, 'acknowledges' => []
+			]];
+
+			foreach ($found as $problem) {
+				$notes = [];
+
+				foreach ($problem['acknowledges'] as $note) {
+					$acknowledged = ((int) $note['action'] & ZBX_PROBLEM_UPDATE_ACKNOWLEDGE) !== 0;
+
+					if ($acknowledged || $note['message'] !== '') {
+						$notes[(int) $note['clock']][] = [
+							'user' => $users[$note['userid']] ?? null,
+							'time' => date('d/m/Y H:i', (int) $note['clock']),
+							'text' => $note['message'],
+							'acknowledged' => $acknowledged
+						];
+					}
+				}
+				krsort($notes);
+
+				$result[] = [
+					'eventid' => $problem['eventid'] === null ? null : (string) $problem['eventid'],
+					'triggerid' => (string) $trigger['triggerid'],
+					'name' => $problem['name'],
+					'since' => date('d/m/Y H:i', (int) $problem['clock']),
+					'age' => max(0, time() - (int) $problem['clock']),
+					'acknowledged' => (int) $problem['acknowledged'] === 1,
+					'suppressed' => (int) $problem['suppressed'] === 1,
+					'data' => $problem['opdata'],
+					'about' => trim($trigger['comments']),
+					'items' => $measured,
+					'notes' => array_merge(...$notes)
+				] + self::severity((int) $problem['severity']);
+			}
+		}
+
+		usort($result, static fn(array $a, array $b): int => [$b['severity'], $a['age']] <=> [$a['severity'], $b['age']]);
+
+		return $result;
+	}
+
+	/** Nome e cor da gravidade como estão configurados no Zabbix. */
+	private static function severity(int $severity): array {
+		return [
+			'severity' => $severity,
+			'level' => CSeverityHelper::getName($severity),
+			'color' => '#'.(CSeverityHelper::getColor($severity) ?? '97AAB3')
+		];
+	}
+
+	/** O Zabbix só devolve os usuários que quem está vendo pode ver. */
+	private function loadUsers(array $problems): array {
+		$userids = [];
+
+		foreach ($problems as $problem) {
+			$userids += array_flip(array_column($problem['acknowledges'], 'userid'));
+		}
+		unset($userids[0]);
+
+		$users = $userids
+			? API::User()->get(['output' => ['userid', 'username', 'name', 'surname'], 'userids' => array_keys($userids), 'preservekeys' => true]) ?: []
+			: [];
+
+		return array_map(static fn(array $user): string => trim($user['name'].' '.$user['surname']) ?: $user['username'], $users);
+	}
+
+	/** Quantas vezes cada alerta apareceu nos últimos dias e os que já foram resolvidos. */
+	private function loadHistory(string $hostid): array {
+		$events = API::Event()->get([
+			'output' => ['eventid', 'objectid', 'clock', 'name', 'severity', 'r_eventid'],
+			'source' => EVENT_SOURCE_TRIGGERS,
+			'object' => EVENT_OBJECT_TRIGGER,
+			'hostids' => $hostid,
+			'value' => TRIGGER_VALUE_TRUE,
+			'time_from' => time() - self::HISTORY_DAYS * SEC_PER_DAY,
+			'sortfield' => ['clock', 'eventid'],
+			'sortorder' => ZBX_SORT_DOWN,
+			'limit' => self::MAX_EVENTS
+		]) ?: [];
+		$closed = array_slice(array_filter($events, static fn(array $event): bool => $event['r_eventid'] != 0), 0, self::MAX_RESOLVED);
+		$ends = $closed
+			? API::Event()->get(['output' => ['eventid', 'clock'], 'eventids' => array_column($closed, 'r_eventid'), 'preservekeys' => true]) ?: []
+			: [];
+		$resolved = [];
+
+		foreach ($closed as $event) {
+			$end = isset($ends[$event['r_eventid']]) ? (int) $ends[$event['r_eventid']]['clock'] : null;
+			$resolved[] = [
+				'eventid' => (string) $event['eventid'],
+				'triggerid' => (string) $event['objectid'],
+				'name' => $event['name'],
+				'since' => date('d/m/Y H:i', (int) $event['clock']),
+				'until' => $end === null ? null : date('d/m/Y H:i', $end),
+				'lasted' => $end === null ? null : max(0, $end - (int) $event['clock'])
+			] + self::severity((int) $event['severity']);
+		}
+
+		return [
+			'days' => self::HISTORY_DAYS,
+			'counts' => (object) array_count_values(array_column($events, 'objectid')),
+			'partial' => count($events) === self::MAX_EVENTS,
+			'resolved' => $resolved
+		];
 	}
 
 	private static function portState(array $itemids, array $items, array $values, array $problems): array {

@@ -2623,6 +2623,7 @@
 			this.closeDevice?.();
 			const before = document.activeElement, edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
 			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front', tab = null;
+			const opened = new Map();
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
 			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + STATES[key].color}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
 			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
@@ -2680,7 +2681,7 @@
 			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
 			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
-			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
+			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), brief(item.problems, [item.itemid]))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
 				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, tab === 'view' ? '‹ Fechar' : '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text),
 				tab !== 'view' && el('button', {type: 'button', class: 'btn-link bb-device-find', onclick: find}, 'Ver no 3D'));
@@ -2706,7 +2707,7 @@
 					el('div', {class: 'bb-device-cells'},
 						[['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value).map(([title, value]) => cell(title, value)),
 						port.util !== undefined ? cell('Uso', use(port), port.speed && 'de ' + port.speed) : port.speed && cell('Velocidade', port.speed)),
-					this.problems(port.problems),
+					brief(port.problems, Object.values(port.itemids)),
 					used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
 					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
 			};
@@ -2737,7 +2738,68 @@
 			};
 			const isUp = (port) => ['ok', 'high'].includes(port.state);
 			const listed = () => { const found = ports(); return BbDevice.slots(MODELS[model]).filter(({id}) => found.has(id)).map(({id}) => [id, found.get(id)]); };
-			const alerts = () => [...listed().flatMap(([, port]) => port.problems.map((one) => [label(port), one.name])), ...data.parts.flatMap((part) => part.problems.map((one) => [part.name, one.name]))];
+
+			/* Alertas: os abertos com tudo o que o Zabbix sabe deles, e os resolvidos há pouco. */
+			const alertKey = (one) => one.eventid || 't' + one.triggerid;
+			const level = (one) => el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level);
+			// Peça do desenho a que o alerta se refere. O que não é de porta, fonte nem ventilador é do equipamento todo.
+			const placeOf = (alert) => {
+				const ids = new Set(alert.items.map(({itemid}) => itemid)), has = (port) => Object.values(port.itemids).some((id) => ids.has(id));
+				const found = model && [...ports()].find(([, port]) => has(port));
+				if (found) return {id: found[0], name: label(found[1]), note: note(found[1])};
+				const port = data.ports.find(has);
+				if (port) return {name: label(port), note: note(port)};
+				const slot = model && BbDevice.slots(MODELS[model]).find((one) => !isPort(one.type) && itemsOf(one).items.some(({itemid}) => ids.has(itemid)));
+				return slot ? {id: slot.id, name: titleOf(slot)} : {name: 'Equipamento'};
+			};
+			const goAlerts = (one) => {
+				opened.set(alertKey(one), true);
+				tab = 'alerts';
+				pick(null);
+				info.querySelector(`[data-key="${alertKey(one)}"]`)?.focus();
+			};
+			// Resumo dentro da porta ou da peça, com atalho para a aba.
+			const brief = (problems, itemids) => {
+				const found = data.alerts.filter(({items}) => items.some(({itemid}) => itemids.includes(itemid)));
+				if (!found.length) return this.problems(problems);
+				return el('div', {class: 'bb-device-brief'}, found.map((one) => el('div', {}, level(one), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)),
+					model && el('button', {type: 'button', class: 'btn-link', onclick: () => goAlerts(one)}, 'Ver detalhes'))));
+			};
+			const alertInfo = (one, place) => {
+				const times = data.history?.counts[one.triggerid], days = data.history?.days;
+				const part = (title, ...nodes) => el('div', {}, el('span', {class: 'bb-muted'}, title), ...nodes);
+				return el('div', {class: 'bb-device-alert'},
+					el('div', {class: 'bb-device-alert-parts'},
+						one.items.map((item) => part(item.name, el('strong', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)),
+							el('a', {href: `history.php?action=${item.numeric ? 'showgraph' : 'showvalues'}&itemids[]=${item.itemid}`, target: '_blank'}, item.numeric ? 'Gráfico' : 'Últimos valores'))),
+						one.data && part('Dados do alerta', el('strong', {}, one.data)),
+						days && part(`Nos últimos ${days} dias`, el('strong', {}, !times ? 'Nenhuma nova ocorrência' : (data.history.partial ? 'Pelo menos ' : '') + (times === 1 ? '1 ocorrência' : times + ' ocorrências')))),
+					one.about && el('p', {}, el('span', {class: 'bb-muted'}, 'Descrição'), one.about),
+					one.notes.map((entry) => el('p', {}, el('span', {class: 'bb-muted'}, [entry.time, entry.user, entry.acknowledged && 'reconheceu'].filter(Boolean).join(' · ')), entry.text)),
+					el('div', {class: 'bb-links'},
+						place.id && el('button', {type: 'button', class: 'btn-link', onclick: () => { chosen = place.id; find(); }}, 'Ver no 3D'),
+						one.eventid && el('a', {href: `tr_events.php?triggerid=${one.triggerid}&eventid=${one.eventid}`, target: '_blank'}, 'Detalhes no Zabbix'),
+						el('a', {href: `zabbix.php?action=problem.view&filter_set=1&show=2&from=now-7d&to=now&triggerids[]=${one.triggerid}`, target: '_blank'}, 'Todas as ocorrências')));
+			};
+			const alertTable = () => grid(['Gravidade', 'Alerta', 'Onde', 'Duração', 'Reconhecido'], data.alerts.flatMap((one) => {
+				const key = alertKey(one), open = opened.get(key) ?? data.alerts.length < 3, place = placeOf(one);
+				const toggle = () => { opened.set(key, !open); draw(); };
+				return [
+					el('tr', {class: open ? 'bb-open' : '', onclick: toggle}, el('td', {}, level(one)),
+						el('td', {}, el('button', {type: 'button', class: 'btn-link', 'data-key': key, 'aria-expanded': String(open)}, one.name), one.suppressed && el('small', {class: 'bb-muted'}, 'Suprimido (manutenção ou pausa)')),
+						el('td', {}, place.name, place.note && el('small', {class: 'bb-muted'}, place.note)),
+						el('td', {}, span(one.age), el('small', {class: 'bb-muted'}, 'desde ' + one.since)),
+						el('td', {}, one.acknowledged ? 'Sim' : 'Não')),
+					open && el('tr', {class: 'bb-device-more'}, el('td', {colSpan: 5}, alertInfo(one, place)))
+				].filter(Boolean);
+			}), 'Nenhum alerta aberto neste equipamento.');
+			const resolvedTable = () => {
+				if (!data.history) return el('p', {class: 'bb-muted'}, 'Carregando os alertas resolvidos…');
+				const {resolved, days} = data.history;
+				return [el('h5', {}, `Resolvidos nos últimos ${days} dias`), grid(['Gravidade', 'Alerta', 'Início', 'Fim', 'Durou'], resolved.map((one) => el('tr', {}, el('td', {}, level(one)),
+					el('td', {}, el('a', {href: `tr_events.php?triggerid=${one.triggerid}&eventid=${one.eventid}`, target: '_blank'}, one.name)),
+					el('td', {}, one.since), el('td', {}, one.until ?? '–'), el('td', {}, one.lasted === null ? '–' : span(one.lasted)))), 'Nenhum.')];
+			};
 			const portTable = (rows) => grid(['Porta', 'Descrição', 'Estado', 'Download', 'Upload', 'Uso'], rows.map(([id, port]) => {
 				const missing = port.state === 'down' && (port.problems.length || uses(port).length);
 				return el('tr', {onclick: () => pick(id)}, el('td', {}, el('button', {type: 'button', class: 'btn-link'}, label(port))), el('td', {class: 'bb-muted'}, note(port)),
@@ -2758,7 +2820,7 @@
 				}), 'Este host não tem itens de fonte nem de ventilador no Zabbix.');
 			};
 			const sumUp = () => {
-				const found = listed(), up = found.filter(([, port]) => isUp(port)), list = alerts();
+				const found = listed(), up = found.filter(([, port]) => isUp(port)), list = data.alerts;
 				const pieces = (kind, title) => {
 					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.partHealth(slot, itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
 					return [title, all.length ? `${all.length - bad} de ${all.length}` : 'Sem dado', all.length ? bad ? 'down' : 'ok' : null, 'parts'];
@@ -2769,13 +2831,13 @@
 					['Portas no ar', found.length ? `${up.length} de ${found.length}` : 'Sem dado', up.length ? 'ok' : null, 'up'],
 					has('power') && pieces('power', 'Fontes normais'), has('fan') && pieces('fan', 'Ventiladores normais'),
 					heat.length > 0 && ['Maior temperatura', Math.max(...heat).toLocaleString('pt-BR') + ' °C', null, 'health'],
-					['Alertas', String(list.length), list.length ? 'down' : null, list.length ? 'alerts' : null]
+					['Alertas', String(list.length), list.length ? 'down' : null, 'alerts']
 				].filter(Boolean).map(([title, value, key, to]) => el(to ? 'button' : 'div', to ? {type: 'button', onclick: () => { tab = to; pick(null); }} : {},
 					el('span', {class: 'bb-muted'}, title), el('strong', {}, key && el('i', {style: 'background:' + STATES[key].color}), value)));
 			};
 			const summary = () => {
-				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), list = alerts();
-				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, ...list.length && {alerts: `Alertas (${list.length})`}};
+				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health');
+				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, alerts: `Alertas (${data.alerts.length})`};
 				if (!options[tab]) tab = 'view';
 				const focus = tabs.contains(document.activeElement);
 				tabs.replaceChildren(BbUi.choices({kind: 'line', label: 'Informações', value: tab, options, onchange: (value) => { tab = value; pick(null); }}));
@@ -2783,19 +2845,20 @@
 				return tab === 'view' ? [] : [
 					['up', 'all'].includes(tab) && !found.length ? el('p', {class: 'bb-muted'}, 'Nenhuma porta deste modelo nos itens do Zabbix.')
 						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
-						: grid(['Onde', 'Alerta'], list.map(([where, text]) => el('tr', {}, el('td', {}, where), el('td', {}, mark('down', text))))),
+						: [alertTable(), resolvedTable()],
 					['up', 'all', 'parts'].includes(tab) && MODELS[model].note && el('p', {class: 'bb-muted'}, MODELS[model].note)
 				];
 			};
 			const modelForm = () => [
 				el('div', {class: 'bb-device-head'}, el('strong', {}, 'Qual é este equipamento?'), el('span', {class: 'bb-muted'}, 'O Zabbix não informa um modelo com desenho 3D.' + (edit ? ' A escolha fica guardada para todos.' : ' A escolha vale só agora.'))),
 				el('div', {class: 'bb-device-models'}, Object.entries(MODELS).map(([value, one]) => button(one.label, () => setModel(value, true), ''))),
+				data.alerts.length > 0 && [el('h5', {}, 'Alertas'), alertTable()],
 				data.parts.length > 0 && [el('h5', {}, 'O que o Zabbix tem deste host'), table(data.parts)]
-			].flat().filter(Boolean);
+			].flat(2).filter(Boolean);
 
 			const draw = () => {
 				if (closed || !data) return;
-				const focus = info.contains(document.activeElement), scroll = info.scrollTop;
+				const focus = info.contains(document.activeElement), scroll = info.scrollTop, key = focus && document.activeElement.dataset.key;
 				time.textContent = 'Atualizado às ' + data.time;
 				sums.hidden = tabs.hidden = !model;
 				node.classList.toggle('bb-device-full', !!model);
@@ -2818,7 +2881,7 @@
 				sums.replaceChildren(...sumUp());
 				info.replaceChildren(...nodes);
 				info.scrollTop = scroll;
-				if (focus) (info.querySelector('button') || node).focus({preventScroll: true});
+				if (focus) (key && info.querySelector(`[data-key="${key}"]`) || info.querySelector('button') || node).focus({preventScroll: true});
 				const select = el('select', {}, Object.entries(MODELS).map(([value, one]) => el('option', {value, selected: value === model}, one.label)));
 				select.addEventListener('change', () => setModel(select.value, true));
 				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
@@ -2827,7 +2890,12 @@
 				view.supply(new Set(BbDevice.slots(MODELS[model]).filter((one) => one.type === 'power' && (picked(one) || BbDevice.supplyOf(itemsOf(one).items)) === 'dc').map(({id}) => id)));
 				view.paint(states(), chosen, traffic());
 			};
-			const pick = (id) => { chosen = id; info.scrollTop = 0; draw(); };
+			const pick = (id) => {
+				chosen = id;
+				info.scrollTop = 0;
+				draw();
+				if (tab === 'alerts' && data && !data.history) load();
+			};
 
 			const show = () => {
 				view?.close();
@@ -2870,8 +2938,10 @@
 			};
 			const load = async () => {
 				try {
-					const fresh = await this.request('bbmap.device', {hostid});
+					// O histórico só é pedido com a aba aberta, para não pesar no servidor.
+					const fresh = await this.request('bbmap.device', {hostid, ...tab === 'alerts' && {history: 1}});
 					if (closed) return;
+					fresh.history ??= data?.history;
 					const first = !data;
 					data = fresh;
 					// O que o Zabbix informa vale mais do que uma escolha antiga.
