@@ -2622,7 +2622,7 @@
 		openDevice(hostid, name) {
 			this.closeDevice?.();
 			const before = document.activeElement, edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
-			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, view = null, chosen = null, unit = null, closed = false, side = 'front';
+			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front';
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
 			const stage = el('div', {class: 'bb-device-stage'}, box, state, hint), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
@@ -2732,7 +2732,7 @@
 				if (focus) (info.querySelector('button') || node).focus({preventScroll: true});
 				const select = el('select', {}, Object.entries(MODELS).map(([value, one]) => el('option', {value, selected: value === model}, one.label)));
 				select.addEventListener('change', () => setModel(select.value, true));
-				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
+				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
 					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
 				view?.ready && view.paint(states(), chosen);
 			};
@@ -2782,9 +2782,11 @@
 					if (closed) return;
 					const first = !data;
 					data = fresh;
-					if (first && !model) {
-						const found = data.model in MODELS ? data.model : BbDevice.guess(data.about);
-						if (found) { setModel(found, found !== data.model); return; }
+					// O que o Zabbix informa vale mais do que uma escolha antiga.
+					if (first) {
+						known = BbDevice.guess(data.about);
+						const found = known || (data.model in MODELS ? data.model : null);
+						if (found && found !== model) { setModel(found, found !== data.model); return; }
 					}
 					draw();
 				}

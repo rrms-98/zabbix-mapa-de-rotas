@@ -2,6 +2,18 @@
 
 /* Equipamento em 3D: posição das portas, fontes e ventiladores de cada modelo e o desenho. */
 (function () {
+	// Traseira do gabinete S6730-S/H de 44 cm: 4 ventiladores e 2 fontes.
+	const REAR = [
+		{type: 'M', n: 1, side: 'back', box: [16.43, 17.98, -1.4, -.2, -20.85]},
+		{type: 'fan', n: 1, side: 'back', box: [10.35, 14.35, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 2, side: 'back', box: [6.15, 10.15, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 3, side: 'back', box: [1.95, 5.95, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 4, side: 'back', box: [-2.3, 1.75, -2.05, 1.9, -20.9]},
+		{type: 'power', n: 1, side: 'back', box: [-11.8, -2.75, -2.05, 1.9, -20.9]},
+		{type: 'power', n: 2, side: 'back', box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
+	];
+
+	const UPLINKS = [[14.135, 16.116], [16.713, 18.694], [19.287, 21.268]].map(([x0, x1], i) => ({type: 'C', first: 1 + i * 2, cols: 1, box: [x0, x1, -1.456, 1.097, 21.5]}));
 	// Medidas do próprio modelo: [x esquerda, x direita, y baixo, y alto, z]. As portas ímpares ficam embaixo.
 	// "cols": portas em pares, da esquerda para a direita. "side": em que face está.
 	const MODELS = {
@@ -28,15 +40,25 @@
 				{type: 'Q', first: 3, cols: 1, box: [16.713, 18.694, -1.456, 1.097, 21.5]},
 				{type: 'Q', first: 5, cols: 1, box: [19.287, 21.268, -1.456, 1.097, 21.5]}
 			],
-			parts: [
-				{type: 'M', n: 1, side: 'back', box: [16.43, 17.98, -1.4, -.2, -20.85]},
-				{type: 'fan', n: 1, side: 'back', box: [10.35, 14.35, -2.05, 1.9, -23]},
-				{type: 'fan', n: 2, side: 'back', box: [6.15, 10.15, -2.05, 1.9, -23]},
-				{type: 'fan', n: 3, side: 'back', box: [1.95, 5.95, -2.05, 1.9, -23]},
-				{type: 'fan', n: 4, side: 'back', box: [-2.3, 1.75, -2.05, 1.9, -23]},
-				{type: 'power', n: 1, side: 'back', box: [-11.8, -2.75, -2.05, 1.9, -23.05]},
-				{type: 'power', n: 2, side: 'back', box: [-21.45, -12.4, -2.05, 1.9, -23.05]}
-			]
+			parts: REAR
+		},
+		// A Huawei não publica o 3D destes dois. O gabinete é o do S24X6Q: muda o texto da frente e, no de 48, entram mais portas.
+		'S6730-H24X6C': {
+			label: 'CloudEngine S6730-H24X6C', match: /S6730-H24X6C/i, file: 'S6730-S24X6Q', print: 'S6730-H24X6C',
+			blocks: [
+				{type: 'X', first: 1, cols: 8, box: [-21.305, -9.79, -1.49, 1.136, 21.5]},
+				{type: 'X', first: 17, cols: 4, box: [-9.478, -3.688, -1.431, 1.111, 21.5]},
+				...UPLINKS
+			],
+			parts: REAR
+		},
+		'S6730-H48X6C': {
+			label: 'CloudEngine S6730-H48X6C', match: /S6730-H48X6C/i, file: 'S6730-S24X6Q', print: 'S6730-H48X6C', copies: [11.79, 23.58],
+			blocks: [
+				...[0, 11.79, 23.58].map((x, i) => ({type: 'X', first: 1 + i * 16, cols: 8, box: [-21.305 + x, -9.79 + x, -1.49, 1.136, 21.5]})),
+				...UPLINKS
+			],
+			parts: REAR
 		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
@@ -94,10 +116,10 @@
 		return null;
 	};
 
-	/* Número da fonte ou do ventilador no nome do item: "POWER Card 0/PWR2" é a 2. */
+	/* Número da fonte ou do ventilador no nome do item: "POWER Card 0/PWR2" é a 2 e "Fonte 0/5" é a 5. */
 	const partNumber = ({name, kind}) => {
 		const words = kind === 'fan' ? 'fan|ventilador|ventoinha|cooler' : 'pwr|psu|power|fonte';
-		const near = [...name.matchAll(new RegExp(`(?:${words})\\D{0,10}?(\\d+)`, 'gi'))].pop();
+		const near = [...name.matchAll(new RegExp(`(?:${words})\\D{0,10}?(?:\\d+/)*(\\d+)`, 'gi'))].pop();
 		const first = near || name.match(/(\d+)(?!.*\d)/);
 		return first ? +first[1] : null;
 	};
@@ -114,8 +136,8 @@
 	const health = (items) => {
 		if (items.some(({problems}) => problems.length)) return 'down';
 		const words = items.map(({value}) => String(value ?? '').toLowerCase());
-		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|\bdown\b|alarm|critical|unregist/.test(word))) return 'down';
-		return words.some((word) => /^(normal|ok|up|on|suppl(y|ied)|present|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
+		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|n[ãa]o fornec|\bdown\b|alarm|critical|unregist/.test(word))) return 'down';
+		return words.some((word) => /^(normal|ok|up|on|suppl(y|ied)|fornecendo|presente?|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
 	};
 
 	/* Contorno de uma peça, do centro. O conector de rede tem o encaixe da trava, para cima ou para baixo. */
@@ -167,6 +189,55 @@
 		return new T.Mesh(new T.BoxGeometry(w, h, d), [plain(), plain(), plain(), plain(), paint('front'), paint('back')]);
 	};
 
+	/* Adapta o arquivo do S24X6Q: troca os textos do adesivo da frente e, no de 48 portas, repete o bloco de 16. */
+	const adapt = (T, device, {print, copies = []}) => {
+		const decal = device.getObjectByName('3D_Texture'), image = decal.material.map.image;
+		const canvas = document.createElement('canvas'), c = canvas.getContext('2d'), {width: w, height: h} = image;
+		canvas.width = w;
+		canvas.height = h;
+		c.drawImage(image, 0, 0);
+		// A imagem vem de cabeça para baixo: daqui em diante y conta de cima do painel.
+		c.setTransform(1, 0, 0, -1, 0, h);
+		const write = (text, x, y, size, clear) => {
+			c.clearRect(...clear);
+			c.font = `${size}px Arial, sans-serif`;
+			c.fillText(text, x, y);
+		};
+		c.fillStyle = '#111';
+		c.textAlign = 'center';
+		write(print, 798, h - 13, 21, [716, h - 36, 162, 36]);
+		write('100G/40G', 3154, h - 13, 19, [3096, h - 36, 116, 36]);
+		if (copies.length) {
+			c.clearRect(975, 0, 470, 34);
+			const px = (x) => (x + 21.491) / 43.477 * w, step = 11.515 / 8;
+			copies.forEach((x, i) => {
+				for (let k = 0; k < 8; k++) {
+					const n = 17 + i * 16 + k * 2;
+					write(`${n}▼▲${n + 1}`, px(-21.305 + x + step * (k + .5)), 24, 17, [0, 0, 0, 0]);
+				}
+			});
+			device.updateMatrixWorld(true);
+			const block = device.getObjectByName('optical_interface_16');
+			device.getObjectByName('optical_interface_12').visible = false;
+			for (const x of copies) {
+				const copy = block.clone();
+				block.parent.add(copy);
+				device.attach(copy);
+				copy.position.x += x;
+				// O painel não tem furo aqui: um fundo escuro faz as vezes do interior.
+				const inside = new T.Mesh(new T.PlaneGeometry(11.4, 2.5), new T.MeshBasicMaterial({color: '#1b1d1f'}));
+				inside.position.set(-15.547 + x, -.177, 21.225);
+				device.add(inside);
+			}
+		}
+		const map = new T.CanvasTexture(canvas);
+		map.flipY = false;
+		map.colorSpace = T.SRGBColorSpace;
+		map.anisotropy = 8;
+		decal.material.map.dispose();
+		decal.material.map = map;
+	};
+
 	const COLORS = {ok: '#1fc95a', high: '#f0b000', down: '#e02f2f', select: '#1a8cff'};
 
 	class View {
@@ -178,7 +249,8 @@
 			const url = (path) => new URL(path, location.href).href, lib = url(this.lib);
 			const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
 			if (this.dead) return;
-			const device = this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + this.name + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+			const device = this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+			if (this.model.print) adapt(T, device, this.model);
 			this.device = device;
 			this.T = T;
 			if (this.dead) { this.free(); return; }
@@ -229,14 +301,15 @@
 		addSlot(slot) {
 			const {T} = this, [x0, x1, y0, y1, z] = slot.box, w = x1 - x0, h = y1 - y0;
 			const points = (k) => outline(slot, w, h, isTop(slot)).map(([x, y]) => new T.Vector2(x + Math.sign(x) * k, y + Math.sign(y) * k));
-			const plane = new T.ShapeGeometry(new T.Shape(points(0))), mesh = new T.Mesh(plane, new T.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false}));
+			// Atrás a cor fica no painel e aparece por cima das alças, que saem dele.
+			const plane = new T.ShapeGeometry(new T.Shape(points(0))), mesh = new T.Mesh(plane, new T.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false, depthTest: slot.side !== 'back'}));
 			mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, z);
 			if (slot.side === 'back') mesh.rotation.y = Math.PI;
 			mesh.userData.id = slot.id;
 			// Moldura da peça escolhida, grossa o bastante para aparecer de longe.
 			const t = .12, ring = new T.Shape(points(t));
 			ring.holes.push(new T.Path(points(0).reverse()));
-			const frame = new T.Mesh(new T.ShapeGeometry(ring), new T.MeshBasicMaterial({color: COLORS.select}));
+			const frame = new T.Mesh(new T.ShapeGeometry(ring), new T.MeshBasicMaterial({color: COLORS.select, transparent: true, depthTest: slot.side !== 'back'}));
 			frame.position.z = .02;
 			frame.visible = false;
 			mesh.add(frame);
