@@ -5,17 +5,17 @@
 	// Traseira do gabinete S6730-S/H de 44 cm: 4 ventiladores e 2 fontes.
 	const REAR = [
 		{type: 'M', n: 1, side: 'back', box: [16.43, 17.98, -1.4, -.2, -20.85]},
-		{type: 'fan', n: 1, side: 'back', box: [10.35, 14.35, -2.05, 1.9, -20.9]},
-		{type: 'fan', n: 2, side: 'back', box: [6.15, 10.15, -2.05, 1.9, -20.9]},
-		{type: 'fan', n: 3, side: 'back', box: [1.95, 5.95, -2.05, 1.9, -20.9]},
-		{type: 'fan', n: 4, side: 'back', box: [-2.3, 1.75, -2.05, 1.9, -20.9]},
-		{type: 'power', n: 1, side: 'back', dc: 'PDC1000S12-DB', box: [-11.8, -2.75, -2.05, 1.9, -20.9]},
-		{type: 'power', n: 2, side: 'back', dc: 'PDC1000S12-DB', box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
+		{type: 'fan', n: 1, side: 'back', leds: [[13.945, 1.54]], box: [10.35, 14.35, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 2, side: 'back', leds: [[9.745, 1.58]], box: [6.15, 10.15, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 3, side: 'back', leds: [[5.53, 1.58]], box: [1.95, 5.95, -2.05, 1.9, -20.9]},
+		{type: 'fan', n: 4, side: 'back', leds: [[1.31, 1.575]], box: [-2.3, 1.75, -2.05, 1.9, -20.9]},
+		{type: 'power', n: 1, side: 'back', dc: 'PDC1000S12-DB', leds: [[-3.69, 1.374]], box: [-11.8, -2.75, -2.05, 1.9, -20.9]},
+		{type: 'power', n: 2, side: 'back', dc: 'PDC1000S12-DB', leds: [[-13.345, 1.374]], box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
 	];
 
 	const UPLINKS = [[14.135, 16.116], [16.713, 18.694], [19.287, 21.268]].map(([x0, x1], i) => ({type: 'C', first: 1 + i * 2, cols: 1, box: [x0, x1, -1.456, 1.097, 21.5]}));
 	// Medidas do próprio modelo: [x esquerda, x direita, y baixo, y alto, z]. As portas ímpares ficam embaixo.
-	// "cols": portas em pares, da esquerda para a direita. "side": em que face está.
+	// "cols": portas em pares, da esquerda para a direita. "side": em que face está. "leds": LEDs de estado da peça, [x, y].
 	const MODELS = {
 		'S6730-H24X4Y4C': {
 			label: 'CloudEngine S6730-H24X4Y4C', match: /S6730-H24X4Y4C/i, note: 'Neste modelo as fontes ficam na frente.',
@@ -27,8 +27,8 @@
 			],
 			parts: [
 				{type: 'M', n: 1, box: [17.95, 19.5, -1.2, -.05, 9.02]},
-				{type: 'power', n: 1, box: [-21.46, -16.6, -1.8, 2.2, 9.83]},
-				{type: 'power', n: 2, box: [-16.47, -11.9, -1.8, 2.2, 9.83]}
+				{type: 'power', n: 1, leds: [[-10.512, 1.232], [-18.21, -1.52]], box: [-21.46, -16.6, -1.8, 2.2, 9.83]},
+				{type: 'power', n: 2, leds: [[-10.512, .922]], box: [-16.47, -11.9, -1.8, 2.2, 9.83]}
 			]
 		},
 		'S6730-S24X6Q': {
@@ -69,10 +69,10 @@
 			],
 			parts: [
 				{type: 'M', n: 1, side: 'back', box: [.25, 1.75, -1.2, -.02, -20.85]},
-				{type: 'power', n: 1, side: 'back', swap: true, box: [11.65, 22, -2.05, 2.05, -20.85]},
+				{type: 'power', n: 1, side: 'back', swap: true, leds: [[20.15, 1]], box: [11.65, 22, -2.05, 2.05, -20.85]},
 				{type: 'fan', n: 1, side: 'back', box: [2.35, 11.55, -2.05, 2.05, -20.85]},
 				{type: 'fan', n: 2, side: 'back', box: [-11.4, -2.2, -2.05, 2.05, -20.85]},
-				{type: 'power', n: 2, side: 'back', swap: true, box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
+				{type: 'power', n: 2, side: 'back', swap: true, leds: [[-13.4, 1]], box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
 			]
 		},
 		'S6720-54C-EI-48S-DC': {
@@ -83,9 +83,9 @@
 			],
 			parts: [
 				{type: 'M', n: 1, box: [18.45, 19.9, -1.3, -.19, 21.25]},
-				{type: 'fan', n: 1, side: 'back', box: [-1.27, 8.65, -2, 2, -21.32]},
+				{type: 'fan', n: 1, side: 'back', leds: [[7.6, 1]], box: [-1.27, 8.65, -2, 2, -21.32]},
 				{type: 'power', n: 2, side: 'back', box: [-11.32, -1.37, -2, 2, -21.32]},
-				{type: 'power', n: 1, side: 'back', box: [-22, -11.42, -2, 2, -21.32]}
+				{type: 'power', n: 1, side: 'back', leds: [[-12.8, 1]], box: [-22, -11.42, -2, 2, -21.32]}
 			]
 		},
 		'DM4370': {
@@ -907,7 +907,7 @@
 			frame.visible = false;
 			mesh.add(frame);
 			this.scene.add(mesh);
-			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot)});
+			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot), lights: this.addLights(slot)});
 		}
 
 		/* LEDs apagados: acendem em paint() e blink(). */
@@ -925,6 +925,24 @@
 			});
 		}
 
+		/* LED de estado de uma fonte ou ventilador, encostado na chapa: verde normal, vermelho com problema. */
+		addLights(slot) {
+			const {T} = this, kit = this.kit, back = slot.side === 'back';
+			return (slot.leds || []).flatMap(([x, y]) => {
+				const ray = new T.Raycaster(new T.Vector3(x, y, back ? -80 : 80), new T.Vector3(0, 0, back ? 1 : -1)), at = ray.intersectObject(this.device, true)[0];
+				return at ? ['green', 'red'].map((color) => {
+					const light = new T.Group(), glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
+					glow.position.z = .01;
+					light.add(new T.Mesh(kit.dot, kit[color]), glow);
+					light.position.set(x, y, at.point.z + (back ? -.03 : .03));
+					if (back) light.rotation.y = Math.PI;
+					light.visible = false;
+					this.scene.add(light);
+					return {light, state: color === 'green' ? 'ok' : 'down'};
+				}) : [];
+			});
+		}
+
 		lampKit() {
 			const {T} = this, shape = (points) => new T.ShapeGeometry(new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))));
 			const canvas = document.createElement('canvas'), c = canvas.getContext('2d'), fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -936,6 +954,7 @@
 			const map = new T.CanvasTexture(canvas), light = (color) => new T.MeshBasicMaterial({color, toneMapped: false}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false});
 			return {
 				up: shape([[-.11, -.12], [.11, -.12], [0, .12]]), low: shape([[-.11, .12], [0, -.12], [.11, .12]]), lamp: shape([[-.11, -.085], [.11, -.085], [.11, .085], [-.11, .085]]),
+				dot: new T.CircleGeometry(.12, 24), red: light('#ff3b30'), redGlow: glow('#ff2a1a'),
 				halo: new T.PlaneGeometry(.56, .56), green: light('#35ff72'), greenGlow: glow('#18e05a'), yellow: light('#ffd23c'), yellowGlow: glow('#ffb400'), orange: light('#ff8a1f'), orangeGlow: glow('#ff7a00')
 			};
 		}
@@ -944,6 +963,7 @@
 		paint(states, selected, traffic = new Map()) {
 			for (const [id, slot] of this.slots) {
 				const {type, mesh} = slot;
+				for (const {light, state} of slot.lights) light.visible = states.get(id) === state;
 				slot.up = ['ok', 'high'].includes(states.get(id));
 				slot.use = slot.up ? traffic.get(id) : undefined;
 				for (const {lamp, job} of slot.lamps) lamp.visible = slot.up && (job !== 'traffic' || (slot.use !== undefined && (!this.moving() || !!slot.lit)));
