@@ -1,0 +1,9 @@
+Modelos 3D dos equipamentos, usados na janela que abre ao clicar num host.
+
+São da Huawei, publicados em https://ar.ipd.huawei.com/3d-model/. Os direitos são dela: a licença deste
+projeto não vale para esta pasta.
+
+O nome do arquivo é o modelo do equipamento. A posição das portas e fontes fica em assets/js/bbdevice.js.
+
+O S6730-H24X6C e o S6730-H48X6C não têm arquivo próprio: usam o do S6730-S24X6Q, que tem o mesmo gabinete, e o texto
+e as portas da frente são trocados na tela.
