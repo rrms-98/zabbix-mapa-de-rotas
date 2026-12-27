@@ -4,7 +4,7 @@
 	"type": "module",
 	"name": "Mapa de rotas",
 	"namespace": "BackboneMap",
-	"version": "1.41",
+	"version": "1.42",
 	"author": "rrms-98",
 	"description": "Rotas de backbone no mapa: desenho, importação de KMZ/KML e vínculo com portas dos hosts.",
 	"actions": {
@@ -14,6 +14,7 @@
 		"bbmap.outages": {"class": "MapOutages", "layout": "layout.json"},
 		"bbmap.backup": {"class": "MapBackup", "layout": "layout.json"},
 		"bbmap.history": {"class": "MapHistory", "layout": "layout.json"},
+		"bbmap.device": {"class": "MapDevice", "layout": "layout.json"},
 		"bbmap.ports": {"class": "MapPorts", "layout": "layout.json"},
 		"bbmap.edit": {"class": "MapEdit", "layout": "layout.json"}
 	}

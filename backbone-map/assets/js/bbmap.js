@@ -88,6 +88,7 @@
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		services: '<path d="M3 14C5 4 15 4 17 14" stroke-dasharray="3 2.6"/><circle cx="3" cy="15.5" r="1.6"/><circle cx="17" cy="15.5" r="1.6"/>',
 		traffic: '<path d="M6 4v12M2.8 12.8 6 16l3.200-3.200M14 16V4M10.800 7.200 14 4l3.200 3.200"/>',
+		device: '<rect x="2" y="6.500" width="16" height="7"/><path d="M5 10h.01M8 10h.01M11 10h4"/>',
 		eye: '<path d="M2 10s3-5.500 8-5.500S18 10 18 10s-3 5.500-8 5.500S2 10 2 10z"/><circle cx="10" cy="10" r="2.4"/>',
 		hidden: '<path d="M3.500 7.500C2.500 8.800 2 10 2 10s3 5.500 8 5.500c1.200 0 2.300-.3 3.200-.8M7.500 4.800A8 8 0 0 1 10 4.500c5 0 8 5.500 8 5.500s-.8 1.500-2.300 3M3.500 3.500l13 13"/>',
 		more: '<path d="M4.500 10h.01M10 10h.01M15.500 10h.01" stroke-width="2.600"/>',
@@ -593,6 +594,7 @@
 				const data = await this.request('bbmap.data');
 				this.layers = data.layers;
 				this.animation = {...RouteAnimation.DEFAULTS, ...data.animation};
+				this.devices = data.devices || {}; // modelo do equipamento de cada host
 				if (this.mode === 'view') this.soundConfig = {...RouteSound.DEFAULTS, ...data.sound};
 				if (fit) this.open = new Set(data.layers.length === 1 ? [data.layers[0].layerid] : []);
 				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
@@ -697,7 +699,13 @@
 
 		onShapeClick(id, latlng) {
 			const ids = this.mode === 'view' && this.objects.get(id).type === LINE ? this.lanes.at(id, latlng) : [id];
-			if (ids.length < 2) return this.onObjectClick(id);
+			if (ids.length < 2) {
+				const {type, hostid, host_name: name} = this.objects.get(id), view = this.mode === 'view';
+				this.onObjectClick(id);
+				// Host com o equipamento já conhecido: o clique no mapa abre o 3D direto.
+				if (view && type === POINT && hostid && name && this.devices[hostid]) this.openDevice(hostid, name);
+				return;
+			}
 			this.clickedObject = true;
 			this.choice = {ids: ids.sort((a, b) => this.objects.get(a).name.localeCompare(this.objects.get(b).name, undefined, {numeric: true})),
 				popup: L.popup({className: 'bb-choice', maxHeight: 260, minWidth: 200, maxWidth: 320})};
@@ -1958,7 +1966,7 @@
 				content.push(el('div', {class: 'bb-ends'}, ends.filter((end) => end.index === index).map(({end, now, side}) => this.endCard(end, now, side))));
 			}
 			if (object.hostid) {
-				content.push(el('div', {class: 'bb-card'}, el('b', {}, object.host_name || 'Host sem acesso'), this.problems(status?.problems),
+				content.push(el('div', {class: 'bb-card'}, object.host_name ? this.hostLink(object.hostid, object.host_name) : el('b', {}, 'Host sem acesso'), this.problems(status?.problems),
 					object.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
 			}
 			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
@@ -2605,6 +2613,196 @@
 			return list?.length ? el('ul', {class: 'bb-problems'}, list.map((p) => el('li', {}, p.name))) : null;
 		}
 
+		/* ----- equipamento em 3D ----- */
+
+		hostLink(hostid, name) {
+			return el('button', {type: 'button', class: 'bb-host-link bb-end-host', title: 'Ver o equipamento em 3D', onclick: () => this.openDevice(hostid, name)}, el('span', {}, name), icon('device'));
+		}
+
+		openDevice(hostid, name) {
+			this.closeDevice?.();
+			const before = document.activeElement, edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
+			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, view = null, chosen = null, unit = null, closed = false, side = 'front';
+			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
+			const stage = el('div', {class: 'bb-device-stage'}, box, state, hint), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
+			const time = el('span', {class: 'bb-muted'});
+			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), faces,
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
+				stage, info);
+			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
+			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
+			back.addEventListener('keydown', (e) => {
+				if (e.key === 'Escape' && !this.root.querySelector('.bb-menu-pop')) { e.stopPropagation(); close(); }
+				if (e.key !== 'Tab') return;
+				const all = [...node.querySelectorAll('button, a, select, input')].filter((one) => !one.disabled && one.offsetParent), last = all[all.length - 1];
+				if (e.shiftKey && (e.target === all[0] || e.target === node)) { e.preventDefault(); last?.focus(); }
+				else if (!e.shiftKey && e.target === last) { e.preventDefault(); all[0].focus(); }
+			});
+			const close = this.closeDevice = () => {
+				closed = true;
+				this.closeDevice = null;
+				clearInterval(timer);
+				view?.close();
+				back.remove();
+				if (before?.isConnected) before.focus({preventScroll: true});
+			};
+
+			const ports = () => {
+				const found = new Map(), drawn = new Set(BbDevice.slots(MODELS[model]).map(({id}) => id));
+				for (const port of data.ports) {
+					const at = BbDevice.portOf(port, MODELS[model]);
+					if (at && at.unit === unit && drawn.has(at.id)) found.set(at.id, port);
+				}
+				return found;
+			};
+			const units = () => [...new Set(data.ports.map((port) => BbDevice.portOf(port, MODELS[model])).filter(Boolean).map((at) => at.unit))].sort((a, b) => a - b);
+			const label = (port) => portName(port, port), note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
+			// Rotas e serviços ligados a esta porta.
+			const uses = (port) => [...this.objects.values()].filter(({links}) => links?.some((link) => ['a', 'b'].some((one) => String(link[one]?.hostid) === String(hostid)
+				&& link[one].keys && Object.values(link[one].keys).length && (link[one].port === port.port || portName(link[one]) === label(port)))));
+			const count = (kind) => MODELS[model].parts.filter((part) => part.type === kind).length;
+			const itemsOf = (slot) => BbDevice.partItems(data.parts, slot.type, slot.n, count(slot.type));
+
+			const states = () => {
+				const all = new Map(), found = ports();
+				for (const slot of BbDevice.slots(MODELS[model])) {
+					if (!isPort(slot.type)) { all.set(slot.id, BbDevice.health(itemsOf(slot).items)); continue; }
+					const port = found.get(slot.id);
+					// Porta sem link só fica vermelha se fizer falta: tem alerta ou é de uma rota.
+					all.set(slot.id, !port || port.state === 'unknown' ? null : port.state !== 'down' ? port.problems.length ? 'high' : port.state : port.problems.length || uses(port).length ? 'down' : null);
+				}
+				return all;
+			};
+			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/0/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
+			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
+			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
+			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
+				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, '‹ Resumo'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text));
+
+			const portInfo = (slot, port) => {
+				if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
+				const now = port.state === 'down' ? {color: STATES[uses(port).length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
+				const rows = [['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value);
+				const chart = (roles) => roles.map((role) => port.itemids[role]).filter(Boolean), url = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
+				const flow = chart(['in', 'out']), light = chart(['rx', 'tx']), used = uses(port);
+				return [head(label(port), now.label, now.color, note(port)),
+					el('div', {class: 'bb-device-cols'},
+						rows.length > 0 && el('dl', {class: 'bb-end-rows'}, rows.map(([title, value]) => el('div', {}, el('dt', {}, title), el('dd', {}, value)))),
+						el('div', {}, this.useBar(port), this.problems(port.problems),
+							used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa: '), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
+							(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))))];
+			};
+			const partInfo = (slot) => {
+				const {items, shared} = itemsOf(slot), now = BbDevice.health(items);
+				return [head(titleOf(slot), now && (now === 'ok' ? 'Normal' : 'Com problema'), now && STATES[now].color),
+					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
+					shared.length > 0 && [el('h5', {}, 'Sem número no nome do item'), table(shared)]];
+			};
+			const summary = () => {
+				const found = [...ports()], up = found.filter(([, port]) => ['ok', 'high'].includes(port.state)), chip = ([id, port]) => el('button', {type: 'button', class: 'bb-device-port', onclick: () => pick(id)}, el('i', {style: 'background:' + STATES[port.state].color}), el('b', {}, label(port)), el('span', {class: 'bb-muted'}, note(port)));
+				const kinds = {power: 'Fontes', fan: 'Ventiladores', health: 'Equipamento'};
+				return [
+					el('div', {class: 'bb-device-head'}, el('strong', {}, found.length ? `${up.length} de ${plural(found.length, 'porta', 'portas')} no ar` : 'Nenhuma porta deste modelo nos itens do Zabbix'), el('span', {class: 'bb-muted'}, ['Clique numa porta, fonte ou ventilador.', MODELS[model].note].filter(Boolean).join(' '))),
+					up.length > 0 && el('div', {class: 'bb-device-ports'}, up.map(chip)),
+					Object.entries(kinds).map(([kind, title]) => { const items = data.parts.filter((part) => part.kind === kind); return items.length > 0 && [el('h5', {}, title), table(items)]; }),
+					!data.parts.some(({kind}) => kind !== 'health') && el('p', {class: 'bb-muted'}, 'Este host não tem itens de fonte nem de ventilador no Zabbix.')
+				];
+			};
+			const modelForm = () => [
+				el('div', {class: 'bb-device-head'}, el('strong', {}, 'Qual é este equipamento?'), el('span', {class: 'bb-muted'}, 'O Zabbix não informa um modelo com desenho 3D.' + (edit ? ' A escolha fica guardada para todos.' : ' A escolha vale só agora.'))),
+				el('div', {class: 'bb-device-models'}, Object.entries(MODELS).map(([value, one]) => button(one.label, () => setModel(value, true), ''))),
+				data.parts.length > 0 && [el('h5', {}, 'O que o Zabbix tem deste host'), table(data.parts)]
+			].flat().filter(Boolean);
+
+			const draw = () => {
+				if (closed || !data) return;
+				const focus = info.contains(document.activeElement), scroll = info.scrollTop;
+				time.textContent = 'Atualizado às ' + data.time;
+				faces.hidden = !model;
+				stage.hidden = !model;
+				if (!model) { info.replaceChildren(...modelForm()); extra.replaceChildren(time); return; }
+				const all = units();
+				if (!all.includes(unit)) unit = all[0] ?? 0;
+				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen);
+				const nodes = (!slot ? summary() : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
+				info.replaceChildren(...nodes);
+				info.scrollTop = scroll;
+				if (focus) (info.querySelector('button') || node).focus({preventScroll: true});
+				const select = el('select', {}, Object.entries(MODELS).map(([value, one]) => el('option', {value, selected: value === model}, one.label)));
+				select.addEventListener('change', () => setModel(select.value, true));
+				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
+					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
+				view?.ready && view.paint(states(), chosen);
+			};
+			const pick = (id) => { chosen = id; info.scrollTop = 0; draw(); };
+
+			const show = () => {
+				view?.close();
+				hint.hidden = true;
+				if (!model) return;
+				state.hidden = false;
+				state.textContent = 'Carregando o 3D…';
+				const mine = view = new BbDevice.View(box, MODELS[model], model, this.config.device, {pick, hover: (id, e) => {
+					const slot = id && BbDevice.slots(MODELS[model]).find((one) => one.id === id), port = slot && data ? ports().get(id) : null;
+					hint.hidden = !slot;
+					if (!slot) return;
+					const area = stage.getBoundingClientRect();
+					hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
+					hint.style.left = Math.max(4, Math.min(e.clientX - area.left + 12, area.width - hint.offsetWidth - 4)) + 'px';
+					hint.style.top = Math.max(4, Math.min(e.clientY - area.top + 16, area.height - hint.offsetHeight - 4)) + 'px';
+				}});
+				mine.load((part) => { if (view === mine) state.textContent = `Carregando o 3D… ${Math.round(part * 100)}%`; }).then(() => {
+					if (view !== mine || closed) return;
+					mine.ready = true;
+					state.hidden = true;
+					if (side === 'back') mine.face('back', false);
+					draw();
+				}).catch(() => {
+					if (view !== mine || closed) return;
+					// Sem placa de vídeo ou sem o arquivo: a lista de baixo continua servindo.
+					state.textContent = 'Não foi possível abrir o 3D neste navegador. Os dados estão abaixo.';
+				});
+			};
+			const setModel = (value, save) => {
+				model = value;
+				chosen = null;
+				unit = null;
+				side = 'front';
+				faces.set?.('front');
+				draw();
+				show();
+				if (!save || !edit) return;
+				this.edit('save_device', {hostid: String(hostid), model: value}).then(() => { this.devices[hostid] = value; }).catch((e) => this.message(e.message, true));
+			};
+			const load = async () => {
+				try {
+					const fresh = await this.request('bbmap.device', {hostid});
+					if (closed) return;
+					const first = !data;
+					data = fresh;
+					if (first && !model) {
+						const found = data.model in MODELS ? data.model : BbDevice.guess(data.about);
+						if (found) { setModel(found, found !== data.model); return; }
+					}
+					draw();
+				}
+				catch (e) {
+					if (closed) return;
+					if (data) time.textContent = 'Sem atualização';
+					else info.replaceChildren(el('p', {class: 'bb-error'}, e.message));
+				}
+			};
+			const timer = setInterval(() => document.hidden || load(), REFRESH);
+			faces.hidden = stage.hidden = !model;
+			info.append(el('p', {class: 'bb-muted'}, 'Carregando…'));
+			this.root.append(back);
+			node.focus();
+			show();
+			load();
+		}
+
 		/* Cartão de uma ponta, em três partes: quem é, os números e os atalhos. Lado a lado, as partes ficam na mesma altura. */
 		endCard(end, status, side = null) {
 			const tag = side && el('small', {class: 'bb-end-side'}, 'Lado ' + side.toUpperCase());
@@ -2618,7 +2816,7 @@
 			return el('div', {class: 'bb-card bb-end-card'},
 				el('div', {},
 					el('div', {class: 'bb-end-top'}, tag, el('span', {class: 'bb-state'}, el('i', {style: 'background:' + state.color}), state.label)),
-					el('b', {class: 'bb-end-host'}, end.host_name),
+					this.hostLink(end.hostid, end.host_name),
 					el('div', {class: 'bb-end-port'}, portName(end, status)),
 					note && el('div', {class: 'bb-muted bb-port-note'}, note)),
 				el('div', {class: 'bb-end-data'},

@@ -32,7 +32,7 @@ $web_layout_mode = $this->getLayoutMode();
 	->addItem((new CDiv())->setId('bbmap'))
 	->show();
 
-foreach (['bbanim.js', 'bbsound.js', 'bblanes.js', 'bbmenu.js', 'bbchart.js', 'bbfile.js', 'bblag.js', 'bbservice.js', 'bbmap.js'] as $file) {
+foreach (['bbanim.js', 'bbsound.js', 'bblanes.js', 'bbmenu.js', 'bbchart.js', 'bbfile.js', 'bblag.js', 'bbservice.js', 'bbdevice.js', 'bbmap.js'] as $file) {
 	(new CTag('script', true))
 		->setAttribute('src', $version($assets.'/js/'.$file))
 		->show();
@@ -42,6 +42,9 @@ foreach (['bbanim.js', 'bbsound.js', 'bblanes.js', 'bbmenu.js', 'bbchart.js', 'b
 $data['config']['vector_js'] = array_map(static fn(string $file): string => $version($assets.'/js/vendor/'.$file),
 	['maplibre-gl.js', 'leaflet-maplibre-gl.js']
 );
+
+// Desenho 3D dos equipamentos: só é baixado por quem abre um. A pasta leva a versão, então não precisa de "?v=".
+$data['config']['device'] = ['lib' => $assets.'/js/vendor/three-0.188.0/', 'models' => $assets.'/models/'];
 
 (new CScriptTag('new BackboneMap(document.getElementById("bbmap"), '.json_encode($data['config'], JSON_HEX_TAG).');'))
 	->show();

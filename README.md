@@ -16,6 +16,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Localiza rompimentos:** digite a distância medida no OTDR e o módulo mostra o ponto na rota, com coordenadas e link para o Google Maps. Conta a sobra de cabo quando o comprimento da fibra é informado.
 - **Avisa quando o sinal piora:** guarda a potência RX normal de cada porta e deixa a rota amarela quando ela cai, por exemplo, 3 dB. O painel mostra a potência em gráfico de até 30 dias.
 - **Serviços (L2VC, VPLS, L3VPN e transportes):** arcos por cima das rotas, com o número do serviço, porta vinculada, tráfego, estado e histórico. Dá para ligar e desligar todos, um tipo ou um só. VPLS e L3VPN aceitam vários locais, falando todos entre si ou só com o principal, e cada curva mostra o tráfego do destino dela. O VC ID é sugerido pelas VLANs dos hosts.
+- **Equipamento em 3D:** clique no nome do host para ver o switch, girar e ver as portas no ar em verde. Clique numa porta, fonte ou ventilador para ver os dados que o Zabbix tem. Por enquanto: Huawei S6730-H24X4Y4C e S6730-S24X6Q e Instant On 1930 48G.
 - **Tráfego no mapa:** escreve em cada rota e serviço a porta e quanto está passando.
 - **Enlaces protegidos (LAG):** junta as rotas por onde uma entrega passa e diz se ela continua no ar quando uma cai. Avisa quando a capacidade que sobra não basta, quando os caminhos passam juntos pelo mesmo trecho e quando uma porta parece fora do LAG.
 - **Relatório de quedas:** disponibilidade, número de quedas e tempo fora de cada rota em 7, 30 ou 90 dias, com planilha. Usa o histórico e os alertas de link que o Zabbix já guarda.
@@ -41,6 +42,10 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 **Edição da rota:** ajuste do traçado e vínculo com as portas dos dois lados:
 
 ![Rota em edição, com os pontos do traçado e as portas vinculadas](docs/editar-rota.png)
+
+**Equipamento em 3D** com o estado de cada porta (dados de exemplo):
+
+![Switch em 3D com as portas no ar em verde](docs/equipamento-3d.png)
 
 **Serviços** L2VC e VPLS desenhados por cima das rotas:
 
@@ -152,7 +157,7 @@ Ruas, claro e escuro usam o provedor configurado no Zabbix (OpenStreetMap por pa
 
 ## Licença
 
-[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela. As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt).
+[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela. As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt). Os modelos 3D em `backbone-map/assets/models` são da Huawei e não entram nesta licença.
 
 ## Apoie o projeto
 

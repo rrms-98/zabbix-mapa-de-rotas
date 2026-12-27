@@ -129,7 +129,7 @@ class MapPorts extends Base {
 		return ['ports' => $result, 'optical' => $optical];
 	}
 
-	private static function portName(array $item): ?string {
+	public static function portName(array $item): ?string {
 		foreach ($item['tags'] as $tag) {
 			if ($tag['tag'] === 'interface' && $tag['value'] !== '') {
 				return $tag['value'];
@@ -147,7 +147,7 @@ class MapPorts extends Base {
 		return null;
 	}
 
-	private static function role(array $item): ?string {
+	public static function role(array $item): ?string {
 		$key = strtolower($item['key_']);
 		$text = $key.' '.mb_strtolower($item['name']);
 

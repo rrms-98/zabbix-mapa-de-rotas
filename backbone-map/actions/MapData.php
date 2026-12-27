@@ -86,6 +86,7 @@ class MapData extends Base {
 		}
 		unset($object);
 
-		$this->json(['animation' => Store::getConfig('animation'), 'sound' => Store::getConfig('sound'), 'layers' => Store::getLayers(), 'objects' => array_values($objects), 'groups' => $lags]);
+		$this->json(['animation' => Store::getConfig('animation'), 'sound' => Store::getConfig('sound'), 'layers' => Store::getLayers(), 'objects' => array_values($objects), 'groups' => $lags,
+			'devices' => (object) array_intersect_key(Store::getDevices(), $hosts)]);
 	}
 }

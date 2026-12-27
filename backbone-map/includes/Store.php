@@ -254,6 +254,26 @@ class Store {
 		self::exec('DELETE FROM bbmap_config WHERE name='.zbx_dbstr('lag:'.self::id($groupid)));
 	}
 
+	/** Modelo do equipamento de cada host, para o desenho 3D: [hostid => modelo]. */
+	public static function getDevices(): array {
+		$result = [];
+		$cursor = DBselect('SELECT name,value FROM bbmap_config WHERE name LIKE '.zbx_dbstr('device:%'));
+
+		while ($row = DBfetch($cursor, false)) {
+			$result[substr($row['name'], 7)] = json_decode($row['value'], true)['model'] ?? null;
+		}
+
+		return array_filter($result);
+	}
+
+	public static function saveDevice(string $hostid, $model): void {
+		if (!is_string($model) || !preg_match('/^[A-Za-z0-9-]{1,60}$/', $model)) {
+			throw new Exception('Modelo inválido.');
+		}
+
+		self::saveConfig('device:'.self::id($hostid), ['model' => $model]);
+	}
+
 	/** Troca rotas dentro dos enlaces protegidos, ou tira de lá as apagadas (sem "to"). */
 	public static function moveRoutes(array $objectids, ?string $to = null): void {
 		foreach (self::getGroups() as $groupid => $group) {

@@ -496,3 +496,41 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 
 /* Na tela cheia do navegador os botões do Zabbix não servem: um recarrega a página, o outro abre um menu que não aparece. */
 #bbmap:fullscreen :is(.layout-mode, #sidebar-button-toggle) { display: none; }
+
+/* Equipamento em 3D */
+#bbmap .bb-host-link { display: flex; align-items: center; gap: 6px; max-width: 100%; margin: 0; padding: 0; min-height: 0; height: auto; background: none; border: 0; font: inherit; font-weight: bold; line-height: inherit; text-align: left; color: inherit; cursor: pointer; white-space: normal; }
+.bb-host-link span { min-width: 0; overflow-wrap: anywhere; }
+.bb-host-link .bb-svg { flex: none; width: 16px; height: 16px; color: var(--bb-link); }
+#bbmap .bb-host-link:hover { color: var(--bb-link); text-decoration: underline; }
+.bb-device-back { position: absolute; z-index: 5; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; background: rgba(0, 0, 0, .5); }
+.bb-device { display: flex; flex-direction: column; width: min(1180px, 100%); max-height: 100%; background: var(--bb-bg); border: 1px solid var(--bb-line); box-shadow: 0 8px 30px rgba(0, 0, 0, .35); outline: 0; }
+.bb-device-top { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--bb-line); }
+.bb-device-name { flex: 1; min-width: 0; }
+.bb-device-name strong { display: block; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
+.bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 4px; }
+.bb-device-extra > .bb-menu { min-width: 250px; }
+.bb-device-stage { position: relative; flex: 0 1 380px; min-height: 180px; background: linear-gradient(#f4f6f7, #d3d9dd); overflow: hidden; }
+[color-scheme=dark] .bb-device-stage { background: linear-gradient(#5a6066, #3a3f44); }
+.bb-device-view { position: absolute; inset: 0; }
+.bb-device-view canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.bb-device-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; color: #1f2c33; }
+[color-scheme=dark] .bb-device-state { color: #f2f2f2; }
+.bb-device-hint { position: absolute; max-width: 320px; padding: 4px 8px; background: var(--bb-bg); border: 1px solid var(--bb-line); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bb-device-info { flex: 1 1 230px; min-height: 130px; overflow: auto; padding: 12px 16px 16px; border-top: 1px solid var(--bb-line); }
+.bb-device-info h5 { margin: 14px 0 4px; }
+.bb-device-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
+.bb-device-head strong { font-size: 14px; overflow-wrap: anywhere; }
+.bb-device-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 28px; }
+.bb-device-uses { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; }
+.bb-device-ports { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 16px; }
+#bbmap .bb-device-port { display: flex; align-items: center; gap: 7px; min-width: 0; height: 28px; min-height: 28px; margin: 0; padding: 0 4px; background: none; border: 0; border-bottom: 1px solid var(--bb-line); border-radius: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#bbmap .bb-device-port:hover { background: var(--bb-hover); }
+.bb-device-port i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bb-device-port b { flex: none; }
+.bb-device-port span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-device-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 24px; margin: 0; }
+.bb-device-items > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 5px 0; border-bottom: 1px solid var(--bb-line); }
+.bb-device-items dt { color: var(--bb-muted); }
+.bb-device-items dd { margin: 0; font-weight: bold; overflow-wrap: anywhere; }
+.bb-device-items .bb-problems { width: 100%; }
+.bb-device-models { display: flex; flex-wrap: wrap; gap: 8px; }

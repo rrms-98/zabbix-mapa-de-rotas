@@ -18,7 +18,7 @@ class MapEdit extends Base {
 
 	protected function checkInput(): bool {
 		$ret = $this->validateInput([
-			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound,save_info,save_refs,find_hosts,save_group,delete_group',
+			'op' => 'required|in save_layer,delete_layer,save_objects,delete_objects,replace_objects,save_animation,save_sound,save_info,save_refs,find_hosts,save_group,delete_group,save_device',
 			'payload' => 'required|array'
 		]);
 
@@ -74,6 +74,10 @@ class MapEdit extends Base {
 
 				case 'delete_group':
 					Store::deleteGroup(Store::id($payload['groupid'] ?? ''));
+					break;
+
+				case 'save_device':
+					Store::saveDevice(Store::id($payload['hostid'] ?? ''), $payload['model'] ?? null);
 					break;
 
 				case 'save_refs':
