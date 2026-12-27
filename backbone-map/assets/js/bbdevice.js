@@ -545,9 +545,9 @@
 			canvas.addEventListener('pointermove', (e) => {
 				const id = e.buttons ? null : this.at(e);
 				canvas.style.cursor = id ? 'pointer' : 'grab';
-				this.on.hover(id, e);
+				this.hover(id, e);
 			});
-			canvas.addEventListener('pointerleave', (e) => this.on.hover(null, e));
+			canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
 		}
 
 		addSlot(slot) {
@@ -571,13 +571,25 @@
 
 		/* states: peça => ok, high, down ou nada. */
 		paint(states, selected) {
-			for (const [id, {type, mesh, frame}] of this.slots) {
+			for (const [id, {type, mesh}] of this.slots) {
 				const color = COLORS[states.get(id)];
 				if (color) mesh.material.color.set(color);
-				mesh.material.opacity = color ? isPort(type) ? .82 : .3 : 0;
-				frame.visible = id === selected;
+				// Fonte e ventilador normais ficam como são: só ganham cor quando há problema.
+				mesh.material.opacity = !color ? 0 : isPort(type) ? .82 : states.get(id) === 'ok' ? 0 : .3;
 			}
+			this.selected = selected;
+			this.outline();
+		}
+
+		/* Contorno na peça escolhida e na que está sob o mouse. */
+		outline() {
+			for (const [id, {frame}] of this.slots) frame.visible = id === this.selected || id === this.over;
 			this.draw();
+		}
+
+		hover(id, e) {
+			if (id !== this.over) { this.over = id; this.outline(); }
+			this.on.hover(id, e);
 		}
 
 		at(e) {
