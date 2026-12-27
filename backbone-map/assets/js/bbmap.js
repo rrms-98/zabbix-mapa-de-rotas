@@ -1421,22 +1421,27 @@
 					alerts.length > 3 && el('li', {}, `e mais ${alerts.length - 3}`)));
 		}
 
+		/* Download e upload de uma porta, com a miniatura das últimas horas. */
+		flowTiles(end) {
+			const flow = (role, label) => {
+				const chart = BbSpark.node();
+				return {chart, node: el('div', {class: 'bb-flow-' + role}, el('span', {class: 'bb-muted'}, label), el('b', {}, end[role] || '–'), chart)};
+			};
+			const flows = {in: flow('in', '↓ Download'), out: flow('out', '↑ Upload')};
+			if (end.itemids?.in || end.itemids?.out) this.drawSparks(flows, end.itemids);
+			return el('div', {class: 'bb-tip-flow'}, flows.in.node, flows.out.node);
+		}
+
 		tipLink(link, status) {
 			// A mesma porta nos dois lados aparece uma vez só.
 			const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
 			const sides = ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'));
 			const from = sides.find((side) => status?.[side]?.in || status?.[side]?.out), end = status?.[from];
-			const flow = (role, label) => {
-				const chart = BbSpark.node();
-				return {chart, node: el('div', {class: 'bb-flow-' + role}, el('span', {class: 'bb-muted'}, label), el('b', {}, end[role] || '–'), chart)};
-			};
-			const flows = end && {in: flow('in', '↓ Download'), out: flow('out', '↑ Upload')};
-			if (flows && (end.itemids?.in || end.itemids?.out)) this.drawSparks(flows, end.itemids);
 			const states = sides.map((side) => status?.[side]?.state || 'unknown');
 			const state = ['down', 'high', 'unknown', 'ok'].find((name) => states.includes(name));
 
 			return el('div', {class: 'bb-tip-part'},
-				end && el('div', {class: 'bb-tip-flow'}, flows.in.node, flows.out.node),
+				end && this.flowTiles(end),
 				end?.util !== undefined && this.useBar(end),
 				el('div', {class: 'bb-tip-ends' + (state === 'down' ? ' bb-tip-cut' : ''), style: '--rail:' + STATES[state].color}, sides.map((side) => {
 					const now = status?.[side], age = now?.state === 'unknown' && now.age ? Math.round(now.age / 60) : 0;
@@ -2117,23 +2122,39 @@
 
 		serviceTip(object) {
 			const now = this.serviceNow(object), links = this.status[object.objectid]?.links || [], {label} = BbService.KINDS[kindOf(object)];
-			const rows = object.geom.length > 1 || !now.linked;
+			const many = object.geom.length > 1 || !now.linked;
 			return el('div', {class: 'bb-tip' + (now.linked ? ' bb-tip-route' : '')},
 				el('div', {class: 'bb-tip-top', style: `--chip: ${now.color}`},
 					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), now.linked && el('span', {class: 'bb-chip'}, now.label)),
-					el('div', {class: 'bb-muted'}, [label, object.info.code].filter(Boolean).join(' · '))),
-				!rows && this.tipLink(object.links[0], links[0]),
-				rows ? this.siteRows(object, 8) : [0, 1].filter((i) => !(i ? object.links[0].b : object.links[0].a)).map((i) => el('div', {class: 'bb-tip-part bb-muted'}, `${this.siteName(object, i)}: sem porta vinculada`)));
+					el('div', {class: 'bb-muted'}, [label, object.info.code, object.geom.length > 1 && `${object.geom.length + 1} locais`].filter(Boolean).join(' · '))),
+				many ? this.tipSites(object, 8) : this.tipLink(object.links[0], links[0]),
+				!many && [0, 1].filter((i) => !(i ? object.links[0].b : object.links[0].a)).map((i) => el('div', {class: 'bb-tip-part bb-muted'}, `${this.siteName(object, i)}: sem porta vinculada`)));
 		}
 
-		/* Um local por linha, com o estado e o tráfego da porta dele. */
-		siteRows(object, limit) {
-			const links = this.status[object.objectid]?.links || [], count = object.geom.length + 1;
-			return el('div', {class: 'bb-tip-part bb-sites'}, Array.from({length: Math.min(count, limit)}, (none, i) => {
-				const linked = i ? object.links[i - 1]?.b : object.links[0]?.a, end = i ? links[i - 1]?.b : links[0]?.a;
-				return el('div', {class: 'bb-site'}, el('i', {style: 'background:' + (linked ? (STATES[end?.state] || STATES.unknown).color : 'transparent')}), el('span', {}, this.siteName(object, i)),
-					el('small', {}, !linked ? 'sem porta' : end?.state === 'down' ? 'fora' : BbService.flow(end)));
-			}), count > limit && el('div', {class: 'bb-muted'}, `e mais ${count - limit}`));
+		/* Serviço com vários locais: o principal em cima, como na rota, e o tráfego separado por destino.
+		   Quando todos falam entre si não há principal, e a porta só sabe o total do local, não com quem ele falou. */
+		tipSites(object, limit) {
+			const links = this.status[object.objectid]?.links || [], count = object.geom.length + 1, mesh = BbService.isMesh(object);
+			const sites = Array.from({length: count}, (none, i) => ({name: this.siteName(object, i), link: i ? object.links[i - 1]?.b : object.links[0]?.a, now: i ? links[i - 1]?.b : links[0]?.a}));
+			const flows = ({now}) => !!now && now.state !== 'down' && now.state !== 'unknown' && !!(now.in || now.out);
+			const row = ({name, link, now}, hub) => el('div', {class: 'bb-tip-end'},
+				el('i', {style: 'background:' + (link ? (STATES[now?.state] || STATES.unknown).color : 'var(--bb-line)')}),
+				el('b', {}, name),
+				link?.port && el('div', {class: 'bb-muted'}, portName(link, now)),
+				!link ? el('div', {class: 'bb-muted'}, 'Sem porta vinculada')
+					: now?.state === 'down' ? el('div', {class: 'bb-tip-out'}, 'Fora do ar')
+					: !flows({now}) ? el('div', {class: 'bb-muted'}, 'Sem dado de tráfego')
+					: !hub && el('div', {class: 'bb-tip-site-flow'}, el('span', {class: 'bb-flow-in', title: 'Download'}, '↓ ' + (now.in || '–')), el('span', {class: 'bb-flow-out', title: 'Upload'}, '↑ ' + (now.out || '–'))));
+			const [first, ...rest] = sites, top = !mesh && flows(first), list = mesh ? sites : rest, some = list.some(flows);
+			const rail = (nodes) => el('div', {class: 'bb-tip-ends', style: '--rail:' + object.color}, nodes);
+			return [
+				!mesh && el('div', {class: 'bb-tip-part'}, top && this.flowTiles(first.now), top && first.now.util !== undefined && this.useBar(first.now), rail([row(first, true)])),
+				el('div', {class: 'bb-tip-part'},
+					el('div', {class: 'bb-muted'}, mesh ? 'Tráfego de cada local' : some ? 'Tráfego por destino' : 'Destinos'),
+					rail(list.slice(0, limit).map((site) => row(site))),
+					list.length > limit && el('div', {class: 'bb-muted bb-tip-from'}, `Mais ${list.length - limit}. Clique para ver.`),
+					some && el('div', {class: 'bb-muted bb-tip-from'}, mesh ? 'Total de cada local com todos os outros, visto da porta dele' : 'Visto da porta de cada destino'))
+			];
 		}
 
 		showService(object) {

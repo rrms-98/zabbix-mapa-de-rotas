@@ -244,6 +244,9 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-tip-use { margin-top: 8px; }
 .bb-tip-bar { height: 6px; margin-bottom: 4px; border-radius: 3px; background: var(--bb-line); overflow: hidden; }
 .bb-tip-bar i { display: block; height: 100%; border-radius: 3px; }
+.bb-tip-site-flow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.bb-tip-site-flow span { color: color-mix(in srgb, var(--flow) 75%, var(--bb-text)); white-space: nowrap; }
+.bb-tip-out { color: #e02f2f; font-weight: bold; }
 .bb-tip-from { margin-top: 10px; font-size: 11px; line-height: 15px; }
 .bb-tip-alerts { list-style: none; }
 .bb-tip-alerts li { position: relative; padding-left: 16px; }
@@ -384,11 +387,6 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-label > .bb-label-service { font-weight: bold; }
 .bb-label > .bb-label-route { border-width: 1px 1px 1px 4px; border-radius: 4px; }
 .bb-label > .bb-label-site { padding: 0; width: 26px; border-color: #fff; border-width: 2px; border-radius: 50%; background: var(--label); color: #fff; font-size: 13px; font-weight: bold; line-height: 26px; text-align: center; cursor: grab; }
-.bb-sites { display: grid; gap: 4px; }
-.bb-site { display: flex; align-items: center; gap: 8px; }
-.bb-site i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
-.bb-site span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bb-site small { color: var(--bb-muted); font-variant-numeric: tabular-nums; }
 /* Cartões do cadastro que recolhem */
 #bbmap .bb-panel .bb-fold { display: flex; flex-wrap: wrap; gap: 2px 10px; width: 100%; height: auto; min-height: 24px; margin: 0; padding: 0; background: none; border: 0; color: inherit; font: inherit; line-height: 20px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 #bbmap .bb-panel .bb-fold:hover b { color: var(--bb-link); }
