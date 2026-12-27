@@ -620,7 +620,8 @@
 				this.updateSound();
 				this.updateFocus();
 				if (this.choice?.popup.isOpen()) this.drawChoice();
-				for (const shape of this.shapes.values()) if (shape.isTooltipOpen()) shape.getTooltip().update();
+				// O cartão é da rota ou, no serviço com vários locais, de cada curva.
+				for (const shape of this.shapes.values()) for (const one of shape.getTooltip() ? [shape] : shape.getLayers?.() || []) if (one.isTooltipOpen()) one.getTooltip().update();
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
@@ -656,7 +657,10 @@
 				if (!this.visible(object)) continue;
 				const shape = this.shape(object);
 				shape.on('click', (e) => this.onShapeClick(object.objectid, e.latlng));
-				shape.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.tooltip(object.objectid)));
+				const tip = (layer, arc) => layer.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.tooltip(object.objectid, arc)));
+				// Serviço com vários locais: cada curva mostra o destino dela.
+				if (object.type === SERVICE && object.geom.length > 1) shape.getLayers().forEach((line, i) => tip(line, i));
+				else tip(shape);
 				shape.addTo(this.map);
 				this.shapes.set(object.objectid, shape);
 				this.style(object.objectid);
@@ -1400,10 +1404,10 @@
 		}
 
 		/* Cartão que aparece ao passar o mouse. */
-		tooltip(id) {
+		tooltip(id, arc) {
 			const object = this.objects.get(id), status = this.status[id], state = STATES[status?.state];
 			if (!object) return el('div');
-			if (object.type === SERVICE) return this.serviceTip(object);
+			if (object.type === SERVICE) return arc !== undefined && object.geom.length > 1 ? this.arcTip(object, arc) : this.serviceTip(object);
 			const facts = [object.type === LINE && km(object.length_m), object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
 			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
@@ -1432,11 +1436,12 @@
 			return el('div', {class: 'bb-tip-flow'}, flows.in.node, flows.out.node);
 		}
 
-		tipLink(link, status) {
+		/* order: de que lado o tráfego pode ser lido, por preferência. */
+		tipLink(link, status, order = ['a', 'b']) {
 			// A mesma porta nos dois lados aparece uma vez só.
 			const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
 			const sides = ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'));
-			const from = sides.find((side) => status?.[side]?.in || status?.[side]?.out), end = status?.[from];
+			const from = order.find((side) => sides.includes(side) && (status?.[side]?.in || status?.[side]?.out)), end = status?.[from];
 			const states = sides.map((side) => status?.[side]?.state || 'unknown');
 			const state = ['down', 'high', 'unknown', 'ok'].find((name) => states.includes(name));
 
@@ -2033,12 +2038,12 @@
 			if (!this.labels) return;
 			this.labels.clearLayers();
 			const taken = [], chosen = this.objects.get(this.selected)?.type === SERVICE ? this.selected : null;
-			const add = (id, spots, text, flow, color, cls) => {
+			const add = (id, spots, text, flow, color, cls, arc) => {
 				const at = BbService.place(this.map, spots, (text.length + flow.length) * 6.6 + (text && flow ? 26 : 20), taken);
 				if (!at) return;
 				const mark = L.marker(at, {keyboard: false, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: cls + (text ? '' : ' bb-label-flow'), style: `--label: ${color}`}, text, flow && el('b', {}, flow))}), riseOnHover: true});
 				mark.on('click', () => this.onObjectClick(id));
-				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => this.tooltip(id)));
+				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => this.tooltip(id, arc)));
 				this.labels.addLayer(mark);
 			};
 			const shown = [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object && !this.dimmed(object.objectid));
@@ -2050,13 +2055,13 @@
 					add(object.objectid, spots.center, (object.info.code || object.name).slice(0, 24), '', now.down.some(Boolean) ? now.color : object.color, 'bb-label-service');
 					if (this.trafficOn) spots.forEach((list, i) => {
 						const flow = BbService.flow(i ? links[i - 1]?.b : links[0]?.a);
-						if (flow) add(object.objectid, list, '', flow, down[i] ? STATES.down.color : object.color, 'bb-label-service');
+						if (flow) add(object.objectid, list, '', flow, down[i] ? STATES.down.color : object.color, 'bb-label-service', i);
 					});
 					continue;
 				}
 				spots.forEach((spots, i) => {
 					const flow = this.trafficOn ? (links.length === 1 && BbService.flow(links[0].a)) || BbService.flow(links[i]?.b) : '';
-					add(object.objectid, spots, (object.info.code || object.name).slice(0, 24), flow, down[i] ? STATES.down.color : object.color, 'bb-label-service');
+					add(object.objectid, spots, (object.info.code || object.name).slice(0, 24), flow, down[i] ? STATES.down.color : object.color, 'bb-label-service', i);
 				});
 			}
 			if (!this.trafficOn) return;
@@ -2129,6 +2134,24 @@
 					el('div', {class: 'bb-muted'}, [label, object.info.code, object.geom.length > 1 && `${object.geom.length + 1} locais`].filter(Boolean).join(' · '))),
 				many ? this.tipSites(object, 8) : this.tipLink(object.links[0], links[0]),
 				!many && [0, 1].filter((i) => !(i ? object.links[0].b : object.links[0].a)).map((i) => el('div', {class: 'bb-tip-part bb-muted'}, `${this.siteName(object, i)}: sem porta vinculada`)));
+		}
+
+		/* Uma curva de um serviço com vários locais: só o destino dela. Quando todos falam entre si, a curva é de um local. */
+		arcTip(object, i) {
+			const links = this.status[object.objectid]?.links || [], mesh = BbService.isMesh(object), site = mesh ? i : i + 1;
+			const own = site ? object.links[site - 1]?.b : object.links[0]?.a, now = site ? links[site - 1]?.b : links[0]?.a;
+			const hub = mesh ? null : object.links[0]?.a, link = {...(hub && {a: hub}), ...(own && {b: own})}, status = {a: hub ? links[0]?.a : undefined, b: now};
+			const states = [hub && (status.a?.state || 'unknown'), own && (now?.state || 'unknown')].filter(Boolean);
+			const state = STATES[['down', 'high', 'unknown', 'ok'].find((name) => states.includes(name)) || (states.length ? 'unknown' : '')];
+			const name = this.siteName(object, site), bare = [...(mesh ? [] : [[hub, 0]]), [own, site]].filter(([end]) => !end);
+			return el('div', {class: 'bb-tip bb-tip-route'},
+				el('div', {class: 'bb-tip-top', style: `--chip: ${state?.color || object.color}`},
+					el('div', {class: 'bb-tip-head'}, el('strong', {}, mesh ? name : `${this.siteName(object, 0)} ↔ ${name}`), state && el('span', {class: 'bb-chip'}, state.label)),
+					el('div', {class: 'bb-muted'}, [BbService.KINDS[kindOf(object)].label, object.info.code].filter(Boolean).join(' · '))),
+				// Só a porta do destino vale: a do principal soma todos.
+				states.length > 0 && this.tipLink(link, status, ['b']),
+				bare.map(([, at]) => el('div', {class: 'bb-tip-part bb-muted'}, `${this.siteName(object, at)}: sem porta vinculada`)),
+				el('div', {class: 'bb-tip-part bb-muted bb-tip-from'}, (mesh ? 'Total deste local com todos os outros. ' : '') + `Serviço ${object.name}, com ${object.geom.length + 1} locais. Clique para ver todos.`));
 		}
 
 		/* Serviço com vários locais: o principal em cima, como na rota, e o tráfego separado por destino.
