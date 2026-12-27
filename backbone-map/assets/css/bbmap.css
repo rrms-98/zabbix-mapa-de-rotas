@@ -505,12 +505,14 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-back { position: absolute; z-index: 5; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; background: rgba(0, 0, 0, .5); }
 .bb-device { --side: 24px; --row: 11px; display: flex; flex-direction: column; width: min(1440px, 100%); max-height: 100%; font-size: 13px; background: var(--bb-bg); border: 1px solid var(--bb-line); box-shadow: 0 8px 30px rgba(0, 0, 0, .35); outline: 0; }
 .bb-device-top { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px var(--side); border-bottom: 1px solid var(--bb-line); }
-.bb-device:has(> .bb-device-stage:not([hidden])) { height: min(980px, 100%); }
+.bb-device-full { height: min(980px, 100%); }
+/* O painel do mapa volta quando o equipamento é fechado. */
+#bbmap:has(> .bb-device-back) .bb-panel { visibility: hidden; }
 .bb-device-name { flex: 1; min-width: 0; }
 .bb-device-name strong { display: block; font-size: 18px; line-height: 24px; overflow-wrap: anywhere; }
 .bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 4px; }
 .bb-device-extra > .bb-menu { min-width: 250px; }
-.bb-device-stage { position: relative; flex: 0 1 42%; min-height: 170px; background: #ebeef0; overflow: hidden; }
+.bb-device-stage { position: relative; flex: 1 1 0; min-height: 170px; background: #ebeef0; overflow: hidden; }
 [color-scheme=dark] .bb-device-stage { background: #4a4f53; }
 /* Embaixo sobra a faixa da legenda, para ela não ficar por cima do equipamento. */
 .bb-device-view { position: absolute; inset: 0 0 44px; }
@@ -519,6 +521,8 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 [color-scheme=dark] .bb-device-state { color: #f2f2f2; }
 .bb-device-hint { position: absolute; max-width: 320px; padding: 7px 12px; background: var(--bb-bg); border: 1px solid var(--bb-line); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bb-device-info { flex: 1 1 270px; min-height: 130px; overflow: auto; padding: 0 var(--side) 20px; line-height: 20px; }
+.bb-device-stage:not([hidden]) + .bb-device-info { flex: 0 0 min(280px, 45%); border-top: 1px solid var(--bb-line); }
+.bb-device-find { margin-left: auto !important; }
 .bb-device-info > p, .bb-device-info > dl { margin: 16px 0 0; }
 .bb-device-supply { display: flex; align-items: center; gap: 16px; margin: 16px 0 0; }
 .bb-device-info h5 { margin: 20px 0 6px; }
@@ -547,7 +551,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 [color-scheme=dark] .bb-device-legend { color: #f2f2f2; }
 .bb-device-legend > span, .bb-device-mark { display: inline-flex; align-items: center; gap: 6px; }
 .bb-device-tip { margin-left: auto; }
-.bb-device-tabs { flex: none; padding: 0 calc(var(--side) - 16px); border-top: 1px solid var(--bb-line); border-bottom: 1px solid var(--bb-line); }
+.bb-device-tabs { flex: none; padding: 0 calc(var(--side) - 16px); border-bottom: 1px solid var(--bb-line); }
 .bb-device-tabs > div { display: flex; flex-wrap: wrap; }
 #bbmap .bb-device-tabs .bb-choice-item { height: 46px; padding: 0 16px; font-size: 13px; border-radius: 0; color: var(--bb-link); }
 #bbmap .bb-device-tabs .bb-choice-item:hover { background: var(--bb-hover); }

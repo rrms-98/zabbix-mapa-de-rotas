@@ -2631,7 +2631,7 @@
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				sums, stage, tabs, info);
+				sums, tabs, stage, info);
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
@@ -2682,7 +2682,16 @@
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
-				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text));
+				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, tab === 'view' ? '‹ Fechar' : '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text),
+				tab !== 'view' && el('button', {type: 'button', class: 'btn-link bb-device-find', onclick: find}, 'Ver no 3D'));
+			// Da lista para o desenho, já na face em que a peça está.
+			const find = () => {
+				tab = 'view';
+				side = BbDevice.slots(MODELS[model]).find(({id}) => id === chosen)?.side || 'front';
+				faces.set(side);
+				draw();
+				view?.ready && view.face(side);
+			};
 
 			const cell = (title, value, note) => el('div', {}, el('span', {class: 'bb-muted'}, title), el('strong', {}, value), note && el('small', {class: 'bb-muted'}, note));
 			const use = ({util}) => util === undefined ? null : el('span', {class: 'bb-device-use'}, el('span', {}, el('i', {style: `width:${Math.min(100, Math.max(1, util))}%;background:${STATES[util >= 80 ? 'high' : 'ok'].color}`})), util.toLocaleString('pt-BR') + '%');
@@ -2766,12 +2775,12 @@
 			};
 			const summary = () => {
 				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), list = alerts();
-				const options = {up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, ...list.length && {alerts: `Alertas (${list.length})`}};
-				if (!options[tab]) tab = up.length || !found.length ? 'up' : 'all';
+				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, ...list.length && {alerts: `Alertas (${list.length})`}};
+				if (!options[tab]) tab = 'view';
 				const focus = tabs.contains(document.activeElement);
 				tabs.replaceChildren(BbUi.choices({kind: 'line', label: 'Informações', value: tab, options, onchange: (value) => { tab = value; pick(null); }}));
 				if (focus) tabs.querySelector('[aria-checked=true]')?.focus({preventScroll: true});
-				return [
+				return tab === 'view' ? [] : [
 					['up', 'all'].includes(tab) && !found.length ? el('p', {class: 'bb-muted'}, 'Nenhuma porta deste modelo nos itens do Zabbix.')
 						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
 						: grid(['Onde', 'Alerta'], list.map(([where, text]) => el('tr', {}, el('td', {}, where), el('td', {}, mark('down', text))))),
@@ -2788,15 +2797,23 @@
 				if (closed || !data) return;
 				const focus = info.contains(document.activeElement), scroll = info.scrollTop;
 				time.textContent = 'Atualizado às ' + data.time;
-				faces.hidden = !model;
-				stage.hidden = sums.hidden = !model;
-				tabs.hidden = !model;
-				if (!model) { info.replaceChildren(...modelForm()); extra.replaceChildren(time); return; }
+				sums.hidden = tabs.hidden = !model;
+				node.classList.toggle('bb-device-full', !!model);
+				if (!model) {
+					faces.hidden = stage.hidden = true;
+					info.hidden = false;
+					info.replaceChildren(...modelForm());
+					extra.replaceChildren(time);
+					return;
+				}
 				const all = units();
 				if (!all.includes(unit)) unit = all[0] ?? 0;
 				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen);
 				// As abas ficam também com uma peça aberta: assim a janela não muda de altura.
 				const page = summary();
+				// A primeira aba é só o desenho; a peça clicada abre uma faixa embaixo dele. Nas outras, a lista usa a janela toda.
+				faces.hidden = stage.hidden = tab !== 'view';
+				info.hidden = tab === 'view' && !slot;
 				const nodes = (!slot ? page : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
 				sums.replaceChildren(...sumUp());
 				info.replaceChildren(...nodes);
@@ -2835,8 +2852,8 @@
 					draw();
 				}).catch(() => {
 					if (view !== mine || closed) return;
-					// Sem placa de vídeo ou sem o arquivo: a lista de baixo continua servindo.
-					state.textContent = 'Não foi possível abrir o 3D neste navegador. Os dados estão abaixo.';
+					// Sem placa de vídeo ou sem o arquivo: as listas continuam servindo.
+					state.textContent = 'Não foi possível abrir o 3D neste navegador. Os dados estão nas outras abas.';
 					legend.hidden = true;
 				});
 			};

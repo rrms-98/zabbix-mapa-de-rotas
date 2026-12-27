@@ -870,7 +870,7 @@
 			this.controls = new OrbitControls(this.camera, canvas);
 			this.controls.target.copy(this.center);
 			this.controls.addEventListener('change', () => this.draw());
-			this.controls.addEventListener('start', () => { cancelAnimationFrame(this.turning); });
+			this.controls.addEventListener('start', () => { cancelAnimationFrame(this.turning); this.wasPosed = this.posed; this.posed = false; });
 			this.resizer = new ResizeObserver(() => this.resize());
 			this.resizer.observe(this.box);
 			this.resize();
@@ -880,7 +880,7 @@
 			canvas.addEventListener('pointerdown', (e) => { from = [e.clientX, e.clientY]; });
 			canvas.addEventListener('pointerup', (e) => {
 				// Girar também termina em "soltar": só conta como clique se o mouse quase não andou.
-				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) this.on.pick(this.at(e));
+				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) { this.posed = this.wasPosed; this.on.pick(this.at(e)); }
 				from = null;
 			});
 			canvas.addEventListener('pointermove', (e) => {
@@ -995,7 +995,7 @@
 			clearTimeout(this.timer);
 			const busy = [...this.slots.values()].filter(({use, lamps}) => use !== undefined && lamps.length);
 			if (this.dead || !busy.length) return;
-			if (document.hidden || !this.moving()) {
+			if (document.hidden || !this.box.clientHeight || !this.moving()) {
 				// Parado, o LED de tráfego fica aceso.
 				const off = busy.flatMap(({lamps}) => lamps).filter(({lamp}) => !lamp.visible);
 				for (const {lamp} of off) lamp.visible = true;
@@ -1049,17 +1049,27 @@
 			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * (this.model.lens ? .8 : .9) / half) * 1.06 / (this.model.fill ?? 1) + this.size.z / 2;
 			this.controls.minDistance = this.size.z / 2 + (this.model.lens ? this.far * .3 : 8);
 			this.controls.maxDistance = this.far * 2;
-			// Ao mudar a janela, mantém o ângulo e a aproximação de antes.
-			if (before) this.camera.position.sub(this.controls.target).multiplyScalar(this.far / before).add(this.controls.target);
+			// Uma volta a cada dois terços da largura: pela altura, que é o padrão, girava rápido demais.
+			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
+			// Ao mudar a janela, enquadra de novo. Se a pessoa já girou, mantém o ângulo e a aproximação dela.
+			if (before && !this.posed) this.camera.position.sub(this.controls.target).multiplyScalar(this.far / before).add(this.controls.target);
+			else this.face(this.side || 'front', false);
 			this.controls.update();
 			this.draw();
 		}
 
+		/* Quadro alto: olha mais de cima, para a tampa ocupar o espaço que sobraria vazio. */
+		tilt() { return Math.max(this.model.tilt ?? 0, Math.min(.34, Math.max(.12, .12 + (1 / this.camera.aspect - .26) * 1.1))); }
+
 		/* Vira para a frente ou para trás, com giro curto. */
 		face(side, smooth = true) {
+			this.side = side;
+			this.posed = true;
+			// Aba escondida: sem tamanho ainda não há distância. resize() chama de novo quando aparecer.
+			if (!this.far) return;
 			cancelAnimationFrame(this.turning);
 			const {T} = this, start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
-			const end = {theta: side === 'back' ? Math.PI : 0, phi: Math.PI / 2 - (this.model.tilt ?? .12), radius: this.far}, from = this.controls.target.clone();
+			const end = {theta: side === 'back' ? Math.PI : 0, phi: Math.PI / 2 - this.tilt(), radius: this.far}, from = this.controls.target.clone();
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				this.controls.target.lerpVectors(from, this.center, k);
