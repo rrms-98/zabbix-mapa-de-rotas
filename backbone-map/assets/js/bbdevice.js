@@ -23,7 +23,7 @@
 				{type: 'X', first: 1, cols: 6, box: [-10.017, -1.318, -1.21, 1.39, 9.05]},
 				{type: 'X', first: 13, cols: 6, box: [-.312, 8.387, -1.21, 1.39, 9.05]},
 				{type: 'Y', first: 1, cols: 2, box: [9.458, 12.456, -1.292, 1.329, 9.05]},
-				{type: 'C', first: 1, cols: 2, box: [13.49, 17.455, -1.247, 1.364, 9.05]}
+				{type: 'C', first: 1, cols: 2, dark: true, box: [13.49, 17.455, -1.247, 1.364, 9.05]}
 			],
 			parts: [
 				{type: 'M', n: 1, box: [17.95, 19.5, -1.2, -.05, 9.02]},
@@ -91,7 +91,7 @@
 		'DM4370': {
 			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, make: true, tint: .6,
 			// Pequeno: com a lente comum a câmera ficaria perto demais e deformaria. E não enche o quadro, para não parecer do tamanho dos de 44 cm.
-			lens: 4, tilt: .15, fill: .76,
+			lens: 4, tilt: .15, fill: .76, arrows: [-.45, -.15, .15, .45],
 			blocks: [
 				{type: 'G', first: 1, cols: 2, fill: .747, shape: 'rj45', box: [-3.3, .04, -1.41, 1.11, 21.38]},
 				...[['G', 5, 1.09], ['G', 7, 3], ['T', 1, 4.9], ['T', 3, 6.8]].map(([type, first, x]) => ({type, first, cols: 1, fill: .69, box: [x - .81, x + .81, -1.42, 1.12, 21.46]}))
@@ -110,8 +110,8 @@
 				{type: 'N', first: 13, cols: 6, oddTop: true, fill: .9, shape: 'rj45', box: [-12.52, -3.81, -1.55, 1.11, 12.88]},
 				{type: 'N', first: 25, cols: 6, oddTop: true, fill: .9, shape: 'rj45', box: [-3.45, 5.27, -1.55, 1.11, 12.88]},
 				{type: 'N', first: 37, cols: 6, oddTop: true, fill: .9, shape: 'rj45', box: [5.58, 14.34, -1.55, 1.11, 12.88]},
-				{type: 'N', first: 49, cols: 1, oddTop: true, fill: .9, box: [15, 16.6, -1.55, 1.11, 12.88]},
-				{type: 'N', first: 51, cols: 1, oddTop: true, fill: .9, box: [17, 18.6, -1.55, 1.11, 12.88]}
+				{type: 'N', first: 49, cols: 1, oddTop: true, fill: .9, dark: true, box: [15, 16.6, -1.55, 1.11, 12.88]},
+				{type: 'N', first: 51, cols: 1, oddTop: true, fill: .9, dark: true, box: [17, 18.6, -1.55, 1.11, 12.88]}
 			],
 			parts: [{type: 'power', n: 1, side: 'back', box: [-20.5, -16.5, -1.6, 1.6, -12.88]}]
 		}
@@ -134,11 +134,11 @@
 
 	/* Peças do modelo, uma por porta, fonte ou ventilador. */
 	const slots = (model) => [
-		...model.blocks.flatMap(({type, first, cols, oddTop = false, fill = .64, shape, box: [x0, x1, y0, y1, z]}) => {
+		...model.blocks.flatMap(({type, first, cols, oddTop = false, fill = .64, shape, dark, box: [x0, x1, y0, y1, z]}) => {
 			const w = (x1 - x0) / cols, h = (y1 - y0) / 2 * fill;
 			return Array.from({length: cols * 2}, (none, i) => {
 				const x = x0 + w * Math.floor(i / 2), top = !!(i % 2) !== oddTop;
-				return {id: type + (first + i), type, n: first + i, shape, side: 'front', box: [x + w * .07, x + w * .93, top ? y1 - .06 - h : y0 + .06, top ? y1 - .06 : y0 + .06 + h, z]};
+				return {id: type + (first + i), type, n: first + i, shape, dark, top, mid: (y0 + y1) / 2, side: 'front', box: [x + w * .07, x + w * .93, top ? y1 - .06 - h : y0 + .06, top ? y1 - .06 : y0 + .06 + h, z]};
 			});
 		}),
 		...model.parts.map((part) => ({side: 'front', ...part, id: part.type + part.n}))
@@ -611,7 +611,7 @@
 				sheet(front, path(T.Shape, [[x - .78, y - .55], [x + .78, y - .55], [x + .78, y + .55], [x - .78, y + .55]]), [path(T.Path, jack(x, y, up))], .3, plastic, .1, 0);
 				put(front, new T.BoxGeometry(1.24, 1.02, 1.5), hollow, x, y, -.85);
 				for (let i = 0; i < 8; i++) { const wire = block(front, gold, x - .41 + i * .11, x - .37 + i * .11, y - .02, y + .02, -.62, .02); wire.position.y = y - k * .27; wire.rotation.x = k * .42; }
-				for (const [side, color] of [[-1, '#d8b13a'], [1, '#48b565']]) block(front, std(color, .25, 0, {emissive: color, emissiveIntensity: .12}), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
+				for (const [side, color] of [[-1, '#54471f'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
 			}
 		}
 		for (const x of cages) {
@@ -735,6 +735,21 @@
 
 	const COLORS = {ok: '#1fc95a', high: '#f0b000', down: '#e02f2f', select: '#1a8cff'};
 
+	/* LEDs de uma porta: [x, y, forma, função]. Nas ópticas são as setas entre a porta de cima e a de baixo:
+	   ▲ é da de cima e ▼ é da de baixo. Nas de 25G, 40G e 100G há uma seta só por porta. "dark": porta sem LED no desenho. */
+	const lampsOf = ({type, shape, dark, top, mid, box: [x0, x1, y0, y1]}, {arrows = [-.43, -.16, .19, .47]}) => {
+		const x = (x0 + x1) / 2, form = top ? 'up' : 'low';
+		if (dark || !isPort(type) || type === 'M') return [];
+		if (shape === 'rj45') {
+			const y = top ? y1 - .08 : y0 + .08, side = (x1 - x0) / 2 - .1;
+			return [[x - side, y, 'lamp', 'traffic'], [x + side, y, 'lamp', 'link']];
+		}
+		if (type === 'Y') return [[x + (top ? .47 : -.46), mid, form, 'both']];
+		if (type === 'Q' || type === 'C') return [[x + (top ? -.72 : .72), mid, form, 'both']];
+		const [link, traffic] = top ? [arrows[1], arrows[3]] : [arrows[0], arrows[2]];
+		return [[x + link, mid, form, 'link'], [x + traffic, mid, form, 'traffic']];
+	};
+
 	class View {
 		constructor(box, model, name, {lib, models}, on) {
 			Object.assign(this, {box, model, name, lib, models, on, dead: false, slots: new Map()});
@@ -811,12 +826,46 @@
 			frame.visible = false;
 			mesh.add(frame);
 			this.scene.add(mesh);
-			this.slots.set(slot.id, {...slot, mesh, frame});
+			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot)});
 		}
 
-		/* states: peça => ok, high, down ou nada. */
-		paint(states, selected) {
-			for (const [id, {type, mesh}] of this.slots) {
+		/* LEDs apagados: acendem em paint() e blink(). */
+		addLamps(slot) {
+			const {T} = this, kit = this.kit ??= this.lampKit();
+			return lampsOf(slot, this.model).map(([x, y, form, job]) => {
+				const lamp = new T.Group(), color = slot.shape === 'rj45' && job === 'traffic' ? 'yellow' : 'green';
+				const glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
+				glow.position.z = .01;
+				lamp.add(new T.Mesh(kit[form], kit[color]), glow);
+				lamp.position.set(x, y, slot.box[4] + .04);
+				lamp.visible = false;
+				this.scene.add(lamp);
+				return {lamp, job};
+			});
+		}
+
+		lampKit() {
+			const {T} = this, shape = (points) => new T.ShapeGeometry(new T.Shape(points.map(([x, y]) => new T.Vector2(x, y))));
+			const canvas = document.createElement('canvas'), c = canvas.getContext('2d'), fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+			canvas.width = canvas.height = 64;
+			fade.addColorStop(0, 'rgba(255, 255, 255, .75)');
+			fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+			c.fillStyle = fade;
+			c.fillRect(0, 0, 64, 64);
+			const map = new T.CanvasTexture(canvas), light = (color) => new T.MeshBasicMaterial({color, toneMapped: false}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false});
+			return {
+				up: shape([[-.11, -.12], [.11, -.12], [0, .12]]), low: shape([[-.11, .12], [0, -.12], [.11, .12]]), lamp: shape([[-.11, -.085], [.11, -.085], [.11, .085], [-.11, .085]]),
+				halo: new T.PlaneGeometry(.56, .56), green: light('#35ff72'), greenGlow: glow('#18e05a'), yellow: light('#ffd23c'), yellowGlow: glow('#ffb400')
+			};
+		}
+
+		/* states: peça => ok, high, down ou nada. traffic: porta => uso de 0 a 100, só das que têm tráfego. */
+		paint(states, selected, traffic = new Map()) {
+			for (const [id, slot] of this.slots) {
+				const {type, mesh} = slot;
+				slot.up = ['ok', 'high'].includes(states.get(id));
+				slot.use = slot.up ? traffic.get(id) : undefined;
+				for (const {lamp, job} of slot.lamps) lamp.visible = slot.up && (job !== 'traffic' || (slot.use !== undefined && (!this.moving() || !!slot.lit)));
 				const color = COLORS[states.get(id)];
 				if (color) mesh.material.color.set(color);
 				// Fonte e ventilador normais ficam como são: só ganham cor quando há problema.
@@ -824,6 +873,38 @@
 			}
 			this.selected = selected;
 			this.outline();
+			this.blink();
+		}
+
+		moving() { return this.on.blink?.() ?? true; }
+
+		/* Pisca os LEDs das portas com tráfego, cada uma no seu tempo e mais rápido quanto maior o uso. Só redesenha quando algum muda. */
+		blink() {
+			clearTimeout(this.timer);
+			const busy = [...this.slots.values()].filter(({use, lamps}) => use !== undefined && lamps.length);
+			if (this.dead || !busy.length) return;
+			if (document.hidden || !this.moving()) {
+				// Parado, o LED de tráfego fica aceso.
+				const off = busy.flatMap(({lamps}) => lamps).filter(({lamp}) => !lamp.visible);
+				for (const {lamp} of off) lamp.visible = true;
+				if (off.length) this.draw();
+				this.timer = setTimeout(() => this.blink(), 1000);
+				return;
+			}
+			const now = performance.now();
+			let changed = false;
+			for (const slot of busy) {
+				if (now < (slot.next ?? 0)) continue;
+				slot.lit = !slot.lit;
+				const rest = 90 + 800 * (1 - Math.min(1, slot.use / 100)) ** 6;
+				// "both" é LED único: fica aceso e dá apagadas curtas.
+				const single = slot.lamps[0].job === 'both', long = single ? slot.lit : !slot.lit;
+				slot.next = now + (long ? rest : 90) * (.6 + Math.random() * .8);
+				for (const {lamp, job} of slot.lamps) if (job !== 'link') lamp.visible = slot.lit;
+				changed = true;
+			}
+			if (changed) this.draw();
+			this.timer = setTimeout(() => this.blink(), 80);
 		}
 
 		/* Contorno na peça escolhida e na que está sob o mouse. */
@@ -905,6 +986,7 @@
 
 		close() {
 			this.dead = true;
+			clearTimeout(this.timer);
 			cancelAnimationFrame(this.turning);
 			this.resizer?.disconnect();
 			this.controls?.dispose();

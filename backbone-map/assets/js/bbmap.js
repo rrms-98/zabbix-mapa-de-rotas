@@ -2676,6 +2676,8 @@
 				}
 				return all;
 			};
+			// Uso das portas que têm tráfego agora, para os LEDs. Sem a velocidade não há uso: conta como pouco.
+			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
 			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), this.problems(item.problems))));
@@ -2786,7 +2788,7 @@
 				select.addEventListener('change', () => setModel(select.value, true));
 				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
 					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
-				view?.ready && view.paint(states(), chosen);
+				view?.ready && view.paint(states(), chosen, traffic());
 			};
 			const pick = (id) => { chosen = id; info.scrollTop = 0; draw(); };
 
@@ -2796,7 +2798,7 @@
 				if (!model) return;
 				state.hidden = legend.hidden = false;
 				state.textContent = 'Carregando o 3D…';
-				const mine = view = new BbDevice.View(box, MODELS[model], model, this.config.device, {pick, hover: (id, e) => {
+				const mine = view = new BbDevice.View(box, MODELS[model], model, this.config.device, {pick, blink: () => this.anim.enabled, hover: (id, e) => {
 					const slot = id && BbDevice.slots(MODELS[model]).find((one) => one.id === id), port = slot && data ? ports().get(id) : null;
 					hint.hidden = !slot;
 					if (!slot) return;
