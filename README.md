@@ -22,7 +22,9 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Exporta KMZ e faz backup:** o backup leva tudo, inclusive os vínculos, e pode ser restaurado em outro Zabbix.
 - **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
-- **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
+- **Nove mapas de fundo:** ruas, ruas suave, cinza claro, claro, azul noite, escuro, satélite, satélite com nomes e relevo.
+- **Lista em abas:** enlaces, serviços e enlaces protegidos, cada item com estado, tráfego e uso. O que está caído ou em alerta sobe para o topo, a busca olha as três abas de uma vez e as rotas podem ser recolhidas.
+- **Configurações num painel só:** mapa de fundo, animação, sons e tour, cada um na sua aba. O que vale só para o seu navegador muda na hora; o que vale para todos pede para salvar.
 - **Contorno nas rotas:** escuro nos mapas claros e branco nos escuros e no satélite, para o traçado não sumir no fundo.
 - **Tela cheia** para NOC, com painel de rotas que recolhe.
 

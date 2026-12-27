@@ -81,14 +81,37 @@
 		play: '<path d="M7 4.5v11l8-5.5z"/>',
 		adjust: '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>',
 		stop: '<path d="M5 5l10 10M15 5 5 15"/>',
+		settings: '<circle cx="10" cy="10" r="2.6"/><path d="M10 2.200v2.300M10 15.500v2.300M2.200 10h2.300M15.500 10h2.300M4.500 4.500l1.600 1.600M13.900 13.900l1.600 1.600M15.500 4.500l-1.600 1.600M6.100 13.900l-1.600 1.600"/><circle cx="10" cy="10" r="5.6"/>',
+		map: '<path d="M2.500 5.200 7.500 3l5 2.200 5-2.200v11.800l-5 2.200-5-2.200-5 2.200zM7.500 3v11.800M12.500 5.200V17"/>',
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		services: '<path d="M3 14C5 4 15 4 17 14" stroke-dasharray="3 2.6"/><circle cx="3" cy="15.5" r="1.6"/><circle cx="17" cy="15.5" r="1.6"/>',
 		traffic: '<path d="M6 4v12M2.8 12.8 6 16l3.200-3.200M14 16V4M10.800 7.200 14 4l3.200 3.200"/>',
+		eye: '<path d="M2 10s3-5.500 8-5.500S18 10 18 10s-3 5.500-8 5.500S2 10 2 10z"/><circle cx="10" cy="10" r="2.4"/>',
+		hidden: '<path d="M3.500 7.500C2.500 8.800 2 10 2 10s3 5.500 8 5.500c1.200 0 2.300-.3 3.200-.8M7.500 4.800A8 8 0 0 1 10 4.500c5 0 8 5.500 8 5.500s-.8 1.500-2.300 3M3.500 3.500l13 13"/>',
+		more: '<path d="M4.500 10h.01M10 10h.01M15.500 10h.01" stroke-width="2.600"/>',
+		open: '<path d="M7.500 5l5 5-5 5"/>',
+		close: '<path d="M5 7.500l5 5 5-5"/>',
+		plus: '<path d="M10 4v12M4 10h12"/>',
+		shield: '<path d="M10 2.500 16 5v4.500c0 4-2.600 6.700-6 8-3.400-1.300-6-4-6-8V5z"/>',
 		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
 	};
 	const icon = (name) => {
 		const node = el('span', {class: 'bb-svg', 'aria-hidden': 'true'});
 		node.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+		return node;
+	};
+	/* Miniatura de cada mapa de fundo: terra, água, mata, estrada e estrada menor. Desenhada aqui, sem baixar nada. */
+	const THUMBS = {
+		streets: ['#f2efe9', '#aad3df', '#add19e', '#e892a2', '#ffffff'], soft: ['#f8f4f0', '#a0c8f0', '#d8e8c8', '#ffcc88', '#ffffff'], clean: ['#f2f3f0', '#c2c8ca', '#e6e9e5', '#ffffff', '#ffffff'],
+		night: ['#45516e', '#38435c', '#4b5878', '#7c89ae', '#56638a'], light: ['#f2f2f2', '#c9c9c9', '#dedede', '#9a9a9a', '#ffffff'], dark: ['#1b1a18', '#22333c', '#25301f', '#6d4a50', '#3a3835'],
+		satellite: ['#55613a', '#1f3b3a', '#34452a', '#8a7f5c', '#6b6c48'], hybrid: ['#55613a', '#1f3b3a', '#34452a', '#e9896a', '#e8d9a0'], topo: ['#efd9a7', '#7fb2e0', '#c3d69b', '#e0a030', '#c9a26b']
+	};
+	const baseThumb = (name) => {
+		const [land, water, green, road, minor] = THUMBS[name], node = el('span', {class: 'bb-thumb', 'aria-hidden': 'true'});
+		const line = 'M8 48C30 44 34 22 58 22S84 12 98 8';
+		node.innerHTML = `<svg viewBox="0 0 104 56" preserveAspectRatio="xMidYMid slice" fill="none"><rect width="104" height="56" fill="${land}"/><path d="M62 56c2-14 18-10 22-20s10-8 20-10v30z" fill="${water}"/><path d="M0 0h30c4 10-8 12-10 20S6 28 0 26z" fill="${green}"/>`
+			+ `<path d="M0 36 104 18M40 0l14 56M78 0l-6 56" stroke="${minor}" stroke-width="1.500"/><path d="M0 14C30 18 60 40 104 44" stroke="${road}" stroke-width="2.500"/>`
+			+ `<path d="${line}" stroke="${BASES[name].dark ? '#ffffff' : '#14202b'}" stroke-width="5.500"/><path d="${line}" stroke="${STATES.ok.color}" stroke-width="3.500"/></svg>`;
 		return node;
 	};
 	const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -269,7 +292,9 @@
 			this.mode = 'view'; // view | draw | form | multi | import
 			this.multi = new Set();
 			this.open = new Set();
-			this.folded = new Set(); // seções recolhidas da lista: services, lag, routes
+			this.folded = new Set(); // o que está recolhido na lista: routes (todas as rotas) e os tipos de serviço
+			this.list = 'routes'; // aba da lista: routes, services, lag
+			try { this.list = ['services', 'lag'].find((name) => name === localStorage.getItem('bbmap.list')) || 'routes'; } catch (e) { /* sem armazenamento local */ }
 			try { this.folded = new Set(JSON.parse(localStorage.getItem('bbmap.folded')) || []); } catch (e) { /* sem armazenamento local */ }
 			this.search = '';
 			this.groups = [];
@@ -298,15 +323,15 @@
 					tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
 					tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
 					tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
-					tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti()),
-					tool('motion', 'Animação', 'Animação geral das rotas', () => this.animationForm()),
-					tool('sound', 'Sons', 'Sons 8-bit de queda e volta', () => this.soundForm())
+					tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti())
 				],
 				tool('report', 'Relatórios', 'Quedas, disponibilidade e potência das rotas', () => this.reportForm()),
 				tool('fault', 'Rompimento', 'Achar no mapa a distância medida no OTDR', () => this.faultForm()),
 				tool('export', edit ? 'Exportar' : 'Exportar KMZ', edit ? 'Baixar KMZ, fazer backup e restaurar' : 'Baixar as rotas para o Google Earth', () => this.exportForm()),
+				tool('settings', 'Configurações', 'Mapa de fundo, animação, sons e tour', () => this.settingsForm()),
 				edit && this.fileInput
 			);
+			this.toolNodes.settings.classList.add('bb-tool-wide');
 			this.tree = el('div', {class: 'bb-tree'});
 			this.summary = el('div', {class: 'bb-summary'});
 			this.side = el('div', {class: 'bb-side', id: 'bb-side'},
@@ -319,6 +344,7 @@
 					this.search = e.target.value.trim().toLowerCase();
 					this.renderTree();
 				}})),
+				this.lists = el('div', {class: 'bb-lists'}),
 				this.tree
 			);
 			this.canvas = el('div', {class: 'bb-map'});
@@ -340,22 +366,17 @@
 			document.addEventListener('pointerdown', (e) => keys.contains(e.target) || keysButton.contains(e.target) || showKeys(false), true);
 			this.legend = el('div', {class: 'bb-legend'},
 				keysButton, keys,
-				el('div', {class: 'bb-base'}, el('span', {}, 'Mapa'), BbUi.menu(this.baseSelect = el('select', {onchange: () => this.setBase(this.baseSelect.value)},
-					Object.entries(BASES).map(([value, {label, back}]) => el('option', {value, 'data-swatch': back}, label))), {label: 'Mapa de fundo'})),
 				el('div', {class: 'bb-toggles'},
 					this.muteButton = el('button', {type: 'button', class: 'bb-toggle bb-mute', title: 'Silenciar alarme', 'aria-label': 'Silenciar alarme', onclick: () => this.silence()},
 						icon('mute'), el('span', {}, 'Silenciar')),
-					this.tourToggle = toggle('tour', 'Tour', () => this.tour.on ? this.setTour(false) : this.guard(() => this.tourForm()) && this.tourForm()),
-					this.animToggle = toggle('motion', 'Animação', () => this.setMotion(!this.anim.enabled)),
-					this.focusToggle = toggle('focus', 'Zoom na queda', () => this.setFocus(!this.focusOn)),
+					this.tourToggle = toggle('tour', 'Tour', () => this.tour.on ? this.setTour(false) : this.openSettings('tour')),
 					this.servicesToggle = toggle('services', 'Serviços', () => this.showServices((shown) => { shown.on = !shown.on; })),
 					this.trafficToggle = toggle('traffic', 'Tráfego', () => this.setTraffic(!this.trafficOn)),
-					this.lanesToggle = toggle('lanes', 'Separar rotas', () => this.setLanes(!this.lanesOn)),
-					this.soundLink = toggle('sound', 'Som', () => this.guard(() => this.soundForm()) && this.soundForm())),
+					this.soundLink = toggle('sound', 'Som', () => this.openSettings('sound')),
+					toggle('settings', 'Configurações', () => this.openSettings())),
 				this.info
 			);
-			for (const node of [this.tourToggle, this.lanesToggle]) node.classList.add('bb-extra');
-			for (const node of [this.animToggle, this.focusToggle]) node.classList.add('bb-extra2');
+			this.tourToggle.classList.add('bb-extra');
 			this.alarm = el('div', {class: 'bb-alarm', hidden: true, role: 'alert'});
 			this.openSide = el('button', {type: 'button', title: 'Mostrar painel de rotas', 'aria-label': 'Mostrar painel de rotas', 'aria-controls': 'bb-side',
 				onclick: () => { this.toggleSide(true); this.closeSide.focus(); }}, icon('panel'));
@@ -454,6 +475,7 @@
 			node.title = text;
 			node.setAttribute('aria-label', text);
 			if (press) node.setAttribute('aria-pressed', String(on));
+			this.settings?.sync();
 		}
 
 		get mode() { return this.currentMode; }
@@ -610,7 +632,7 @@
 
 		setLanes(on, save = true) {
 			this.lanesOn = on;
-			this.setToggle(this.lanesToggle, on, `Separar rotas que passam pelo mesmo lugar: ${on ? 'ligado' : 'desligado'} (só neste navegador)`);
+			this.settings?.sync();
 			if (save) try { localStorage.setItem('bbmap.lanes', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			this.applyLanes();
 		}
@@ -661,7 +683,8 @@
 			this.baseTurn = {};
 			if (BASES[name].vector) this.drawVector(name, this.baseTurn);
 			else this.drawTiles(name);
-			this.baseSelect.value = name;
+			this.base = name;
+			this.settings?.sync();
 			if (save) try { localStorage.setItem('bbmap.base', name); } catch (e) { /* sem armazenamento local */ }
 		}
 
@@ -750,7 +773,7 @@
 
 		setFocus(on, save = true) {
 			this.focusOn = on;
-			this.setToggle(this.focusToggle, on, `Zoom na queda: ${on ? 'ligado' : 'desligado'} (só neste navegador)`);
+			this.settings?.sync();
 			if (save) try { localStorage.setItem('bbmap.focus', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			if (on) this.focus.dismissed.clear();
 			this.touched = 0;
@@ -957,7 +980,7 @@
 				nodes.pause = act('pause', 'Pausar', () => { tour.hold = tour.state === 'run'; });
 				this.tourBar.append(el('div', {class: 'bb-tour-text'}, nodes.name, nodes.note),
 					el('div', {class: 'bb-tour-buttons'}, act('prev', 'Enlace anterior', go(-1)), nodes.pause, act('next', 'Próximo enlace', go(1)),
-						act('adjust', 'Ajustar o tour', () => this.tourForm()), act('stop', 'Parar o tour', () => this.setTour(false))),
+						act('adjust', 'Ajustar o tour', () => this.openSettings('tour')), act('stop', 'Parar o tour', () => this.setTour(false))),
 					el('div', {class: 'bb-tour-time'}, nodes.fill));
 			}
 			const {name, note, fill, pause} = this.tourNodes, running = tour.state === 'run';
@@ -975,41 +998,169 @@
 			}
 		}
 
-		tourForm() {
+		/* ----- configurações ----- */
+
+		/* Abre numa aba. Se o painel já estiver aberto, só troca de aba, sem perder o que foi mudado. */
+		openSettings(tab) {
+			if (this.settings) { if (tab) this.settings.show(tab); return; }
+			const go = () => this.settingsForm(tab);
+			if (this.guard(go)) go();
+		}
+
+		/* Tudo num painel só. O que é deste navegador vale na hora; o que é de todos espera o "Salvar". */
+		settingsForm(tab = this.settingsTab || 'map') {
 			this.select(null);
-			const {tour} = this;
-			const say = (s) => s < 60 ? `${s} segundos` : `${Math.floor(s / 60)} min` + (s % 60 ? ` ${s % 60} s` : '');
-			const time = el('input', {type: 'range', min: 5, max: 120, step: 5, 'aria-label': 'Tempo em cada enlace'});
-			time.value = tour.seconds;
-			const overview = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: tour.overview});
-			const shown = el('b'), total = el('p', {class: 'bb-muted'});
-			const draw = () => {
-				const n = this.tourRoutes().length, stops = n + (overview.checked && n > 1 ? 1 : 0);
-				shown.textContent = say(+time.value);
-				time.setAttribute('aria-valuetext', shown.textContent);
-				total.textContent = n ? `${plural(n, 'enlace', 'enlaces')} · a volta completa leva ${say(stops * time.value)}` : 'Nenhuma rota com porta vinculada nas camadas marcadas.';
+			const edit = this.config.can_edit, same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+			let animation = this.animation, sound = this.soundConfig;
+			const draft = {...sound};
+			this.animation = {...animation};
+			const changed = () => !same(this.animation, animation) || !same(draft, sound);
+			const apply = () => { for (const id of this.shapes.keys()) this.style(id); this.syncAnimation(); };
+
+			const synced = [];
+			const own = () => el('h5', {}, 'Neste navegador'), everyone = () => el('h5', {}, 'Para todos os usuários');
+			const toggle = (label, hint, get, set) => {
+				const input = el('input', {type: 'checkbox', class: 'bb-check bb-switch', onchange: () => set(input.checked)});
+				synced.push(() => { input.checked = get(); });
+				return el('label', {class: 'bb-setting'}, el('span', {}, el('b', {}, label), hint && el('small', {class: 'bb-muted'}, hint)), input);
 			};
-			time.addEventListener('input', draw);
-			overview.addEventListener('change', draw);
-			draw();
-			const values = () => JSON.stringify([time.value, overview.checked]), before = values();
-			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
-			this.enter('form', null, close, () => values() !== before);
-			this.showPanel('Tour pelos enlaces', [
-				el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
-				el('h5', {}, 'Neste navegador'),
-				el('div', {class: 'bb-field'}, el('span', {class: 'bb-tour-label'}, 'Tempo em cada enlace', shown), time),
-				el('label', {class: 'bb-inline'}, overview, 'Mostrar todos no fim da volta'),
-				total,
-				el('div', {class: 'bb-actions'}, button(tour.on ? 'Salvar' : 'Iniciar tour', () => {
-					tour.seconds = +time.value;
-					tour.overview = overview.checked;
-					tour.left = Math.min(tour.left, tour.seconds * 1000);
-					close();
-					this.touched = 0;
-					if (tour.on) this.saveTour(); else this.setTour(true);
-				}, ''), button('Cancelar', close))
-			], close);
+			const locked = (text) => el('p', {class: 'bb-muted'}, text);
+
+			const tabs = {
+				map: () => {
+					const base = BbUi.choices({kind: 'cards', label: 'Mapa de fundo', value: this.base, onchange: (value) => this.setBase(value),
+						options: Object.fromEntries(Object.entries(BASES).map(([value, {label}]) => [value, {label, node: baseThumb(value)}]))});
+					base.classList.add('bb-bases');
+					synced.push(() => base.set(this.base));
+					return [
+						own(), base,
+						this.services.length > 0 && toggle('Serviços', 'Arcos de L2VC, VPLS, L3VPN e transportes', () => this.shown.on, (on) => this.showServices((shown) => { shown.on = on; })),
+						toggle('Tráfego', 'Escreve em cada rota quanto está passando', () => this.trafficOn, (on) => this.setTraffic(on)),
+						toggle('Separar rotas', 'Lado a lado quando passam pelo mesmo lugar', () => this.lanesOn, (on) => this.setLanes(on)),
+						toggle('Zoom na queda', 'Aproxima da rota que caiu', () => this.focusOn, (on) => this.setFocus(on))
+					];
+				},
+				motion: () => {
+					const unlinked = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.animation.unlinked, onchange: () => { this.animation.unlinked = unlinked.checked; change(); }});
+					return [
+						own(), toggle('Animar as rotas', 'Desligue se o computador ficar lento', () => this.anim.enabled, (on) => this.setMotion(on)),
+						everyone(),
+						...(edit ? [this.animationFields(this.animation, change),
+							el('label', {class: 'bb-setting'}, el('span', {}, el('b', {}, 'Rotas sem porta vinculada'), el('small', {class: 'bb-muted'}, 'Animar também essas rotas')), unlinked)]
+							: [locked('Os efeitos são escolhidos por quem pode editar o mapa.')])
+					];
+				},
+				sound: () => {
+					const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), 'aria-label': 'Volume'});
+					const listen = (name) => this.sound.preview(name, volume.value / 100);
+					volume.addEventListener('change', () => { this.sound.save(this.sound.on, volume.value / 100); listen('blip'); });
+					const choice = (event, label) => {
+						const select = el('select', {}, el('option', {value: 'none'}, 'Sem som'),
+							Object.entries(RouteSound.SOUNDS).map(([value, one]) => el('option', {value, selected: value === draft[event]}, one.label)));
+						select.addEventListener('change', () => { draft[event] = select.value; change(); listen(select.value); });
+						return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, BbUi.menu(select, {label, play: listen}), button('▶ Ouvir', () => listen(select.value))));
+					};
+					const repeat = el('select', {}, Object.entries({0: 'Não repetir', 30: 'A cada 30 segundos', 60: 'A cada 1 minuto', 300: 'A cada 5 minutos'})
+						.map(([value, label]) => el('option', {value, selected: +value === draft.repeat}, label)));
+					repeat.addEventListener('change', () => { draft.repeat = +repeat.value; change(); });
+					return [
+						own(), toggle('Tocar sons', 'Avisa quando uma rota cai ou volta', () => this.sound.on, (on) => { this.sound.save(on, volume.value / 100); this.drawSound(); }),
+						this.field('Volume', volume),
+						everyone(),
+						...(edit ? [
+							choice('down', 'Rota caiu'),
+							this.field('Repetir enquanto estiver caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
+							choice('lag', 'Entrega protegida fora do ar (todos os caminhos)'),
+							choice('back', 'Rota voltou'),
+							choice('high', 'Uso alto ou alerta')
+						] : [locked('Os sons são escolhidos por quem pode editar o mapa.')])
+					];
+				},
+				tour: () => {
+					const {tour} = this, say = (s) => s < 60 ? `${s} segundos` : `${Math.floor(s / 60)} min` + (s % 60 ? ` ${s % 60} s` : '');
+					const time = el('input', {type: 'range', min: 5, max: 120, step: 5, 'aria-label': 'Tempo em cada enlace'});
+					time.value = tour.seconds;
+					const shown = el('b'), total = el('p', {class: 'bb-muted'}), n = this.tourRoutes().length;
+					const draw = () => {
+						shown.textContent = say(+time.value);
+						time.setAttribute('aria-valuetext', shown.textContent);
+						total.textContent = n ? `${plural(n, 'enlace', 'enlaces')} · a volta completa leva ${say((n + (tour.overview && n > 1 ? 1 : 0)) * time.value)}` : 'Nenhuma rota com porta vinculada nas camadas marcadas.';
+					};
+					time.addEventListener('input', draw);
+					time.addEventListener('change', () => { tour.seconds = +time.value; tour.left = Math.min(tour.left, tour.seconds * 1000); this.saveTour(); });
+					draw();
+					const start = button(tour.on ? 'Parar tour' : 'Iniciar tour', () => {
+						if (tour.on) { this.setTour(false); this.settings.show('tour'); return; }
+						const go = () => this.setTour(true);
+						if (this.guard(go)) go();
+					}, '');
+					start.disabled = !n;
+					return [
+						own(), el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
+						el('div', {class: 'bb-field'}, el('span', {class: 'bb-tour-label'}, 'Tempo em cada enlace', shown), time),
+						toggle('Mostrar todos no fim', 'O mapa inteiro aparece no fim de cada volta', () => tour.overview, (on) => { tour.overview = on; this.saveTour(); draw(); }),
+						total, start
+					];
+				}
+			};
+
+			const close = () => {
+				this.settings = null;
+				if (!same(this.animation, animation)) { this.animation = animation; apply(); }
+				this.mode = 'view';
+				this.panel.hidden = true;
+				this.panel.replaceChildren();
+			};
+			const save = button('Salvar para todos', () => {
+				const {leave} = this;
+				save.disabled = cancel.disabled = true;
+				return this.saving(async () => {
+					// Um de cada vez: se o segundo falhar, o primeiro já está salvo e não volta atrás.
+					const next = {animation: clone(this.animation), sound: {...draft}};
+					if (!same(next.animation, animation)) { await this.edit('save_animation', {animation: next.animation}); animation = next.animation; }
+					if (!same(next.sound, sound)) { await this.edit('save_sound', {sound: next.sound}); this.soundConfig = sound = next.sound; }
+					// Fechado no meio da gravação: vale o que foi gravado.
+					if (this.settings === self) this.leave = leave;
+					else { this.animation = animation; apply(); }
+					this.drawSound();
+					this.message('Salvo.');
+				}).finally(footer);
+			}, '');
+			const cancel = button('Descartar', () => {
+				this.animation = {...animation};
+				Object.assign(draft, sound);
+				apply();
+				self.show(tab);
+			});
+			const actions = el('div', {class: 'bb-actions'}, save, cancel);
+			const footer = () => {
+				const dirty = changed();
+				actions.hidden = !edit || !dirty && !['motion', 'sound'].includes(tab);
+				save.disabled = cancel.disabled = !dirty;
+			};
+			const change = () => { apply(); footer(); };
+			const body = el('div', {class: 'bb-settings-body'});
+			const head = (name, label) => ({label, node: icon(name)});
+			const bar = BbUi.choices({kind: 'tabs', label: 'Configurações', value: tab, onchange: (value) => self.show(value),
+				options: {map: head('map', 'Mapa'), motion: head('motion', 'Animação'), sound: head('sound', 'Sons'), tour: head('tour', 'Tour')}});
+			const self = {
+				sync: () => { for (const one of synced) one(); },
+				show: (value) => {
+					BbUi.closeMenu();
+					this.settingsTab = tab = value;
+					bar.set(value);
+					synced.length = 0;
+					body.replaceChildren(...tabs[value]().filter(Boolean));
+					self.sync();
+					footer();
+					this.panel.scrollTop = 0;
+				}
+			};
+			this.enter('form', 'settings', close, changed);
+			this.settings = self;
+			this.showPanel('Configurações', [bar, body, actions], close);
+			this.panel.classList.add('bb-settings');
+			self.show(tab);
 		}
 
 		/* ----- som ----- */
@@ -1078,52 +1229,11 @@
 			this.muteButton.hidden = !this.repeating;
 		}
 
-		soundForm() {
-			this.select(null);
-			const cfg = {...this.soundConfig};
-			const on = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.sound.on});
-			const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), onchange: () => listen('blip')});
-			const listen = (name) => this.sound.preview(name, volume.value / 100);
-			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); this.drawSound(); };
-			const before = JSON.stringify([cfg, on.checked, volume.value]);
-			this.enter('form', 'sound', close, () => JSON.stringify([cfg, on.checked, volume.value]) !== before);
-			const choice = (event, label) => {
-				const select = el('select', {}, el('option', {value: 'none'}, 'Sem som'),
-					Object.entries(RouteSound.SOUNDS).map(([value, sound]) => el('option', {value, selected: value === cfg[event]}, sound.label)));
-				select.addEventListener('change', () => { cfg[event] = select.value; listen(select.value); });
-				return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, BbUi.menu(select, {label, play: listen}), button('▶ Ouvir', () => listen(select.value))));
-			};
-			const repeat = el('select', {}, Object.entries({0: 'Não repetir', 30: 'A cada 30 segundos', 60: 'A cada 1 minuto', 300: 'A cada 5 minutos'})
-				.map(([value, label]) => el('option', {value, selected: +value === cfg.repeat}, label)));
-			repeat.addEventListener('change', () => { cfg.repeat = +repeat.value; });
-
-			this.showPanel('Sons 8-bit', [
-				el('h5', {}, 'Neste navegador'),
-				el('label', {class: 'bb-inline'}, on, 'Tocar sons'),
-				this.field('Volume', volume),
-				...(this.config.can_edit ? [
-					el('h5', {}, 'Para todos os usuários'),
-					choice('down', 'Rota caiu'),
-					this.field('Repetir enquanto estiver caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
-					choice('lag', 'Entrega protegida fora do ar (todos os caminhos)'),
-					choice('back', 'Rota voltou'),
-					choice('high', 'Uso alto ou alerta')
-				] : []),
-				el('div', {class: 'bb-actions'}, button('Salvar', () => this.saving(async () => {
-					if (this.config.can_edit) await this.edit('save_sound', {sound: cfg});
-					this.soundConfig = cfg;
-					this.sound.save(on.checked, volume.value / 100);
-					close();
-					this.message('Salvo.');
-				}), ''), button('Cancelar', close))
-			], close);
-		}
-
 		/* ----- animação ----- */
 
 		setMotion(on, save = true) {
 			this.anim.enabled = on;
-			this.setToggle(this.animToggle, on, `Animação: ${on ? 'ligada' : 'desligada'} (só neste navegador)`);
+			this.settings?.sync();
 			if (save) try { localStorage.setItem('bbmap.motion', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
 			for (const id of this.shapes.keys()) this.style(id);
 			this.anim.draw();
@@ -1195,34 +1305,6 @@
 			);
 			update();
 			return node;
-		}
-
-		animationForm() {
-			this.select(null);
-			const saved = this.animation;
-			this.animation = {...saved};
-			const apply = () => { for (const id of this.shapes.keys()) this.style(id); this.syncAnimation(); };
-			const close = (keep = false) => {
-				if (!keep) { this.animation = saved; apply(); }
-				this.mode = 'view';
-				this.panel.hidden = true;
-				this.panel.replaceChildren();
-			};
-			this.enter('form', 'motion', () => close(), () => JSON.stringify(this.animation) !== JSON.stringify(saved));
-			const unlinked = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.animation.unlinked, onchange: () => {
-				this.animation.unlinked = unlinked.checked;
-				apply();
-			}});
-			this.showPanel('Animação das rotas', [
-				el('p', {class: 'bb-muted'}, 'Vale para todas as rotas do mapa, para todos os usuários.'),
-				this.animationFields(this.animation, apply),
-				el('label', {class: 'bb-inline'}, unlinked, 'Animar também as rotas sem porta vinculada'),
-				el('div', {class: 'bb-actions'}, button('Salvar', () => this.saving(async () => {
-					await this.edit('save_animation', {animation: this.animation});
-					close(true);
-					this.message('Salvo.');
-				}), ''), button('Cancelar', () => close()))
-			], () => close());
 		}
 
 		shape(object) {
@@ -1363,81 +1445,167 @@
 			this.summary.replaceChildren(...(parts.length ? parts : [total ? plural(total, 'rota', 'rotas') : 'Nenhuma rota']));
 		}
 
+		setList(name) {
+			this.list = name;
+			try { localStorage.setItem('bbmap.list', name); } catch (e) { /* sem armazenamento local */ }
+			this.tree.scrollTop = 0;
+			this.renderTree();
+		}
+
+		/* Abas da lista. A bolinha avisa que há algo caído ou em alerta numa aba que não está aberta. */
+		drawLists(names) {
+			const worst = (states) => states.includes('down') ? 'down' : states.some((state) => state === 'high') ? 'high' : null;
+			const lags = {down: 'down', partial: 'high', tight: 'high'}, routes = [...this.objects.values()].filter(({type}) => type === LINE);
+			const about = {
+				routes: ['route', 'Enlaces', routes.length, () => worst(routes.map(({objectid}) => this.stateOf(objectid)))],
+				services: ['services', 'Serviços', this.services.length, () => worst(this.services.map((object) => { const {down} = this.serviceNow(object); return down.some(Boolean) ? 'down' : ''; }))],
+				lag: ['shield', 'Protegidos', this.groups.length, () => worst(this.groups.map((group) => lags[this.lagState(group).state]))]
+			};
+			const focused = this.lists.contains(document.activeElement);
+			const options = Object.fromEntries(names.map((name) => {
+				const [picture, label, count, state] = about[name], bad = state();
+				return [name, {label, title: `${label}: ${count}` + (bad ? bad === 'down' ? ', com queda' : ', com alerta' : ''), node: el('span', {class: 'bb-list-top'}, icon(picture), el('b', {}, String(count)), bad && el('i', {style: 'background:' + STATES[bad].color}))}];
+			}));
+			this.lists.hidden = names.length < 2;
+			const bar = BbUi.choices({kind: 'tabs', label: 'Lista', value: this.list, onchange: (name) => this.setList(name), options});
+			bar.style.gridTemplateColumns = `repeat(${names.length}, 1fr)`;
+			this.lists.replaceChildren(bar);
+			if (focused) bar.querySelector('[aria-checked=true]')?.focus();
+		}
+
 		renderTree() {
 			this.renderSummary();
-			const scroll = this.tree.scrollTop;
-			const nodes = [];
-			for (const layer of this.layers) {
-				const all = [...this.objects.values()].filter((object) => object.layerid === layer.layerid);
-				const match = this.search ? all.filter((o) => (o.name + ' ' + o.grp).toLowerCase().includes(this.search)) : all;
-				if (this.search && !match.length) continue;
-				const open = this.search || this.open.has(layer.layerid);
-				const check = el('input', {type: 'checkbox', class: 'bb-check', checked: layer.visible == 1, title: 'Mostrar no mapa', onchange: () => {
-					layer.visible = check.checked ? 1 : 0;
-					this.drawAll();
-					this.renderTree();
-				}});
-				nodes.push(el('div', {class: 'bb-layer'}, check,
-					button((open ? '▾ ' : '▸ ') + layer.name, () => this.flip(layer.layerid), 'bb-name'),
-					el('span', {class: 'bb-count'}, String(all.length)),
-					this.config.can_edit && button('⋯', () => this.guard(() => this.layerForm(layer)) && this.layerForm(layer), 'bb-more')
-				));
-				if (!open) continue;
-
-				const groups = new Map();
-				for (const object of match) groups.set(object.grp, [...(groups.get(object.grp) || []), object]);
-				for (const [name, objects] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
-					const key = layer.layerid + '/' + name;
-					const shown = this.search || !name || this.open.has(key);
-					if (name) nodes.push(el('div', {class: 'bb-group', title: name},
-						button((shown ? '▾ ' : '▸ ') + lastFolder(name), () => this.flip(key), 'bb-name'),
-						el('span', {class: 'bb-count'}, String(objects.length)),
-						this.mode === 'multi' && button('todas', () => this.toggleMulti(objects.filter((o) => o.type === LINE).map((o) => o.objectid)), 'bb-more')
-					));
-					if (!shown) continue;
-					for (const object of objects.slice(0, 300)) {
-						const state = STATES[this.stateOf(object.objectid)];
-						nodes.push(el('button', {
-							type: 'button', class: 'bb-item' + (object.objectid === this.selected || this.multi.has(object.objectid) ? ' bb-on' : ''),
-							onclick: () => this.onObjectClick(object.objectid, true)
-						},
-							el('i', {class: object.type === POINT ? 'bb-dot' : object.type === LINE ? 'bb-dash' : 'bb-box', style: 'background:' + (state?.color || object.color)}),
-							el('span', {}, object.name),
-							object.type === LINE && el('small', {}, km(object.length_m))
-						));
-					}
-					if (objects.length > 300) nodes.push(el('div', {class: 'bb-note'}, `Mais ${objects.length - 300}. Use a busca para achar.`));
-				}
+			const scroll = this.tree.scrollTop, edit = this.config.can_edit, multi = this.mode === 'multi';
+			const parts = {routes: () => this.routeTree(), services: () => this.serviceTree(), lag: () => this.lagTree()};
+			if (this.search && !multi) {
+				// A busca olha as três listas de uma vez.
+				this.lists.hidden = true;
+				const nodes = Object.entries({routes: 'Enlaces e pontos', services: 'Serviços', lag: 'Enlaces protegidos'}).flatMap(([name, label]) => {
+					const found = parts[name]();
+					return found.length ? [el('div', {class: 'bb-list-head'}, label), ...found] : [];
+				});
+				this.tree.replaceChildren(...(nodes.length ? nodes : [el('div', {class: 'bb-note'}, 'Nada encontrado.')]));
 			}
-			if (!nodes.length) nodes.push(el('div', {class: 'bb-note'}, this.search ? 'Nada encontrado.'
-				: this.config.can_edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.'));
-			this.tree.replaceChildren(...this.serviceTree(), ...this.lagTree(), ...(this.layers.length ? this.routesHead() : []), ...(this.sectionOpen('routes') ? nodes : []));
+			else {
+				const names = ['routes', ...(!multi && (edit || this.services.length) ? ['services'] : []), ...(!multi && (edit || this.groups.length) ? ['lag'] : [])];
+				const shown = names.includes(this.list) ? this.list : 'routes';
+				this.drawLists(names);
+				this.tree.replaceChildren(...parts[shown]());
+			}
 			this.tree.scrollTop = scroll;
 		}
 
-		/* Seções da lista. Na busca e na seleção ficam sempre abertas. */
-		sectionOpen(name) { return !!this.search || this.mode === 'multi' || !this.folded.has(name); }
-
-		sectionName(name, label) {
-			const open = this.sectionOpen(name);
-			const node = button((open ? '▾ ' : '▸ ') + label, () => {
-				this.folded.has(name) ? this.folded.delete(name) : this.folded.add(name);
-				try { localStorage.setItem('bbmap.folded', JSON.stringify([...this.folded])); } catch (e) { /* sem armazenamento local */ }
-				this.renderTree();
-			}, 'bb-name');
-			node.title = open ? 'Recolher' : 'Abrir';
-			node.setAttribute('aria-expanded', String(open));
-			return node;
+		/* Olho aberto ou riscado: mostra ou esconde no mapa. */
+		eye(on, label, change) {
+			const title = `${on ? 'Esconder do' : 'Mostrar no'} mapa: ${label}`;
+			return el('button', {type: 'button', class: 'bb-eye', title, 'aria-label': title, 'aria-pressed': String(on), onclick: change}, icon(on ? 'eye' : 'hidden'));
 		}
 
-		routesHead() {
-			const shown = this.layers.filter(({visible}) => visible == 1).length, total = this.layers.length;
-			const check = el('input', {type: 'checkbox', class: 'bb-check', checked: shown === total, indeterminate: shown > 0 && shown < total, title: 'Mostrar no mapa', 'aria-label': 'Mostrar no mapa: todos os enlaces', onchange: () => {
-				for (const layer of this.layers) layer.visible = check.checked ? 1 : 0;
+		/* Linha de cima de cada aba: quantos há, criar novo e esconder ou mostrar todos. */
+		listTools(text, create, eye) {
+			return el('div', {class: 'bb-list-tools'}, el('span', {class: 'bb-muted'}, text),
+				create && el('button', {type: 'button', class: 'bb-new', onclick: () => this.guard(create[1]) && create[1]()}, icon('plus'), create[0]), eye);
+		}
+
+		/* Linha da lista: bolinha com a cor do estado, nome, uma linha de detalhes e, à direita, os botões. */
+		row({name, color, label = '', bad = false, badge = null, info = '', util, on = false, faded = false, title = name, onclick, side = []}) {
+			return el('div', {class: 'bb-entry' + (on ? ' bb-on' : '') + (faded ? ' bb-hidden' : ''), style: `--state: ${color}`},
+				el('button', {type: 'button', class: 'bb-entry-main', title, 'aria-label': [name, label, info].filter(Boolean).join(', '), onclick},
+					el('span', {class: 'bb-entry-name'}, badge, name),
+					(bad || info) && el('span', {class: 'bb-entry-info'}, bad && el('b', {}, label), info && el('span', {}, info)),
+					util !== undefined && el('span', {class: 'bb-entry-use', title: `Uso: ${util.toLocaleString('pt-BR')}%`}, el('i', {style: `width: ${Math.min(100, Math.max(1, util))}%; background: ${util >= 80 ? STATES.high.color : STATES.ok.color}`}))),
+				side);
+		}
+
+		routeRow(object, side = [], faded = false) {
+			const id = object.objectid, state = STATES[this.stateOf(id)];
+			const ends = (this.status[id]?.links || []).flatMap((link) => ['a', 'b'].map((one) => link[one])).filter(Boolean);
+			const flow = ends.map((end) => BbService.flow(end)).find(Boolean), utils = ends.map(({util}) => util).filter((util) => util !== undefined);
+			return this.row({name: object.name, color: state?.color || object.color, label: state?.label || 'Sem porta vinculada', bad: !!state && state !== STATES.ok, faded, side,
+				info: [km(object.length_m), flow].filter(Boolean).join(' · '), util: utils.length ? Math.max(...utils) : undefined,
+				on: id === this.selected || this.multi.has(id), onclick: () => this.onObjectClick(id, true)});
+		}
+
+		/* Pontos e áreas ficam numa linha simples, abaixo da rota ou dentro da pasta. */
+		plainItem(object) {
+			const id = object.objectid;
+			return el('button', {type: 'button', class: 'bb-item' + (id === this.selected ? ' bb-on' : ''), title: object.name, onclick: () => this.onObjectClick(id, true)},
+				el('i', {class: object.type === POINT ? 'bb-dot' : 'bb-box', style: 'background:' + (STATES[this.stateOf(id)]?.color || object.color)}), el('span', {}, object.name));
+		}
+
+		routeTree() {
+			const edit = this.config.can_edit, multi = this.mode === 'multi', nodes = [];
+			const rank = (object) => ({down: 0, high: 1}[this.stateOf(object.objectid)] ?? 2);
+			const byState = (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'pt-BR', {numeric: true});
+			const inLayer = new Map(this.layers.map(({layerid}) => [layerid, []]));
+			for (const object of this.objects.values()) inLayer.get(object.layerid)?.push(object);
+			const list = this.layers.map((layer) => {
+				const all = inLayer.get(layer.layerid), match = this.search ? all.filter((o) => (o.name + ' ' + o.grp).toLowerCase().includes(this.search)) : all;
+				return {layer, all, match, lines: all.filter(({type}) => type === LINE)};
+			});
+			// O que tem problema sobe; o resto fica na ordem de sempre.
+			const worst = new Map(list.map(({layer, lines}) => [layer, Math.min(2, ...lines.map(rank))]));
+			list.sort((a, b) => worst.get(a.layer) - worst.get(b.layer));
+
+			for (const {layer, all, match, lines} of list) {
+				if (this.search && !match.length) continue;
+				const key = layer.layerid, open = !!this.search || this.open.has(key), seen = layer.visible == 1;
+				const tools = [
+					this.eye(seen, layer.name, () => { layer.visible = seen ? 0 : 1; this.drawAll(); this.renderTree(); }),
+					edit && !multi && el('button', {type: 'button', class: 'bb-eye', title: `Editar a camada: ${layer.name}`, 'aria-label': `Editar a camada: ${layer.name}`, onclick: () => this.guard(() => this.layerForm(layer)) && this.layerForm(layer)}, icon('more'))
+				];
+				const folded = (label) => el('button', {type: 'button', class: 'bb-eye', title: label, 'aria-label': label, 'aria-expanded': String(open), onclick: () => this.flip(key)}, icon(open ? 'close' : 'open'));
+
+				// Camada de uma rota só: a rota já diz tudo, sem repetir o nome da camada.
+				if (!this.search && lines.length === 1 && all.every(({grp}) => !grp)) {
+					const rest = all.filter(({type}) => type !== LINE);
+					nodes.push(this.routeRow(lines[0], [...tools, rest.length > 0 && folded(`${open ? 'Esconder' : 'Ver'} ${plural(rest.length, 'ponto', 'pontos')} de ${lines[0].name}`)], !seen));
+					if (open && rest.length) nodes.push(el('div', {class: 'bb-entry-more'}, rest.slice(0, 300).map((object) => this.plainItem(object))));
+					continue;
+				}
+
+				const down = lines.filter((object) => rank(object) === 0).length;
+				nodes.push(el('div', {class: 'bb-folder' + (seen ? '' : ' bb-hidden')},
+					el('button', {type: 'button', class: 'bb-folder-name', title: layer.name, 'aria-expanded': String(open), onclick: () => this.flip(key)}, icon(open ? 'close' : 'open'), el('b', {}, layer.name),
+						el('small', {class: 'bb-muted'}, down ? `${down} de ${lines.length} fora` : String(all.length))), tools));
+				if (!open) continue;
+				const groups = new Map();
+				for (const object of match) groups.set(object.grp, [...(groups.get(object.grp) || []), object]);
+				const inside = [];
+				for (const [name, objects] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+					const path = key + '/' + name, shown = this.search || !name || this.open.has(path);
+					if (name) inside.push(el('div', {class: 'bb-group', title: name},
+						button((shown ? '▾ ' : '▸ ') + lastFolder(name), () => this.flip(path), 'bb-name'),
+						el('span', {class: 'bb-count'}, String(objects.length)),
+						multi && button('todas', () => this.toggleMulti(objects.filter((o) => o.type === LINE).map((o) => o.objectid)), 'bb-more')
+					));
+					if (!shown) continue;
+					const routes = objects.filter(({type}) => type === LINE).sort(byState);
+					const sorted = [...routes, ...objects.filter(({type}) => type !== LINE)];
+					inside.push(...sorted.slice(0, 300).map((object) => object.type === LINE ? this.routeRow(object, [], !seen) : this.plainItem(object)));
+					if (sorted.length > 300) inside.push(el('div', {class: 'bb-note'}, `Mais ${sorted.length - 300}. Use a busca para achar.`));
+				}
+				nodes.push(el('div', {class: 'bb-folder-body'}, inside));
+			}
+			if (this.search) return nodes;
+			if (!nodes.length) return [el('div', {class: 'bb-note'}, edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.')];
+			const every = this.layers.every(({visible}) => visible == 1), hidden = this.layers.filter(({visible}) => visible != 1).length;
+			// Na seleção de várias a lista fica sempre aberta.
+			const open = multi || !this.folded.has('routes'), total = list.reduce((sum, {lines}) => sum + lines.length, 0);
+			const head = el('button', {type: 'button', class: 'bb-folder-name', disabled: multi, title: open ? 'Recolher as rotas' : 'Abrir as rotas', 'aria-expanded': String(open), onclick: () => this.fold('routes')},
+				icon(open ? 'close' : 'open'), el('b', {}, 'Rotas'), el('small', {class: 'bb-muted'}, total + (hidden ? ` · ${plural(hidden, 'camada escondida', 'camadas escondidas')}` : '')));
+			return [el('div', {class: 'bb-folder'}, head, this.eye(every, 'todos os enlaces', () => {
+				for (const layer of this.layers) layer.visible = every ? 0 : 1;
 				this.drawAll();
 				this.renderTree();
-			}});
-			return [el('div', {class: 'bb-layer bb-lag-head bb-routes-head'}, check, this.sectionName('routes', 'Enlaces'), el('span', {class: 'bb-count'}, String(total)))];
+			})), ...(open ? nodes : [])];
+		}
+
+		/* Recolhe ou abre e guarda neste navegador. */
+		fold(key) {
+			this.folded.has(key) ? this.folded.delete(key) : this.folded.add(key);
+			try { localStorage.setItem('bbmap.folded', JSON.stringify([...this.folded])); } catch (e) { /* sem armazenamento local */ }
+			this.renderTree();
 		}
 
 		flip(key) {
@@ -1690,7 +1858,7 @@
 		showPanel(title, content, onclose, extra = null) {
 			const sized = extra !== null && content.some((node) => node.classList?.contains('bb-traffic'));
 			this.panel.classList.toggle('bb-detail', extra !== null);
-			this.panel.classList.remove('bb-wide', 'bb-edit', 'bb-edit-route', 'bb-folded');
+			this.panel.classList.remove('bb-settings', 'bb-wide', 'bb-edit', 'bb-edit-route', 'bb-folded');
 			this.panel.replaceChildren(
 				el('div', {class: 'bb-head'}, el('h4', {}, title), extra, sized ? this.roomyButton : null, el('button', {type: 'button', class: 'bb-x', title: 'Fechar', onclick: onclose}, '×')), ...content
 			);
@@ -1855,33 +2023,33 @@
 
 		serviceTree() {
 			const all = this.services, edit = this.config.can_edit;
-			if (this.mode === 'multi' || !all.length && (!edit || this.search)) return [];
+			if (!all.length && this.search) return [];
 			const text = (object) => [object.name, object.info.code, BbService.KINDS[kindOf(object)].label, ...object.geom.map((arc, i) => this.siteName(object, i + 1)), this.siteName(object, 0)].join(' ').toLowerCase();
 			const match = this.search ? all.filter((object) => text(object).includes(this.search)) : all;
 			if (this.search && !match.length) return [];
-			const {on, off} = this.shown, add = () => this.serviceForm();
-			const check = (checked, label, change) => el('input', {type: 'checkbox', class: 'bb-check', checked, title: 'Mostrar no mapa', 'aria-label': `Mostrar no mapa: ${label}`, onchange: () => this.showServices(change)});
-			const flip = (key) => (shown) => { shown.off.has(key) ? shown.off.delete(key) : shown.off.add(key); };
-			const nodes = [el('div', {class: 'bb-layer bb-lag-head'},
-				all.length > 0 && check(on, 'todos os serviços', (shown) => { shown.on = !shown.on; }),
-				all.length ? this.sectionName('services', 'Serviços (L2VC, VPLS, L3VPN)') : el('span', {class: 'bb-name bb-muted'}, 'Serviços (L2VC, VPLS, L3VPN)'),
-				all.length > 0 && el('span', {class: 'bb-count'}, String(all.length)),
-				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo serviço', 'aria-label': 'Novo serviço', onclick: () => this.guard(add) && add()}, '+'))];
-			if (!this.sectionOpen('services')) return nodes;
-			for (const [kind, {label}] of Object.entries(BbService.KINDS)) {
+			const {on, off} = this.shown, turn = (seen, ...keys) => () => this.showServices((shown) => {
+				// keys: do mais específico para o mais geral. Para mostrar, liga também o que estiver por cima.
+				if (seen) shown.off.add(keys[0]);
+				else { shown.on = true; for (const key of keys) shown.off.delete(key); }
+			});
+			const nodes = this.search ? [] : [this.listTools(!all.length ? '' : on ? 'No mapa' : 'Escondidos do mapa', edit && ['Novo serviço', () => this.serviceForm()],
+				all.length > 0 && this.eye(on, 'todos os serviços', () => this.showServices((shown) => { shown.on = !shown.on; })))];
+			if (!all.length) return [...nodes, el('div', {class: 'bb-note'}, 'Nenhum serviço ainda. Cadastre L2VC, VPLS, L3VPN ou transporte para ver os arcos no mapa.')];
+			for (const [kind, {label, color}] of Object.entries(BbService.KINDS)) {
 				const list = match.filter((object) => kindOf(object) === kind);
 				if (!list.length) continue;
-				const open = this.search || this.open.has('service-' + kind);
-				nodes.push(el('div', {class: 'bb-group bb-service-kind' + (on ? '' : ' bb-hidden')}, check(!off.has(kind), label, flip(kind)),
-					button((open ? '▾ ' : '▸ ') + label, () => this.flip('service-' + kind), 'bb-name'), el('span', {class: 'bb-count'}, String(list.length))));
+				const open = !!this.search || !this.folded.has(kind), seen = on && !off.has(kind);
+				nodes.push(el('div', {class: 'bb-folder' + (seen ? '' : ' bb-hidden')},
+					el('button', {type: 'button', class: 'bb-folder-name', 'aria-expanded': String(open), onclick: () => this.fold(kind)}, icon(open ? 'close' : 'open'), el('i', {class: 'bb-kind', style: 'background:' + color}), el('b', {}, label), el('small', {class: 'bb-muted'}, String(list.length))),
+					this.eye(seen, label, turn(seen, kind))));
 				if (!open) continue;
-				for (const object of list.slice(0, 300)) {
-					const id = object.objectid, now = this.serviceNow(object);
-					nodes.push(el('div', {class: 'bb-service-row' + (on && !off.has(kind) ? '' : ' bb-hidden')}, check(!off.has(id), object.name, flip(id)),
-						el('button', {type: 'button', class: 'bb-item' + (id === this.selected ? ' bb-on' : ''), title: object.name, onclick: () => this.openService(id)},
-							el('i', {class: 'bb-dot', style: 'background:' + (now.linked ? now.color : object.color)}),
-							object.info.code && el('b', {}, object.info.code), el('span', {}, object.name), el('small', {}, now.label))));
-				}
+				nodes.push(...list.slice(0, 300).map((object) => {
+					const id = object.objectid, now = this.serviceNow(object), places = object.geom.length + 1;
+					const sites = Array.from({length: places}, (_, i) => this.siteName(object, i));
+					return this.row({name: object.name, title: `${object.name}\n${sites.join('\n')}`, color: now.linked ? now.color : object.color, label: now.label, bad: now.linked && now.label !== STATES.ok.label,
+						badge: object.info.code && el('i', {class: 'bb-code', style: '--kind: ' + color}, object.info.code), info: places > 2 ? `${places} locais` : sites.join(' ↔ '),
+						on: id === this.selected, faded: !seen || off.has(id), onclick: () => this.openService(id), side: [this.eye(seen && !off.has(id), object.name, turn(seen && !off.has(id), id, kind))]});
+				}));
 				if (list.length > 300) nodes.push(el('div', {class: 'bb-note'}, `Mais ${list.length - 300}. Use a busca para achar.`));
 			}
 			return nodes;
@@ -2110,7 +2278,8 @@
 						info: {kind, mesh: !!KINDS[kind].multi && mesh, code: code.value.trim(), sites: all.map(({link, name: text}) => link.a ? '' : text.trim())}}]});
 					close();
 					this.showServices((shown) => { shown.on = true; shown.off.delete(kind); shown.off.delete(objectids[0]); });
-					this.open.add('service-' + kind);
+					this.folded.delete(kind);
+					this.list = 'services';
 					await this.load();
 					this.select(objectids[0]);
 					this.message('Salvo.');
@@ -2162,18 +2331,13 @@
 		lagTree() {
 			const edit = this.config.can_edit && this.objects.size > 0;
 			const match = this.groups.filter(({name}) => name.toLowerCase().includes(this.search));
-			if (this.mode === 'multi' || (this.search ? !match.length : !this.groups.length && !edit)) return [];
-			const open = this.sectionOpen('lag');
-			const add = () => this.lagForm({name: '', lag: {}, paths: []});
-			return [el('div', {class: 'bb-layer bb-lag-head'},
-				this.groups.length ? this.sectionName('lag', 'Enlaces protegidos (LAG)') : el('span', {class: 'bb-name bb-muted'}, 'Enlaces protegidos (LAG)'),
-				this.groups.length > 0 && el('span', {class: 'bb-count'}, String(this.groups.length)),
-				edit && el('button', {type: 'button', class: 'bb-more', title: 'Novo enlace protegido', 'aria-label': 'Novo enlace protegido', onclick: () => this.guard(add) && add()}, '+')),
-			...(open ? match : []).map((group) => {
-				const now = this.lagState(group);
-				return el('button', {type: 'button', class: 'bb-item bb-lag-item' + (group.groupid === this.lag ? ' bb-on' : ''), title: now.text,
-					onclick: () => { const go = () => this.selectLag(group.groupid); if (this.guard(go)) go(); }},
-				el('i', {class: 'bb-lag-icon', style: 'color:' + now.color}), el('span', {}, group.name), el('small', {}, now.label));
+			if (this.search && !match.length) return [];
+			const nodes = this.search ? [] : [this.listTools('', edit && ['Novo enlace protegido', () => this.lagForm({name: '', lag: {}, paths: []})])];
+			if (!this.groups.length) nodes.push(el('div', {class: 'bb-note'}, 'Nenhum enlace protegido ainda. Junte as rotas por onde uma entrega passa para saber se ela continua no ar quando uma cai.'));
+			return [...nodes, ...match.map((group) => {
+				const now = this.lagState(group), go = () => this.selectLag(group.groupid);
+				return this.row({name: group.name, title: now.text, color: now.color, label: now.label, bad: now.state !== 'ok', info: now.state === 'ok' ? now.label : plural(group.paths.length, 'caminho', 'caminhos'),
+					on: group.groupid === this.lag, onclick: () => { if (this.guard(go)) go(); }});
 			})];
 		}
 
