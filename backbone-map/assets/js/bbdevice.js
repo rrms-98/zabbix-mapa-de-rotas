@@ -611,7 +611,7 @@
 				sheet(front, path(T.Shape, [[x - .78, y - .55], [x + .78, y - .55], [x + .78, y + .55], [x - .78, y + .55]]), [path(T.Path, jack(x, y, up))], .3, plastic, .1, 0);
 				put(front, new T.BoxGeometry(1.24, 1.02, 1.5), hollow, x, y, -.85);
 				for (let i = 0; i < 8; i++) { const wire = block(front, gold, x - .41 + i * .11, x - .37 + i * .11, y - .02, y + .02, -.62, .02); wire.position.y = y - k * .27; wire.rotation.x = k * .42; }
-				for (const [side, color] of [[-1, '#54471f'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
+				for (const [side, color] of [[-1, '#573616'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
 			}
 		}
 		for (const x of cages) {
@@ -833,7 +833,7 @@
 		addLamps(slot) {
 			const {T} = this, kit = this.kit ??= this.lampKit();
 			return lampsOf(slot, this.model).map(([x, y, form, job]) => {
-				const lamp = new T.Group(), color = slot.shape === 'rj45' && job === 'traffic' ? 'yellow' : 'green';
+				const lamp = new T.Group(), color = job !== 'traffic' ? 'green' : this.model.size ? 'yellow' : 'orange';
 				const glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
 				glow.position.z = .01;
 				lamp.add(new T.Mesh(kit[form], kit[color]), glow);
@@ -855,7 +855,7 @@
 			const map = new T.CanvasTexture(canvas), light = (color) => new T.MeshBasicMaterial({color, toneMapped: false}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false});
 			return {
 				up: shape([[-.11, -.12], [.11, -.12], [0, .12]]), low: shape([[-.11, .12], [0, -.12], [.11, .12]]), lamp: shape([[-.11, -.085], [.11, -.085], [.11, .085], [-.11, .085]]),
-				halo: new T.PlaneGeometry(.56, .56), green: light('#35ff72'), greenGlow: glow('#18e05a'), yellow: light('#ffd23c'), yellowGlow: glow('#ffb400')
+				halo: new T.PlaneGeometry(.56, .56), green: light('#35ff72'), greenGlow: glow('#18e05a'), yellow: light('#ffd23c'), yellowGlow: glow('#ffb400'), orange: light('#ff8a1f'), orangeGlow: glow('#ff7a00')
 			};
 		}
 
