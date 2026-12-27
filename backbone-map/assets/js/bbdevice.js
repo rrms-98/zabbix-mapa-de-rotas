@@ -1042,11 +1042,11 @@
 			if (!w || !h) return;
 			this.renderer.setSize(w, h, false);
 			this.camera.aspect = w / h;
-			// Um pouco acima do meio: embaixo fica a legenda, e em cima sobra o vazio da tampa.
-			this.camera.setViewOffset(w, h, 0, Math.round(h * .1), w, h);
+			// Visto de cima, o desenho fica mais para baixo do que o meio: sobe um pouco. Isto também recalcula a câmera.
+			this.camera.setViewOffset(w, h, 0, this.model.lens ? 0 : Math.round(h * .08), w, h);
 			const half = Math.tan(this.camera.fov * Math.PI / 360);
 			const before = this.far;
-			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * .8 / half) * 1.06 / (this.model.fill ?? 1) + this.size.z / 2;
+			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * (this.model.lens ? .8 : .9) / half) * 1.06 / (this.model.fill ?? 1) + this.size.z / 2;
 			this.controls.minDistance = this.size.z / 2 + (this.model.lens ? this.far * .3 : 8);
 			this.controls.maxDistance = this.far * 2;
 			// Ao mudar a janela, mantém o ângulo e a aproximação de antes.
