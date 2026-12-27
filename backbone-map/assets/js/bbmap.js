@@ -19,15 +19,15 @@
 		streets: {label: 'Ruas', back: '#f2efe9'},
 		soft: {label: 'Ruas suave', back: '#f8f4f0', vector: 'liberty', backup: 'streets'},
 		clean: {label: 'Cinza claro', back: '#f2f3f0', vector: 'positron', backup: 'light'},
-		night: {label: 'Azul noite', back: '#45516e', vector: 'fiord', backup: 'dark', colors: {
+		night: {label: 'Azul noite', back: '#45516e', dark: true, vector: 'fiord', backup: 'dark', colors: {
 			// O estilo original quase esconde as estradas e as cidades pequenas.
 			highway_major_subtle: 'hsl(222,26%,54%)', highway_major_inner: 'hsl(222,26%,54%)', highway_motorway_subtle: 'hsl(222,32%,62%)', highway_motorway_inner: 'hsl(222,32%,62%)',
 			waterway: 'hsl(205,38%,46%)', place_village: 'hsl(195,28%,72%)', place_suburb: 'hsl(195,28%,72%)'
 		}},
 		light: {label: 'Claro', back: '#f2f2f2', className: 'bb-tiles-light'},
-		dark: {label: 'Escuro', back: '#1b1a18', className: 'bb-tiles-dark'},
-		satellite: {label: 'Satélite', back: '#3b4436', tiles: [SATELLITE]},
-		hybrid: {label: 'Satélite com nomes', back: '#3b4436', tiles: [SATELLITE, esri('Reference/World_Transportation', ''), esri('Reference/World_Boundaries_and_Places', '')]},
+		dark: {label: 'Escuro', back: '#1b1a18', dark: true, className: 'bb-tiles-dark'},
+		satellite: {label: 'Satélite', back: '#3b4436', dark: true, tiles: [SATELLITE]},
+		hybrid: {label: 'Satélite com nomes', back: '#3b4436', dark: true, tiles: [SATELLITE, esri('Reference/World_Transportation', ''), esri('Reference/World_Boundaries_and_Places', '')]},
 		topo: {label: 'Relevo', back: '#dfe8cf', tiles: [{native: 17, url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
 			attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'}]}
 	};
@@ -367,6 +367,9 @@
 			this.toggleSide(side !== '0', false);
 			this.map = L.map(this.canvas, {preferCanvas: true, doubleClickZoom: false, renderer: L.canvas({tolerance: 6, padding: 0.3})}).setView([-15, -52], 4);
 			this.map.setMaxZoom(19);
+			// Contorno das rotas, por baixo de todas elas: sem ele a linha some no fundo claro.
+			this.map.createPane('bbcasing').style.zIndex = 390;
+			this.casings = L.canvas({pane: 'bbcasing', padding: 0.3});
 			let base = null;
 			try { base = localStorage.getItem('bbmap.base'); } catch (e) { /* sem armazenamento local */ }
 			this.setBase(BASES[base] ? base : 'streets', false);
@@ -619,7 +622,9 @@
 			for (const [id, shape] of this.shapes) {
 				const parts = lanes.get(id)?.map((part) => part.map((point) => point.latlng));
 				if (parts) this.drawn.set(id, parts);
-				if (parts || old.has(id)) shape.setLatLngs(parts || this.objects.get(id).geom);
+				if (!parts && !old.has(id)) continue;
+				shape.setLatLngs(parts || this.objects.get(id).geom);
+				shape.casing?.setLatLngs(parts || this.objects.get(id).geom);
 			}
 			this.syncAnimation();
 		}
@@ -665,6 +670,8 @@
 			this.baseLayers = [];
 			// Mesma cor do mapa por trás dele: sem isso as emendas e o carregamento aparecem como um quadriculado.
 			this.canvas.style.background = BASES[name].back;
+			this.casingColor = BASES[name].dark ? '#ffffff' : '#14202b';
+			for (const shape of this.shapes.values()) shape.casing?.setStyle({color: this.casingColor});
 		}
 
 		drawTiles(name) {
@@ -1227,7 +1234,11 @@
 				this.labelSpots.set(object.objectid, spots);
 				return L.featureGroup(arcs.map((arc) => L.polyline(arc)));
 			}
-			return object.type === LINE ? L.polyline(object.geom) : L.polygon(object.geom.map((ring) => [ring]));
+			if (object.type !== LINE) return L.polygon(object.geom.map((ring) => [ring]));
+			const line = L.polyline(object.geom);
+			line.casing = L.polyline(object.geom, {pane: 'bbcasing', renderer: this.casings, interactive: false, color: this.casingColor});
+			// O contorno entra e sai do mapa junto com a rota.
+			return line.on('add', () => line.casing.addTo(this.map)).on('remove', () => line.casing.remove());
 		}
 
 		stateOf(id) {
@@ -1248,9 +1259,11 @@
 			const down = this.stateOf(id) === 'down';
 			const effect = down && this.anim.enabled ? this.motionOf(id)?.down : null;
 			shape.setStyle({
-				color, weight: object.width + (active || id === this.focus.current ? 4 : 0), opacity: this.dimmed(id) ? 0.2 : effect === 'blink' ? 0.25 : state || active ? 1 : 0.75,
+				color, weight: object.width + (active || id === this.focus.current ? 4 : 0), opacity: this.dimmed(id) ? 0.2 : effect === 'blink' ? 0.25 : state || active || shape.casing ? 1 : 0.75,
 				dashArray: down && (!effect || effect === 'rings') ? '10 8' : null, fillOpacity: 0.15
 			});
+			// A rota caída fica sem contorno: ele encheria os vãos do tracejado e sujaria o vermelho quando ela pisca.
+			shape.casing?.setStyle({weight: shape.options.weight + 2, opacity: down ? 0 : this.dimmed(id) ? 0.1 : 0.85});
 			if (this.stateOf(id) === 'down' || active) shape.bringToFront();
 		}
 

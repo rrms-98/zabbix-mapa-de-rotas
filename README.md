@@ -23,6 +23,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Seis mapas de fundo:** ruas, claro, escuro, satélite, satélite com nomes e relevo.
+- **Contorno nas rotas:** escuro nos mapas claros e branco nos escuros e no satélite, para o traçado não sumir no fundo.
 - **Tela cheia** para NOC, com painel de rotas que recolhe.
 
 ## Telas
