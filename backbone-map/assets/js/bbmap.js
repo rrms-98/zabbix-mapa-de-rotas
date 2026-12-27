@@ -74,6 +74,8 @@
 		report: '<path d="M3 17h14M5.5 14v-4M10 14V4M14.5 14V8"/>',
 		fault: '<path d="M2 12h4l2-3M18 8h-4l-2 3M8 3.5l1 2.5M13 3l-1.5 2.5M7 17l1.5-2.5M12 17l-1-2.5"/>',
 		export: '<path d="M10 12V3M6.5 6.5 10 3l3.5 3.5M3 13v4h14v-4"/>',
+		full: '<path d="M3 7.500V3h4.500M12.500 3H17v4.500M17 12.500V17h-4.500M7.500 17H3v-4.500"/>',
+		window: '<path d="M7.500 3v4.500H3M17 7.500h-4.500V3M12.500 17v-4.500H17M3 12.500h4.500V17"/>',
 		tour: '<circle cx="10" cy="10" r="7.5"/><path d="M8.3 6.8v6.4l5-3.2z"/>',
 		prev: '<path d="M14 5l-6 5 6 5zM5.5 5v10"/>',
 		next: '<path d="M6 5l6 5-6 5zM14.5 5v10"/>',
@@ -458,9 +460,47 @@
 			};
 			fit();
 			window.addEventListener('resize', fit);
+			document.addEventListener('fullscreenchange', () => { fit(); this.fullChanged(); });
 			// Mensagens do Zabbix aparecem e somem acima do mapa.
 			new MutationObserver(fit).observe(main, {childList: true});
 			document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', footer) : footer();
+		}
+
+		get full() { return document.fullscreenElement === this.root; }
+
+		/* Tela cheia do navegador, como o F11, só com o mapa. O navegador só aceita a partir de um clique. */
+		async setFull(on) {
+			if (on === this.full) return;
+			try {
+				if (on) await this.root.requestFullscreen({navigationUI: 'hide'});
+				else await document.exitFullscreen();
+			}
+			catch (e) { if (on) this.message('O navegador não deixou abrir em tela cheia. Use a tecla F11.', true); }
+		}
+
+		/* Também passa aqui quem sai pelo Esc. A lista sai de cena na tela cheia e volta depois, se estava aberta. */
+		fullChanged() {
+			const {full, tour} = this;
+			if (full) {
+				this.sideBefore = !this.root.classList.contains('bb-closed');
+				this.toggleSide(false, false);
+			}
+			else {
+				if (this.sideBefore) this.toggleSide(true, false);
+				this.sideBefore = tour.full = false;
+			}
+			this.map.invalidateSize({pan: false});
+			// O mapa mudou de tamanho: enquadra de novo o enlace que está na tela.
+			if (tour.on && tour.state === 'run' && tour.last !== null) this.tourShow(tour.last);
+			this.drawFull();
+		}
+
+		drawFull() {
+			const node = this.tourNodes?.full, {full} = this;
+			if (!node) return;
+			node.title = full ? 'Sair da tela cheia' : 'Tela cheia';
+			node.setAttribute('aria-label', node.title);
+			node.replaceChildren(icon(full ? 'window' : 'full'));
 		}
 
 		toggleSide(open, save = true) {
@@ -868,11 +908,13 @@
 
 		startTour() {
 			// id: enlace na tela; last: último visitado; left: tempo que falta; hold: pausado no botão.
-			this.tour = {on: false, seconds: 20, overview: true, id: null, last: null, left: 0, hold: false, state: null};
+			// startFull: começar em tela cheia; full: foi o tour que abriu a tela cheia.
+			this.tour = {on: false, seconds: 20, overview: true, startFull: false, full: false, id: null, last: null, left: 0, hold: false, state: null};
 			try {
 				const saved = JSON.parse(localStorage.getItem('bbmap.tour')) || {};
 				if (saved.seconds >= 5 && saved.seconds <= 300) this.tour.seconds = +saved.seconds;
 				if (typeof saved.overview === 'boolean') this.tour.overview = saved.overview;
+				this.tour.startFull = saved.startFull === true;
 				this.tour.on = saved.on === true;
 			} catch (e) { /* sem armazenamento local */ }
 			this.drawTourToggle();
@@ -885,8 +927,8 @@
 		}
 
 		saveTour() {
-			const {on, seconds, overview} = this.tour;
-			try { localStorage.setItem('bbmap.tour', JSON.stringify({on, seconds, overview})); } catch (e) { /* sem armazenamento local */ }
+			const {on, seconds, overview, startFull} = this.tour;
+			try { localStorage.setItem('bbmap.tour', JSON.stringify({on, seconds, overview, startFull})); } catch (e) { /* sem armazenamento local */ }
 		}
 
 		drawTourToggle() {
@@ -902,7 +944,12 @@
 			this.touched = 0;
 			this.saveTour();
 			this.drawTourToggle();
-			if (on) { this.tourTick(0); return; }
+			if (on) {
+				if (tour.startFull && !this.full) { tour.full = true; this.setFull(true); }
+				this.tourTick(0);
+				return;
+			}
+			if (tour.full) this.setFull(false);
 			this.tourBar.hidden = true;
 			this.leaveTour();
 			if (showing) this.fit(routes);
@@ -978,10 +1025,12 @@
 				const go = (step) => () => { tour.state = 'run'; this.tourShow(this.tourNext(step)); };
 				const nodes = this.tourNodes = {name: el('strong'), note: el('span', {class: 'bb-muted'}), fill: el('i')};
 				nodes.pause = act('pause', 'Pausar', () => { tour.hold = tour.state === 'run'; });
+				nodes.full = act('full', 'Tela cheia', () => this.setFull(!this.full));
 				this.tourBar.append(el('div', {class: 'bb-tour-text'}, nodes.name, nodes.note),
-					el('div', {class: 'bb-tour-buttons'}, act('prev', 'Enlace anterior', go(-1)), nodes.pause, act('next', 'Próximo enlace', go(1)),
+					el('div', {class: 'bb-tour-buttons'}, act('prev', 'Enlace anterior', go(-1)), nodes.pause, act('next', 'Próximo enlace', go(1)), nodes.full,
 						act('adjust', 'Ajustar o tour', () => this.openSettings('tour')), act('stop', 'Parar o tour', () => this.setTour(false))),
 					el('div', {class: 'bb-tour-time'}, nodes.fill));
+				this.drawFull();
 			}
 			const {name, note, fill, pause} = this.tourNodes, running = tour.state === 'run';
 			name.textContent = tour.last === 'all' ? 'Todos os enlaces' : this.objects.get(tour.last)?.name || 'Tour pelos enlaces';
@@ -1099,6 +1148,7 @@
 						own(), el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
 						el('div', {class: 'bb-field'}, el('span', {class: 'bb-tour-label'}, 'Tempo em cada enlace', shown), time),
 						toggle('Mostrar todos no fim', 'O mapa inteiro aparece no fim de cada volta', () => tour.overview, (on) => { tour.overview = on; this.saveTour(); draw(); }),
+						toggle('Iniciar em tela cheia', 'Só o mapa na tela, como no F11. Esc para sair', () => tour.startFull, (on) => { tour.startFull = on; this.saveTour(); }),
 						total, start
 					];
 				}

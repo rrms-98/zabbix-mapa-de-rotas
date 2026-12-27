@@ -495,3 +495,6 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-folder-body .bb-entry-main { padding-left: 38px; }
 .bb-folder-body .bb-group { padding-left: 16px; }
 #bbmap .bb-folder-body .bb-item { padding-left: 34px; }
+
+/* Na tela cheia do navegador os botões do Zabbix não servem: um recarrega a página, o outro abre um menu que não aparece. */
+#bbmap:fullscreen :is(.layout-mode, #sidebar-button-toggle) { display: none; }
