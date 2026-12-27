@@ -90,8 +90,8 @@
 		},
 		'DM4370': {
 			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, make: true, tint: .6,
-			// Pequeno: com a lente comum a câmera ficaria perto demais e deformaria. E não enche o quadro, para não parecer do tamanho dos de 44 cm.
-			lens: 4, tilt: .15, fill: .76, arrows: [-.45, -.15, .15, .45],
+			// Abre no ângulo da foto do fabricante, em diagonal e a mais de um metro. De frente, a tampa quadrada parecia grande demais.
+			lens: 7, tilt: .27, turn: -.38, fill: .54, arrows: [-.45, -.15, .15, .45],
 			blocks: [
 				{type: 'G', first: 1, cols: 2, fill: .747, shape: 'rj45', box: [-3.3, .04, -1.41, 1.11, 21.38]},
 				...[['G', 5, 1.09], ['G', 7, 3], ['T', 1, 4.9], ['T', 3, 6.8]].map(([type, first, x]) => ({type, first, cols: 1, fill: .69, box: [x - .81, x + .81, -1.42, 1.12, 21.46]}))
@@ -788,7 +788,7 @@
 	const studio = (T, renderer, scene, bounds) => {
 		const room = new T.Scene(), glow = (light, w, h, x, y, z) => { const mesh = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({color: new T.Color(light, light, light), side: T.DoubleSide})); mesh.position.set(x, y, z); mesh.lookAt(0, 0, 0); room.add(mesh); };
 		room.add(new T.Mesh(new T.SphereGeometry(50, 24, 16), new T.MeshBasicMaterial({color: '#4a4d50', side: T.BackSide})));
-		glow(7, 26, 14, 0, 24, 6);
+		glow(2.6, 26, 14, 0, 24, 6);
 		glow(3.5, 30, 7, -8, 10, 26);
 		glow(3.5, 30, 7, 8, 10, -26);
 		// De frente e de trás, para o metal dos conectores brilhar em faixas em vez de ficar chapado.
@@ -1059,7 +1059,7 @@
 		}
 
 		/* Quadro alto: olha mais de cima, para a tampa ocupar o espaço que sobraria vazio. */
-		tilt() { return Math.max(this.model.tilt ?? 0, Math.min(.34, Math.max(.12, .12 + (1 / this.camera.aspect - .26) * 1.1))); }
+		tilt() { return this.model.tilt ?? Math.min(.34, Math.max(.12, .12 + (1 / this.camera.aspect - .26) * 1.1)); }
 
 		/* Vira para a frente ou para trás, com giro curto. */
 		face(side, smooth = true) {
@@ -1069,7 +1069,7 @@
 			if (!this.far) return;
 			cancelAnimationFrame(this.turning);
 			const {T} = this, start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
-			const end = {theta: side === 'back' ? Math.PI : 0, phi: Math.PI / 2 - this.tilt(), radius: this.far}, from = this.controls.target.clone();
+			const end = {theta: (side === 'back' ? Math.PI : 0) + (this.model.turn ?? 0), phi: Math.PI / 2 - this.tilt(), radius: this.far}, from = this.controls.target.clone();
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				this.controls.target.lerpVectors(from, this.center, k);
