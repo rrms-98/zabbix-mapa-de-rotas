@@ -1185,7 +1185,7 @@
 			};
 			const node = el('div', {},
 				el('h5', {}, 'Rota no ar'), preview(false),
-				effects('up', 'Efeito da rota no ar', {dots: 'Luzes', arrows: 'Setas', dash: 'Traço', glow: 'Brilho', none: 'Parada'}),
+				effects('up', 'Efeito da rota no ar', {dots: 'Luzes', arrows: 'Setas', dash: 'Feixes', glow: 'Brilho', none: 'Parada'}),
 				speed, dirField, colorField,
 				el('h5', {}, 'Rota caída'), preview(true),
 				effects('down', 'Efeito da rota caída', {blink: 'Piscar', pulse: 'Pulsar', rings: 'Ondas', dash: 'Traço', none: 'Parada'}),

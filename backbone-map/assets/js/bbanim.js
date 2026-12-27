@@ -6,7 +6,9 @@
 	const SPEED = {slow: 20, normal: 45, fast: 100};
 	// Ciclos por segundo. Fica abaixo de 3 para não incomodar quem é sensível a luz piscando.
 	const RATE = {slow: 0.5, normal: 1, fast: 1.8};
-	const FRAME = 1000 / 30;
+	const FRAME = 1000 / 60;
+	const LAG = 28; // milissegundos entre quadros: acima disso, em média, usa o desenho leve a 30 por segundo
+	const EDGE = 'rgba(20, 32, 43, .75)';
 
 	/* Recorta o segmento na área visível (Liang-Barsky); devolve as frações de início e fim. */
 	const clip = (x1, y1, x2, y2, w, h, pad) => {
@@ -81,19 +83,53 @@
 		ctx.lineCap = 'round';
 	};
 
-	/* Riscos com a cauda sumindo atrás: numa linha só, dá para ver para que lado cada um vai. */
-	const trails = (ctx, runs, phase, way, width, color, size) => {
-		const parts = 6, piece = 2.5 + size, gap = 70 + size * 15;
+	/* Pedaço da rota entre duas distâncias, acrescentado ao caminho aberto em "ctx". */
+	const slice = (ctx, run, from, to, start) => {
+		let i = start;
+		while (i < run.length - 1 && run[i].d <= from) i++;
+		const at = (d) => {
+			const a = run[i - 1], b = run[i], f = b.d > a.d ? (d - a.d) / (b.d - a.d) : 0;
+			return [a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f];
+		};
+		ctx.moveTo(...at(from));
+		const first = i;
+		while (i < run.length - 1 && run[i].d < to) { ctx.lineTo(run[i].x, run[i].y); i++; }
+		ctx.lineTo(...at(to));
+		return first;
+	};
+
+	/* Feixes que correm pela rota: a ponta forte vai na frente e a cauda some atrás, então o sentido aparece até num print. */
+	const beams = (ctx, runs, phase, way, width, color, size, gap, layers) => {
+		const long = Math.min(gap * 0.6, 26 + size * 10);
 		ctx.lineCap = 'butt';
-		ctx.setLineDash([piece + 0.5, gap - piece - 0.5]);
-		for (const run of runs) {
-			for (let i = 0; i < parts; i++) {
-				ctx.lineDashOffset = run[0].d - phase + way * i * piece;
-				stroke(ctx, [run], width, color, (1 - i / parts) ** 1.6);
+		ctx.strokeStyle = color;
+		ctx.lineWidth = width;
+		// Camadas com a mesma ponta e cada vez mais curtas: somadas, formam o degradê. Só os pedaços acesos são desenhados.
+		for (let layer = 0; layer < layers; layer++) {
+			const piece = long * (1 - layer / layers);
+			ctx.globalAlpha = (0.2 + layer * 0.12) * (layers < 5 ? 1.8 : 1);
+			ctx.beginPath();
+			for (const run of runs) {
+				const begin = run[0].d, end = run[run.length - 1].d;
+				let index = 1;
+				for (let head = Math.ceil((begin - long - phase) / gap) * gap + phase; head < end + long; head += gap) {
+					const from = Math.max(begin, way > 0 ? head - piece : head), to = Math.min(end, way > 0 ? head : head + piece);
+					if (from < to) index = slice(ctx, run, from, to, index);
+				}
 			}
+			ctx.stroke();
 		}
-		ctx.setLineDash([]);
 		ctx.lineCap = 'round';
+		ctx.globalAlpha = 1;
+		// Ponta clara com a borda da cor escolhida.
+		ctx.fillStyle = color;
+		ctx.beginPath();
+		along(runs, gap, phase, (x, y) => { ctx.moveTo(x, y); ctx.arc(x, y, width / 2 + 1.2, 0, 7); });
+		ctx.fill();
+		ctx.fillStyle = '#ffffff';
+		ctx.beginPath();
+		along(runs, gap, phase, (x, y) => { ctx.moveTo(x, y); ctx.arc(x, y, width / 4 + 0.4, 0, 7); });
+		ctx.fill();
 	};
 
 	const middle = (path, w, h) => {
@@ -114,7 +150,7 @@
 	};
 
 	/* route: {path, width, color, down, cfg, phase, cycle, w, h} */
-	const paint = (ctx, route) => {
+	const paint = (ctx, route, light = false) => {
 		const {path, width, color, cfg} = route, runs = path.runs;
 		if (!runs.length) return;
 		ctx.save();
@@ -122,10 +158,16 @@
 		const wave = (1 - Math.cos(route.cycle * 2 * Math.PI)) / 2;
 
 		if (route.down) {
-			if (cfg.down === 'blink') stroke(ctx, runs, width + 1, color, wave);
+			if (cfg.down === 'blink') {
+				stroke(ctx, runs, width + 5 + cfg.size * 3, color, 0.3 * wave);
+				stroke(ctx, runs, width + 1, color, wave);
+			}
 			else if (cfg.down === 'pulse') {
-				const step = route.cycle % 1;
-				stroke(ctx, runs, width + step * (8 + cfg.size * 5), color, 0.6 * (1 - step));
+				// Duas ondas alternadas, que saem rápido e param aos poucos.
+				for (const shift of [0, 0.5]) {
+					const step = (route.cycle / 2 + shift) % 1;
+					stroke(ctx, runs, width + (1 - (1 - step) ** 2) * (10 + cfg.size * 5), color, 0.45 * (1 - step) ** 1.5);
+				}
 				stroke(ctx, runs, width, color, 1);
 			}
 			else if (cfg.down === 'dash') dashes(ctx, runs, route.phase, Math.max(2, width * 0.6), '#ffffff', cfg.size);
@@ -138,7 +180,7 @@
 						const step = (route.cycle / 2 + shift) % 1;
 						ctx.globalAlpha = 1 - step;
 						ctx.beginPath();
-						ctx.arc(at.x, at.y, 5 + step * (16 + cfg.size * 8), 0, 7);
+						ctx.arc(at.x, at.y, 5 + (1 - (1 - step) ** 2) * (16 + cfg.size * 8), 0, 7);
 						ctx.stroke();
 					}
 					ctx.globalAlpha = 1;
@@ -158,27 +200,34 @@
 		}
 
 		const both = cfg.dir === 'both', ways = both ? [1, -1] : [cfg.dir === 'ba' ? -1 : 1];
-		if (cfg.up === 'glow') stroke(ctx, runs, width + 3 + cfg.size * 4, color, 0.1 + wave * 0.4);
-		else if (cfg.up === 'dash' && both) {
-			for (const way of ways) trails(ctx, runs, route.phase * way, way, Math.max(2, width * 0.6), cfg.color, cfg.size);
+		if (cfg.up === 'glow') {
+			stroke(ctx, runs, width + 4 + cfg.size * 4, color, 0.12 + wave * 0.38);
+			stroke(ctx, runs, Math.max(1, width * 0.4), '#ffffff', 0.1 + wave * 0.5);
 		}
-		else if (cfg.up === 'dash') dashes(ctx, runs, route.phase * ways[0], Math.max(1.5, width * 0.5), cfg.color, cfg.size);
+		else if (cfg.up === 'dash') {
+			// Espaço de sobra entre os feixes: a cor da rota, que diz o estado, continua aparecendo.
+			const gap = (both ? 110 : 70) + cfg.size * 16;
+			for (const way of ways) beams(ctx, runs, route.phase * way + (way < 0 && both ? gap / 2 : 0), way, Math.max(2, width), cfg.color, cfg.size, gap, light ? 2 : 5);
+		}
 		else for (const way of ways) {
 			const gap = 50 + cfg.size * 10, phase = route.phase * way + (way < 0 ? gap / 2 : 0);
 			ctx.fillStyle = cfg.color;
-			ctx.strokeStyle = color;
-			ctx.lineWidth = 1.5;
+			// Borda escura e fina: destaca o efeito da cor da rota e do mapa.
+			ctx.strokeStyle = EDGE;
+			ctx.lineWidth = 1;
 			if (cfg.up === 'dots') {
-				const radius = Math.max(width / 2, 1.5) + cfg.size * 0.8;
+				const radius = Math.max(width / 2, 1.5) + 0.6 + cfg.size * 0.7;
 				along(runs, gap, phase, (x, y) => {
-					ctx.globalAlpha = 0.35;
-					ctx.beginPath(); ctx.arc(x, y, radius * 1.9, 0, 7); ctx.fill();
+					for (const [far, alpha] of [[2.4, 0.16], [1.7, 0.28]]) {
+						ctx.globalAlpha = alpha;
+						ctx.beginPath(); ctx.arc(x, y, radius * far, 0, 7); ctx.fill();
+					}
 					ctx.globalAlpha = 1;
 					ctx.beginPath(); ctx.arc(x, y, radius, 0, 7); ctx.fill(); ctx.stroke();
 				});
 			}
 			else if (cfg.up === 'arrows') {
-				const s = width / 2 + 2 + cfg.size * 1.5;
+				const s = width / 2 + 3 + cfg.size * 1.5;
 				along(runs, gap, phase, (x, y, angle) => {
 					ctx.save();
 					ctx.translate(x, y);
@@ -226,7 +275,7 @@
 			pane.style.pointerEvents = 'none';
 			this.canvas = L.DomUtil.create('canvas', 'leaflet-zoom-hide', pane);
 			map.on('zoomstart', () => { this.zooming = true; this.canvas.style.visibility = 'hidden'; });
-			map.on('zoomend', () => { this.zooming = false; this.canvas.style.visibility = ''; this.project(); });
+			map.on('zoomend', () => { this.zooming = this.light = false; this.lag = 0; this.canvas.style.visibility = ''; this.project(); });
 			map.on('move resize viewreset', () => this.zooming || this.project());
 			document.addEventListener('visibilitychange', () => this.start());
 		}
@@ -256,7 +305,7 @@
 			const size = this.map.getSize();
 			L.DomUtil.setPosition(this.canvas, this.map.containerPointToLayerPoint([0, 0]));
 			const ctx = fitCanvas(this.canvas, size.x, size.y);
-			if (this.enabled) for (const route of this.routes.values()) paint(ctx, route);
+			if (this.enabled) for (const route of this.routes.values()) paint(ctx, route, this.light);
 		}
 
 		start() {
@@ -266,7 +315,10 @@
 			const tick = (now) => {
 				if (!this.enabled || document.hidden || !this.routes.size) { this.timer = null; this.draw(); return; }
 				this.timer = requestAnimationFrame(tick);
-				if (now - last < FRAME - 2) return;
+				if (now - last < (this.light ? FRAME * 2 : FRAME) - 2) return;
+				// Média, para um engasgo só não mudar o desenho.
+				this.lag = (this.lag || FRAME) * 0.95 + Math.min(100, now - last) * 0.05;
+				if (this.lag > LAG) this.light = true;
 				const seconds = Math.min(0.1, (now - last) / 1000);
 				last = now;
 				for (const route of this.routes.values()) advance(route, seconds);
