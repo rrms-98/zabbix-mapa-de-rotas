@@ -90,6 +90,8 @@
 		},
 		'DM4370': {
 			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, make: true, tint: .6,
+			// Pequeno: com a lente comum a câmera ficaria perto demais e deformaria. E não enche o quadro, para não parecer do tamanho dos de 44 cm.
+			lens: 4, tilt: .15, fill: .76,
 			blocks: [
 				{type: 'G', first: 1, cols: 2, fill: .747, shape: 'rj45', box: [-3.3, .04, -1.41, 1.11, 21.38]},
 				...[['G', 5, 1.09], ['G', 7, 3], ['T', 1, 4.9], ['T', 3, 6.8]].map(([type, first, x]) => ({type, first, cols: 1, fill: .69, box: [x - .81, x + .81, -1.42, 1.12, 21.46]}))
@@ -528,7 +530,7 @@
 		const std = (color, roughness, metalness = 0, more = {}) => new T.MeshStandardMaterial({color, roughness, metalness, ...more});
 		const paint = std('#2a2b2e', .62, .25, {bumpMap: rough(.35), bumpScale: .5});
 		const nickel = std('#d6d1c8', .34, .9), zinc = std('#c3c8cb', .42, .8), pin = std('#e2e4e5', .22, 1), gold = std('#d9a441', .3, .9);
-		const plastic = std('#101113', .55), hollow = std('#08090a', .9, 0, {side: T.BackSide}), tunnel = std('#1d1a16', .7, .5, {side: T.BackSide}), dull = std('#131416', .95);
+		const plastic = std('#101113', .55), pinned = std('#3c3e41', .4, .6), hollow = std('#08090a', .9, 0, {side: T.BackSide}), tunnel = std('#1d1a16', .8, .3, {side: T.BackSide, envMapIntensity: .2}), dull = std('#0d0e0f', 1, 0, {envMapIntensity: .3});
 
 		const round = (Kind, x0, x1, y0, y1, r) => {
 			const s = new Kind();
@@ -567,8 +569,11 @@
 		], (p) => {
 			const {c} = p;
 			c.save();
-			c.letterSpacing = '4px';
-			p.text('DATACOM', -9.02, 1.67, .4, white, 'left', false, '"Segoe UI Light", "Segoe UI", Arial');
+			c.letterSpacing = '7px';
+			c.translate((-9.02 + W / 2) * 170, 0);
+			c.scale(1.12, 1);
+			c.translate(-(-9.02 + W / 2) * 170, 0);
+			p.text('DATACOM', -9.02, 1.66, .38, white, 'left', false, '"Segoe UI Light", "Segoe UI", Arial');
 			c.restore();
 			const word = (text, x, y, size = .21, align = 'center') => p.text(text, x, y, size, white, align, false, '"Segoe UI", "Noto Sans", Arial');
 			word('DM4370 4GT+4GX+4XS', -6.48, 1.65, .28, 'left');
@@ -688,10 +693,10 @@
 		put(all, new T.PlaneGeometry(DEPTH, H), std('#fff', .7, 0, {map: sides.map(), transparent: true}), -W / 2 - .008, 0, FRONT - DEPTH / 2).rotation.y = -Math.PI / 2;
 		for (const [x, z] of [[-1, 14.5], [-1, 2.2], [1, 14.5], [1, 5]]) {
 			const screw = new T.Group();
-			put(screw, new T.CylinderGeometry(.17, .22, .08, 24), zinc).rotation.z = -Math.PI / 2;
+			put(screw, new T.CylinderGeometry(.15, .2, .06, 24), pinned).rotation.z = -Math.PI / 2;
 			block(screw, plastic, .035, .045, -.12, .12, -.02, .02);
 			block(screw, plastic, .035, .045, -.02, .02, -.12, .12);
-			screw.position.set(x * (W / 2 + .03), -1.25, REAR_Z + z);
+			screw.position.set(x * (W / 2 - .01), -1.25, REAR_Z + z);
 			if (x < 0) screw.rotation.y = Math.PI;
 			all.add(screw);
 		}
@@ -763,7 +768,7 @@
 			this.size = bounds.getSize(new T.Vector3());
 			if (this.model.make) this.room = studio(T, this.renderer, this.scene, bounds);
 			for (const slot of slots(this.model)) this.addSlot(slot);
-			this.camera = new T.PerspectiveCamera(20, 2, 1, 2000);
+			this.camera = new T.PerspectiveCamera(this.model.lens ?? 20, 2, 1, 2000);
 			const canvas = this.renderer.domElement;
 			this.box.append(canvas);
 			this.controls = new OrbitControls(this.camera, canvas);
@@ -848,8 +853,8 @@
 			this.camera.setViewOffset(w, h, 0, Math.round(h * .1), w, h);
 			const half = Math.tan(this.camera.fov * Math.PI / 360);
 			const before = this.far;
-			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * .8 / half) * 1.06 + this.size.z / 2;
-			this.controls.minDistance = this.size.z / 2 + 8;
+			this.far = Math.max(this.size.x / 2 / (half * this.camera.aspect), this.size.y * .8 / half) * 1.06 / (this.model.fill ?? 1) + this.size.z / 2;
+			this.controls.minDistance = this.size.z / 2 + (this.model.lens ? this.far * .3 : 8);
 			this.controls.maxDistance = this.far * 2;
 			// Ao mudar a janela, mantém o ângulo e a aproximação de antes.
 			if (before) this.camera.position.sub(this.controls.target).multiplyScalar(this.far / before).add(this.controls.target);
@@ -861,7 +866,7 @@
 		face(side, smooth = true) {
 			cancelAnimationFrame(this.turning);
 			const {T} = this, start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
-			const end = {theta: side === 'back' ? Math.PI : 0, phi: Math.PI / 2 - .12, radius: this.far}, from = this.controls.target.clone();
+			const end = {theta: side === 'back' ? Math.PI : 0, phi: Math.PI / 2 - (this.model.tilt ?? .12), radius: this.far}, from = this.controls.target.clone();
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				this.controls.target.lerpVectors(from, this.center, k);
