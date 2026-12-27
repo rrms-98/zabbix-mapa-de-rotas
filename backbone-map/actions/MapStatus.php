@@ -3,6 +3,7 @@
 namespace Modules\BackboneMap\Actions;
 
 use API;
+use CSeverityHelper;
 use Manager;
 use Modules\BackboneMap\Includes\Store;
 
@@ -252,7 +253,7 @@ class MapStatus extends Base {
 
 		$triggers = $hosts
 			? API::Trigger()->get([
-				'output' => ['triggerid', 'description', 'priority'],
+				'output' => ['triggerid', 'description', 'priority', 'lastchange'],
 				'selectHosts' => ['hostid'],
 				'hostids' => array_keys($hosts),
 				'filter' => ['value' => TRIGGER_VALUE_TRUE],
@@ -271,7 +272,13 @@ class MapStatus extends Base {
 				}
 
 				$entry = &$result[$host['hostid']];
-				$entry['problems'][] = ['name' => $trigger['description'], 'severity' => (int) $trigger['priority']];
+				$entry['problems'][] = [
+					'name' => $trigger['description'],
+					'severity' => (int) $trigger['priority'],
+					'level' => CSeverityHelper::getName((int) $trigger['priority']),
+					'color' => '#'.(CSeverityHelper::getColor((int) $trigger['priority']) ?? '97AAB3'),
+					'age' => max(0, time() - (int) $trigger['lastchange'])
+				];
 
 				if ($trigger['priority'] >= TRIGGER_SEVERITY_HIGH) {
 					$entry['state'] = 'down';

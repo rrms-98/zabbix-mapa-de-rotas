@@ -210,13 +210,26 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 }
 .bb-menu-text .bb-swatch { margin-right: 7px; }
 /* Cartão ao passar o mouse */
-#bbmap .bb-card-tip { padding: 0; background: var(--bb-bg); color: var(--bb-text); border: 1px solid var(--bb-line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); white-space: normal; font: inherit; }
+#bbmap .bb-card-tip { padding: 0; background: var(--bb-bg); color: var(--bb-text); border: 1px solid var(--bb-line); border-radius: 2px; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); white-space: normal; font: inherit; }
 #bbmap .bb-card-tip::before { display: none; }
 .bb-cross .bb-card-tip { display: none; }
 .bb-tip { box-sizing: border-box; width: max-content; min-width: 200px; max-width: 306px; padding-bottom: 12px; line-height: 18px; }
 .bb-tip-route { width: 306px; }
-.bb-tip-top { padding: 11px 14px 10px; border-radius: 9px 9px 0 0; background: linear-gradient(100deg, color-mix(in srgb, var(--chip, transparent) 5%, transparent), color-mix(in srgb, var(--chip, transparent) 24%, transparent)); }
-.bb-tip-top .bb-chip { background: var(--bb-bg); }
+.bb-tip-top { padding: 11px 14px 10px; border-bottom: 1px solid var(--bb-line); }
+.bb-tip-top .bb-chip { border-radius: 2px; }
+.bb-card-tip .bb-tip-flow > div { border-radius: 2px; }
+.bb-tip-host { width: 320px; max-width: 320px; padding-bottom: 0; }
+.bb-tip-state { flex: none; display: inline-flex; align-items: center; gap: 6px; line-height: 20px; white-space: nowrap; }
+.bb-tip-state i, .bb-tip-route-line i { width: 8px; height: 8px; border-radius: 50%; }
+.bb-tip-title { display: flex; justify-content: space-between; margin-bottom: 4px; color: var(--bb-muted); }
+.bb-tip-alert { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; }
+.bb-tip-alert > .bb-device-level { flex: none; min-width: 60px; padding: 0 4px; box-sizing: border-box; text-align: center; }
+.bb-tip-alert small { display: block; line-height: 16px; }
+.bb-tip-route-line { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: 0 10px; padding: 4px 0; }
+.bb-tip-route-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-tip-route-line small { grid-column: 2; line-height: 16px; white-space: pre; font-variant-numeric: tabular-nums; }
+.bb-tip-foot { margin-top: 12px; padding: 8px 14px; border-top: 1px solid var(--bb-line); font-size: 11px; }
+.bb-tip-top + .bb-tip-foot { margin-top: 0; border-top: 0; }
 .bb-tip-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .bb-tip-head strong { font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
 .bb-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 9px; background: color-mix(in srgb, var(--chip) 20%, transparent); white-space: nowrap; }
@@ -506,8 +519,8 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device { --side: 24px; --row: 11px; display: flex; flex-direction: column; width: min(1440px, 100%); max-height: 100%; font-size: 13px; background: var(--bb-bg); border: 1px solid var(--bb-line); box-shadow: 0 8px 30px rgba(0, 0, 0, .35); outline: 0; }
 .bb-device-top { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px var(--side); border-bottom: 1px solid var(--bb-line); }
 .bb-device-full { height: min(980px, 100%); }
-/* O painel do mapa volta quando o equipamento é fechado. */
-#bbmap:has(> .bb-device-back) .bb-panel { visibility: hidden; }
+/* O painel e o cartão do mapa voltam quando o equipamento é fechado. */
+#bbmap:has(> .bb-device-back) :is(.bb-panel, .bb-card-tip) { visibility: hidden; }
 .bb-device-name { flex: 1; min-width: 0; }
 .bb-device-name strong { display: block; font-size: 18px; line-height: 24px; overflow-wrap: anywhere; }
 .bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 4px; }

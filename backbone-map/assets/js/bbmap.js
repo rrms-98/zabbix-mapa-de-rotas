@@ -1416,6 +1416,7 @@
 			const object = this.objects.get(id), status = this.status[id], state = STATES[status?.state];
 			if (!object) return el('div');
 			if (object.type === SERVICE) return arc !== undefined && object.geom.length > 1 ? this.arcTip(object, arc) : this.serviceTip(object);
+			if (object.type === POINT && object.hostid) return this.hostTip(object, status);
 			const facts = [object.type === LINE && km(object.length_m), object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
 			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
@@ -1427,10 +1428,37 @@
 				links.slice(0, 2),
 				links.length > 2 && el('div', {class: 'bb-tip-part bb-muted'}, `Mais ${plural(links.length - 2, 'vínculo', 'vínculos')}. Clique para ver.`),
 				this.groupsOf(id).map((group) => this.lagLine(group, 'bb-tip-part')),
-				object.hostid && el('div', {class: 'bb-tip-part'}, object.host_name || 'Host sem acesso'),
 				object.type === LINE && !links.length && el('div', {class: 'bb-tip-part bb-muted'}, 'Nenhuma porta vinculada'),
 				alerts.length > 0 && el('ul', {class: 'bb-tip-part bb-tip-alerts'}, alerts.slice(0, 3).map((name) => el('li', {}, name)),
 					alerts.length > 3 && el('li', {}, `e mais ${alerts.length - 3}`)));
+		}
+
+		/* Cartão de um host: os alertas dele e as rotas que passam por ele, da pior para a melhor. */
+		hostTip(object, status) {
+			const LABELS = {ok: 'Sem alertas', high: 'Com alerta', down: 'Com problema'}, ORDER = ['down', 'high', 'unknown', 'ok'];
+			const state = status && (LABELS[status.state] ? status.state : 'unknown'), problems = status?.problems || [];
+			const model = window.BbDevice?.MODELS[this.devices[object.hostid]]?.label, host = object.host_name || 'Host sem acesso';
+			const facts = [host !== object.name && host, model, object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
+			const routes = [...this.objects.values()].filter(({type}) => type === LINE).map((route) => {
+				const ends = route.links.flatMap((link, index) => ['a', 'b'].filter((side) => link[side] && String(link[side].hostid) === String(object.hostid)).map((side) => this.status[route.objectid]?.links?.[index]?.[side] || {}));
+				return ends.length && {route, ends, state: STATES[this.stateOf(route.objectid)] ? this.stateOf(route.objectid) : 'unknown'};
+			}).filter(Boolean).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.route.name.localeCompare(b.route.name, 'pt-BR', {numeric: true}));
+			const more = (list, max) => list.length > max && el('div', {class: 'bb-muted'}, `e mais ${list.length - max}`);
+			const traffic = ({ends, state}) => {
+				const flows = ends.filter((end) => end.in || end.out);
+				if (state === 'down') return 'Caída';
+				return ends.length > 1 ? `${ends.length} portas neste host` : flows.length ? [flows[0].in && '↓ ' + flows[0].in, flows[0].out && '↑ ' + flows[0].out].filter(Boolean).join('  ') : 'Sem dado de tráfego';
+			};
+			return el('div', {class: 'bb-tip bb-tip-host'},
+				el('div', {class: 'bb-tip-top'},
+					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), state && el('span', {class: 'bb-tip-state'}, el('i', {style: 'background:' + STATES[state].color}), LABELS[state] || STATES[state].label)),
+					facts && el('div', {class: 'bb-muted'}, facts)),
+				problems.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(problems.length))),
+					problems.slice(0, 3).map((one) => el('div', {class: 'bb-tip-alert'}, one.level && el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level),
+						el('span', {}, one.name.replace(/\s*\(\s*\)/g, ''), one.age !== undefined && el('small', {class: 'bb-muted'}, 'há ' + span(one.age))))), more(problems, 3)),
+				routes.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Rotas', el('span', {}, String(routes.length))),
+					routes.slice(0, 3).map((one) => el('div', {class: 'bb-tip-route-line'}, el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.route.name), el('small', {class: 'bb-muted'}, traffic(one)))), more(routes, 3)),
+				el('div', {class: 'bb-tip-foot bb-muted'}, model ? 'Clique para ver o equipamento em 3D' : 'Clique para ver os detalhes'));
 		}
 
 		/* Download e upload de uma porta, com a miniatura das últimas horas. */
