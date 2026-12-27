@@ -60,6 +60,34 @@
 			],
 			parts: REAR
 		},
+		// Gabinete montado em CHASSIS, com as portas do arquivo do S24X6Q.
+		'S6720-50L-HI-48S': {
+			label: 'S6720-50L-HI-48S', match: /S6720-50L-HI-48S/i, file: 'S6730-S24X6Q', note: 'As portas 45 a 48 e as duas 100GE são de uso alternado.',
+			blocks: [
+				...[0, 11.79, 23.58].map((x, i) => ({type: 'X', first: 1 + i * 16, cols: 8, box: [-21.305 + x, -9.79 + x, -1.49, 1.136, 21.5]})),
+				...UPLINKS.map((block, i) => ({...block, type: i ? 'Q' : 'C'}))
+			],
+			parts: [
+				{type: 'M', n: 1, side: 'back', box: [.25, 1.75, -1.2, -.02, -20.85]},
+				{type: 'power', n: 1, side: 'back', box: [11.65, 22, -2.05, 2.05, -20.85]},
+				{type: 'fan', n: 1, side: 'back', box: [2.35, 11.55, -2.05, 2.05, -20.85]},
+				{type: 'fan', n: 2, side: 'back', box: [-11.4, -2.2, -2.05, 2.05, -20.85]},
+				{type: 'power', n: 2, side: 'back', box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
+			]
+		},
+		'S6720-54C-EI-48S-DC': {
+			label: 'S6720-54C-EI-48S-DC', match: /S6720-54C-EI-48S-DC/i, file: 'S6730-S24X6Q',
+			blocks: [
+				...[0, 1, 2, 3].map((i) => ({type: 'X', first: 1 + i * 12, cols: 6, box: [-20.2 + i * 8.83, -11.515 + i * 8.83, -1.431, 1.111, 21.5]})),
+				{type: 'Q', first: 1, cols: 1, box: [15.93, 17.911, -1.456, 1.097, 21.5]}
+			],
+			parts: [
+				{type: 'M', n: 1, box: [18.45, 19.9, -1.3, -.19, 21.25]},
+				{type: 'fan', n: 1, side: 'back', box: [-1.27, 8.65, -2, 2, -21.32]},
+				{type: 'power', n: 2, side: 'back', box: [-11.32, -1.37, -2, 2, -21.32]},
+				{type: 'power', n: 1, side: 'back', box: [-22, -11.42, -2, 2, -21.32]}
+			]
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -101,19 +129,25 @@
 
 	/* Porta do Zabbix de uma peça: XGigabitEthernet0/0/5 é a peça X5 do equipamento 0 da pilha. */
 	const portOf = (port, model) => {
+		const all = slots(model), drawn = new Set(all.map(({id}) => id));
+		let other = null;
 		for (const text of [String(port.port ?? ''), String(port.label ?? '').split('(')[0]]) {
-			for (const type of new Set(slots(model).map((slot) => slot.type).filter(isPort))) {
+			for (const type of new Set(all.map((slot) => slot.type).filter(isPort))) {
 				const {plain, test} = PORTS[type];
 				if (plain) {
 					const number = text.trim().match(plain);
 					if (number) return {unit: 0, id: type + +number[1]};
 					continue;
 				}
-				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/\\d+/(\\d+)\\s*$`, 'i'));
-				if (found) return {unit: +found[1], id: type + +found[2]};
+				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/0/(\\d+)\\s*$`, 'i'));
+				if (!found) continue;
+				// Há modelos com 40GE em dois tipos de porta: vale o que tem esse número. O do meio é a placa; 0 é o próprio equipamento.
+				const at = {unit: +found[1], id: type + +found[2]};
+				if (drawn.has(at.id)) return at;
+				other ??= at;
 			}
 		}
-		return null;
+		return other;
 	};
 
 	/* Número da fonte ou do ventilador no nome do item: "POWER Card 0/PWR2" é a 2 e "Fonte 0/5" é a 5. */
@@ -126,7 +160,10 @@
 
 	/* Itens de uma peça. Os números do Zabbix podem começar em 0 ou pular: vale a ordem. */
 	const partItems = (parts, kind, n, count) => {
-		const own = parts.filter((part) => part.kind === kind), numbers = [...new Set(own.map(partNumber).filter((one) => one !== null))].sort((a, b) => a - b);
+		const own = parts.filter((part) => part.kind === kind);
+		// Uma peça só, como a bandeja com dois ventiladores do S6720-EI: é tudo dela.
+		if (count === 1) return {items: own, shared: []};
+		const numbers = [...new Set(own.map(partNumber).filter((one) => one !== null))].sort((a, b) => a - b);
 		const at = numbers.every((one) => one >= 1 && one <= count) ? n : numbers[n - 1];
 		const items = own.filter((part) => partNumber(part) === at && at !== undefined);
 		return {items, shared: own.filter((part) => partNumber(part) === null)};
@@ -238,6 +275,220 @@
 		decal.material.map = map;
 	};
 
+	/* S6720: a Huawei não publica o 3D. O gabinete é montado aqui, com as medidas e as figuras do manual, e as portas são as
+	   peças do S24X6Q, que são do mesmo tamanho. Tudo em centímetros, com o centro do painel no zero; atrás, x é o de quem olha. */
+	const FRONT = 21.2;
+	const painter = (T, width, height) => {
+		const S = 90, canvas = document.createElement('canvas'), c = canvas.getContext('2d');
+		canvas.width = Math.round(width * S);
+		canvas.height = Math.round(height * S);
+		const X = (x) => (x + width / 2) * S, Y = (y) => (height / 2 - y) * S;
+		const p = {
+			path: (points, color, line) => {
+				c.beginPath();
+				points.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](X(x), Y(y)));
+				c.closePath();
+				if (color) { c.fillStyle = color; c.fill(); }
+				if (line) { c.strokeStyle = line; c.lineWidth = .05 * S; c.stroke(); }
+			},
+			rect: (x0, x1, y0, y1, color, line) => p.path([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], color, line),
+			dot: (x, y, r, color, line) => { c.beginPath(); c.arc(X(x), Y(y), r * S, 0, 7); c.fillStyle = color; c.fill(); if (line) { c.strokeStyle = line; c.lineWidth = .05 * S; c.stroke(); } },
+			text: (words, x, y, size, color = '#222', align = 'left', bold = false) => { c.font = `${bold ? 'bold ' : ''}${size * S}px Arial, sans-serif`; c.textAlign = align; c.textBaseline = 'middle'; c.fillStyle = color; c.fillText(words, X(x), Y(y)); },
+			hex: (x, y, r, color) => p.path([0, 1, 2, 3, 4, 5].map((k) => [x + r * Math.sin(k * Math.PI / 3), y + r * Math.cos(k * Math.PI / 3)]), color),
+			// Grade de colmeia com o canto de cima cortado, como nos módulos da Huawei.
+			vent: (x0, x1, y0, y1, r, color, cell = '#0b0b0c', cut = .9) => {
+				const edge = [[x0, y0], [x1, y0], [x1, y1], [x0 + cut, y1], [x0, y1 - cut]];
+				p.path(edge, color);
+				c.save();
+				c.beginPath();
+				edge.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](X(x), Y(y)));
+				c.clip();
+				const dx = r * 2.02, dy = r * 1.75;
+				for (let j = 0; y0 + j * dy < y1 + r; j++) for (let x = x0 + (j % 2 ? dx / 2 : 0); x < x1 + r; x += dx) p.hex(x, y0 + j * dy, r * .9, cell);
+				c.restore();
+				p.path(edge, null, '#77797b');
+			},
+			screw: (x, y, r = .32) => { p.dot(x, y, r, '#17181a', '#5b5d60'); p.rect(x - r * .6, x + r * .6, y - .04, y + .04, '#777'); p.rect(x - .04, x + .04, y - r * .6, y + r * .6, '#777'); },
+			// Conector de rede: a trava fica para cima ou para baixo.
+			rj45: (x0, x1, y0, y1, up) => {
+				p.rect(x0, x1, y0, y1, '#d8dadb', '#8b8e90');
+				const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = (x1 - x0) * .4, h = (y1 - y0) * .4, k = up ? 1 : -1;
+				p.path([[-w, -h * k], [w, -h * k], [w, h * .3 * k], [w * .5, h * .3 * k], [w * .5, h * k], [-w * .5, h * k], [-w * .5, h * .3 * k], [-w, h * .3 * k]].map(([x, y]) => [cx + x, cy + y]), '#111');
+				for (let i = 0; i < 8; i++) { const x = cx - w * .7 + i * w * .2; p.rect(x - .02, x + .02, cy - h * k, cy - h * .55 * k, '#b98a3c'); }
+			},
+			usb: (x0, x1, y0, y1) => { p.rect(x0, x1, y0, y1, '#101112', '#b9bcbe'); p.rect(x0 + (x1 - x0) * .4, x1 - (x1 - x0) * .2, y0 + .15, y1 - .15, '#e8eaeb'); },
+			map: () => { const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8; return map; }
+		};
+		return p;
+	};
+	const pairs = (p, x0, step, first, cols, color) => {
+		p.rect(x0, x0 + step * cols, 1.16, 1.5, color);
+		for (let k = 0; k < cols; k++) p.text(`${first + k * 2}▼▲${first + k * 2 + 1}`, x0 + step * (k + .5), 1.33, .24, '#111', 'center');
+	};
+	const STEP = 11.515 / 8, BLUE = '#2ba9e0', YELLOW = '#f5e71c';
+
+	const CHASSIS = {
+		'S6720-50L-HI-48S': {
+			height: 4.36, depth: 42,
+			cages: [['optical_interface_16', 0], ['optical_interface_16', 11.79], ['optical_interface_16', 23.58], ['optical_ports_12-40GE', 0], ['optical_ports_12-40GE_1', 0], ['optical_ports_12-40GE_2', 0]],
+			holes: [[-21.305, -9.79], [-9.515, 2], [2.275, 13.79], [14.135, 16.116], [16.713, 18.694], [19.287, 21.268]],
+			front: (p) => {
+				p.rect(-22.1, 22.1, -2.18, 2.18, '#dfe1e2');
+				p.rect(-22.1, 22.1, 1.78, 2.18, '#2c2d2f');
+				p.rect(-22.1, 22.1, -2.18, -2.1, '#2c2d2f');
+				[0, 11.79, 23.58].forEach((x, i) => pairs(p, -21.305 + x, STEP, 1 + i * 16, 8, BLUE));
+				[[14.135, 1, '40G/100G'], [16.713, 3, '40G'], [19.287, 5, '40G']].forEach(([x, n, speed]) => { pairs(p, x, 1.981, n, 1, YELLOW); p.text(speed, x + .99, -1.78, .3, '#222', 'center'); });
+				for (const x of [16.415, 18.99]) for (let y = -1.2; y < 1.1; y += .48) p.hex(x, y, .15, '#222');
+				[['SYS', -21.1], ['MST', -19.85], ['ID', -18.5]].forEach(([word, x]) => { p.text(word, x, -1.83, .26); p.dot(x + .72, -1.83, .1, '#fff', '#444'); });
+				p.text('HUAWEI', -17.2, -1.83, .36, '#111', 'left', true);
+				p.text('S6720-50L-HI-48S', -15.4, -1.83, .33);
+				p.text('10G/1G', -3.8, -1.83, .27, '#222', 'center');
+				p.text('Dual-purpose Port 45/46 10G or Port 2 100G', 10.8, -1.68, .2, '#222', 'right');
+				p.text('Dual-purpose Port 47/48 10G or Port 1 100G', 10.8, -1.94, .2, '#222', 'right');
+				[10.92, 12.36].forEach((x, i) => { p.rect(x, x + 1.4, -1.9, -1.62, YELLOW); p.text(String(2 - i), x + .7, -1.76, .24, '#111', 'center'); });
+			},
+			handles: [-17.9, -6.52, 7.27, 15.64],
+			back: (p) => {
+				p.rect(-22.1, 22.1, -2.18, 2.18, '#2b2b2d');
+				const power = (x) => {
+					p.rect(x, x + 10.45, -2.1, 2.1, '#303032', '#141415');
+					p.screw(x + .82, 1.45);
+					p.text('STATUS', x + 1.35, 1.5, .26, '#ddd');
+					p.dot(x + 1.9, 1, .1, '#8d9092');
+					p.vent(x + 2.16, x + 5.85, -1.6, 1.6, .27, '#5b5d60');
+					p.rect(x + 6.05, x + 9.5, -1.55, 1.55, '#3b3b3e', '#8b8e90');
+					p.rect(x + 6.5, x + 7.25, -.95, .95, '#1a1a1c', '#66686b');
+					p.path([[x + 7.55, -1.25], [x + 9.25, -1.25], [x + 9.25, .75], [x + 8.8, 1.25], [x + 7.55, 1.25]], '#0d0d0e', '#5b5d60');
+					for (const [a, b] of [[8.1, .7], [8.6, 0], [8.1, -.7]]) p.rect(x + a, x + a + .45, b - .1, b + .1, '#e4e6e7');
+					p.dot(x + 9.95, 0, .24, '#0c0c0d', '#55575a');
+					p.text('PAC-600WA-B', x + .6, -1.86, .3, '#eee');
+					p.text('~100-240V;50/60 Hz;8A', x + 6, -1.86, .24, '#ddd');
+				};
+				const fan = (x) => {
+					p.rect(x, x + 9.3, -2.1, 2.1, '#303032', '#141415');
+					p.screw(x + .4, 1.45);
+					p.text('STATUS', x + .85, 1.5, .24, '#ddd');
+					p.vent(x + 1.5, x + 8.75, -1.6, 1.6, .27, '#5b5d60');
+					p.text('FAN-40HA-B', x + .25, -1.86, .28, '#eee');
+				};
+				power(-22.05); fan(-11.6); fan(2.13); power(11.5);
+				p.rect(-1.8, -.2, 1.25, 1.62, '#f3b9b3');
+				p.text('CONSOLE', -1, 1.43, .24, '#7a2018', 'center');
+				p.rj45(-1.75, -.25, .02, 1.2, true);
+				p.rj45(-1.75, -.25, -1.2, -.02, false);
+				p.rect(-1.8, -.2, -1.62, -1.25, '#f3b9b3');
+				p.text('ETH', -1, -1.43, .24, '#7a2018', 'center');
+				p.text('HUAWEI', 1.95, 1.8, .3, '#fff', 'right', true);
+				[['SYS', 1.3], ['MST', .85]].forEach(([word, y]) => { p.text(word, .95, y, .22, '#ddd'); p.dot(1.75, y, .08, '#8d9092'); });
+				[['ACT', .3], ['L/A', -.4], ['ID', -.95]].forEach(([word, y]) => p.text(word, .1, y, .2, '#ddd'));
+				p.usb(1.05, 1.6, -1.3, .1);
+				p.text('◀PWR1 FAN1', -1.95, -1.88, .22, '#ddd');
+				p.text('FAN2 PWR2▶', 2, -1.88, .22, '#ddd', 'right');
+			}
+		},
+		'S6720-54C-EI-48S-DC': {
+			height: 4.44, depth: 42.47,
+			// Grupos de 12 portas: o bloco de 8 duas vezes, com duas colunas uma sobre a outra.
+			cages: [...[0, 1, 2, 3].flatMap((i) => [0, 2].map((k) => ['optical_interface_12', 9.478 - 20.2 + i * 8.83 + k * 5.79 / 4])), ['optical_ports_12-40GE', 15.93 - 14.135]],
+			holes: [...[0, 1, 2, 3].map((i) => [-20.2 + i * 8.83, -11.515 + i * 8.83]), [15.93, 17.911]],
+			front: (p) => {
+				p.rect(-22.1, 22.1, -2.22, 2.22, '#d6d8d9');
+				p.rect(-22.1, 22.1, 1.98, 2.22, '#2c2d2f');
+				p.rect(-22.1, 22.1, -2.22, -2.02, '#2c2d2f');
+				for (let x = -20.05; x < 17.9; x += .43) p.hex(x, 1.74, .16, '#1b1c1d');
+				for (let y = -1.4; y < 1.6; y += .42) p.hex(15.36, y, .16, '#1b1c1d');
+				for (let i = 0; i < 4; i++) pairs(p, -20.2 + i * 8.83, 5.79 / 4, 1 + i * 12, 6, BLUE);
+				pairs(p, 15.93, 1.981, 1, 1, YELLOW);
+				p.text('40G', 16.92, -1.76, .3, '#222', 'center');
+				p.text('S6720-54C-EI-48S', -20.2, -1.76, .36, '#111');
+				p.rect(-22.1, -20.45, -2.02, 1.98, '#3c3d40');
+				p.text('HUAWEI', -21.28, 1.7, .33, '#fff', 'center', true);
+				['PWR1', 'PWR2', 'SYS', 'STAT', 'SPED', 'STCK'].forEach((word, i) => { p.text(word, -21.85, 1.2 - i * .36, .24, '#eee'); p.dot(-20.75, 1.2 - i * .36, .1, '#8d9092', '#111'); });
+				p.rect(-21.75, -20.8, -1.62, -1.24, '#2a2b2d', '#77797b');
+				p.text('MODE', -21.28, -1.43, .22, '#eee', 'center');
+				p.rect(18.4, 19.95, 1.02, 1.36, '#f3b9b3');
+				p.text('CONSOLE', 19.18, 1.19, .23, '#7a2018', 'center');
+				p.rj45(18.45, 19.9, -.13, .98, true);
+				p.rj45(18.45, 19.9, -1.3, -.19, false);
+				p.rect(18.4, 19.95, -1.7, -1.36, '#f3b9b3');
+				p.text('ETH', 19.18, -1.53, .23, '#7a2018', 'center');
+				p.text('▼', 20.75, 1, .3, '#222', 'center');
+				p.usb(20.4, 21.1, -1.2, .55);
+				p.text('USB', 20.75, -1.55, .24, '#222', 'center');
+			},
+			handles: [-3.8, 15.2],
+			back: (p) => {
+				p.rect(-22.1, 22.1, -2.22, 2.22, '#2b2b2d');
+				p.dot(-20.47, 1.2, .5, '#c9cccd', '#77797b');
+				p.rect(-20.72, -20.22, 1.15, 1.25, '#444');
+				p.rect(-20.52, -20.42, .95, 1.45, '#444');
+				p.rect(-19.75, -18.8, .75, 1.65, '#f2c500', '#7a6400');
+				p.dot(-19.28, 1.2, .33, '#f2c500', '#222');
+				p.rect(-19.31, -19.25, 1.2, 1.47, '#222');
+				[[.18, 1.2], [.12, 1.1], [.06, 1]].forEach(([w, y]) => p.rect(-19.28 - w, -19.28 + w, y - .02, y + .02, '#222'));
+				p.rect(-21.95, -18.8, -2, -1.62, null, '#ccc');
+				p.text('CARD  FAN  PWR2  PWR1', -20.38, -1.81, .23, '#ddd', 'center');
+				for (const [x0, x1] of [[-18.67, -8.7], [1.32, 11.37]]) p.rect(x0, x1, -2.05, 2.05, '#3d3c3b', '#141415');
+				p.screw(-18.2, 0);
+				p.screw(-9.15, 0);
+				p.rect(-8.7, 1.32, -2.05, 2.05, '#303032', '#141415');
+				p.text('STATUS', -8.15, 1.55, .27, '#ddd');
+				p.dot(-7.6, 1, .12, '#8d9092');
+				p.vent(-7.28, -.23, -1.65, 1.55, .2, '#5b5d60');
+				for (const x of [-5.84, -1.75]) {
+					p.dot(x, 0, 1.08, '#d4d6d7', '#222');
+					p.rect(x + .05, x + .5, -.95, .95, '#b89a63');
+					for (let j = -5; j < 6; j++) for (let i = -5; i < 6; i++) { const a = (i + (j % 2 ? .5 : 0)) * .4, b = j * .35; if (Math.hypot(a, b) < 1.15) p.path([0, 1, 2, 3, 4, 5].map((k) => [x + a + .23 * Math.sin(k * Math.PI / 3), b + .23 * Math.cos(k * Math.PI / 3)]), null, '#26272a'); }
+				}
+				p.text('FAN-060B-B', -8.5, -1.83, .32, '#eee');
+				p.screw(.72, 0);
+				p.rect(11.37, 22.05, -2.05, 2.05, '#303032', '#141415');
+				p.screw(11.75, 1.5);
+				p.text('STATUS', 12.25, 1.55, .27, '#ddd');
+				p.dot(12.8, 1, .12, '#8d9092');
+				p.vent(13.07, 16.8, -1.6, 1.6, .3, '#c3c6c8');
+				p.text('PDC-350WA-B', 11.6, -1.83, .32, '#eee');
+				p.rect(18.85, 20.05, -1.6, 1.15, '#161618', '#77797b');
+				for (const y of [-.9, .45]) { p.rect(19, 19.9, y - .5, y + .5, '#050506', '#444'); p.rect(19.15, 19.75, y - .28, y - .2, '#e4e6e7'); }
+				p.text('RTN(+)', 20.25, .45, .27, '#ddd');
+				p.text('NEG(-)', 20.25, -.9, .27, '#ddd');
+				p.text('-48V~-60V;11A', 18, -1.84, .26, '#ddd');
+			}
+		}
+	};
+
+	const chassis = (T, source, {cages, holes, height, depth, front, back, handles}) => {
+		const W = 44.2, H = height, group = new T.Group(), rear = FRONT - depth;
+		const add = (geometry, material, x = 0, y = 0, z = 0) => { const mesh = new T.Mesh(geometry, material); mesh.position.set(x, y, z); group.add(mesh); return mesh; };
+		const shell = new T.MeshStandardMaterial({color: '#3a3c3f', roughness: .55, metalness: .25}), none = new T.MeshBasicMaterial({visible: false});
+		add(new T.BoxGeometry(W, H, depth), [shell, shell, shell, shell, none, none], 0, 0, FRONT - depth / 2);
+		add(new T.PlaneGeometry(W - .1, H - .1), new T.MeshBasicMaterial({color: '#0d0d0e'}), 0, 0, 14.8);
+
+		// A frente é vazada onde ficam as portas.
+		const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((point) => new T.Vector2(...point));
+		const face = new T.Shape(box(-W / 2, W / 2, -H / 2, H / 2));
+		for (const [x0, x1] of holes) face.holes.push(new T.Path(box(x0 + .04, x1 - .04, -1.42, 1.08).reverse()));
+		const plate = new T.ShapeGeometry(face), {position, uv} = plate.attributes;
+		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
+		const drawn = (draw) => { const p = painter(T, W, H); draw(p); return new T.MeshStandardMaterial({map: p.map(), roughness: .7}); };
+		add(plate, drawn(front), 0, 0, FRONT);
+		add(new T.PlaneGeometry(W, H), drawn(back), 0, 0, rear).rotation.y = Math.PI;
+
+		source.updateMatrixWorld(true);
+		for (const [name, x] of cages) {
+			const from = source.getObjectByName(name), cage = from.clone();
+			from.matrixWorld.decompose(cage.position, cage.quaternion, cage.scale);
+			cage.position.x += x;
+			group.add(cage);
+		}
+		const metal = new T.MeshStandardMaterial({color: '#d3d6d8', roughness: .35, metalness: .3});
+		for (const x of handles) {
+			add(new T.CylinderGeometry(.19, .19, 3, 16), metal, -x, 0, rear - 1.7);
+			for (const y of [-1.4, 1.4]) add(new T.CylinderGeometry(.17, .17, 1.7, 12), metal, -x, y, rear - .85).rotation.x = Math.PI / 2;
+		}
+		return group;
+	};
+
 	const COLORS = {ok: '#1fc95a', high: '#f0b000', down: '#e02f2f', select: '#1a8cff'};
 
 	class View {
@@ -249,8 +500,9 @@
 			const url = (path) => new URL(path, location.href).href, lib = url(this.lib);
 			const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
 			if (this.dead) return;
-			const device = this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+			let device = this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
 			if (this.model.print) adapt(T, device, this.model);
+			if (CHASSIS[this.name]) device = chassis(T, device, CHASSIS[this.name]);
 			this.device = device;
 			this.T = T;
 			if (this.dead) { this.free(); return; }

@@ -7,3 +7,6 @@ O nome do arquivo é o modelo do equipamento. A posição das portas e fontes fi
 
 O S6730-H24X6C e o S6730-H48X6C não têm arquivo próprio: usam o do S6730-S24X6Q, que tem o mesmo gabinete, e o texto
 e as portas da frente são trocados na tela.
+
+O S6720-50L-HI-48S e o S6720-54C-EI-48S-DC têm o gabinete montado em assets/js/bbdevice.js, a partir das medidas e figuras do
+manual da Huawei, com as peças das portas do mesmo arquivo.
