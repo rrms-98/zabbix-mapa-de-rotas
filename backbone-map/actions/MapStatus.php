@@ -133,7 +133,7 @@ class MapStatus extends Base {
 			}
 
 			$triggers = API::Trigger()->get([
-				'output' => ['triggerid', 'description', 'priority'],
+				'output' => ['triggerid', 'description', 'priority', 'lastchange'],
 				'selectItems' => ['itemid'],
 				'itemids' => array_keys($used),
 				'filter' => ['value' => TRIGGER_VALUE_TRUE],
@@ -144,10 +144,7 @@ class MapStatus extends Base {
 
 			foreach ($triggers as $trigger) {
 				foreach ($trigger['items'] as $item) {
-					$problems[$item['itemid']][$trigger['triggerid']] = [
-						'name' => $trigger['description'],
-						'severity' => (int) $trigger['priority']
-					];
+					$problems[$item['itemid']][$trigger['triggerid']] = self::problem($trigger);
 				}
 			}
 		}
@@ -239,6 +236,19 @@ class MapStatus extends Base {
 		return $result;
 	}
 
+	/** Alerta com o nome e a cor da gravidade como estão configurados no Zabbix. */
+	private static function problem(array $trigger): array {
+		$severity = (int) $trigger['priority'];
+
+		return [
+			'name' => $trigger['description'],
+			'severity' => $severity,
+			'level' => CSeverityHelper::getName($severity),
+			'color' => '#'.(CSeverityHelper::getColor($severity) ?? '97AAB3'),
+			'age' => max(0, time() - (int) $trigger['lastchange'])
+		];
+	}
+
 	private function loadHosts(array $hostids): array {
 		if (!$hostids) {
 			return [];
@@ -272,13 +282,7 @@ class MapStatus extends Base {
 				}
 
 				$entry = &$result[$host['hostid']];
-				$entry['problems'][] = [
-					'name' => $trigger['description'],
-					'severity' => (int) $trigger['priority'],
-					'level' => CSeverityHelper::getName((int) $trigger['priority']),
-					'color' => '#'.(CSeverityHelper::getColor((int) $trigger['priority']) ?? '97AAB3'),
-					'age' => max(0, time() - (int) $trigger['lastchange'])
-				];
+				$entry['problems'][] = self::problem($trigger);
 
 				if ($trigger['priority'] >= TRIGGER_SEVERITY_HIGH) {
 					$entry['state'] = 'down';

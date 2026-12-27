@@ -267,12 +267,35 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 /* Painel da rota com gráfico */
 #bbmap { --bb-in: #257de0; --bb-out: #c2418f; }
 [color-scheme=dark] #bbmap { --bb-in: #338ced; --bb-out: #e24d8b; }
-#bbmap .bb-panel.bb-detail { width: 362px; max-width: calc(100% - 20px); padding: 14px 12px 12px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); }
+#bbmap .bb-panel.bb-detail { width: 362px; max-width: calc(100% - 20px); padding: 14px 12px 12px; border-radius: 2px; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
 .bb-detail .bb-head { gap: 10px; align-items: flex-start; }
 .bb-detail .bb-head h4 { flex: 1; min-width: 0; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
-.bb-detail .bb-chip { line-height: 20px; border-radius: 10px; }
+.bb-detail .bb-chip { line-height: 20px; border-radius: 2px; }
 #bbmap .bb-detail .bb-facts { margin: 2px 0 10px; }
-.bb-detail .bb-card { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; }
+.bb-detail .bb-card { margin: 10px 0 0; padding: 10px 12px; border-radius: 2px; }
+#bbmap .bb-detail :is(.bb-flow-tiles > div, .bb-segments, .bb-segments .bb-choice-item, .bb-menu-open, .bb-chip) { border-radius: 2px; }
+.bb-detail .bb-card + .bb-traffic { margin-top: 12px; }
+.bb-link, .bb-route-alerts { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bb-line); }
+.bb-link-rail { display: flex; align-items: center; gap: 0; color: var(--bb-muted); font-size: 11px; line-height: 14px; }
+.bb-link-rail i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.bb-link-rail span { flex: 1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.bb-link-rail span::before, .bb-link-rail span::after { content: ''; flex: 1; border-top: 3px solid var(--rail); }
+.bb-link-cut span::before, .bb-link-cut span::after { border-top-style: dashed; }
+.bb-link-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 6px 0 10px; line-height: 18px; overflow-wrap: anywhere; }
+.bb-link-who > :last-child { text-align: right; }
+#bbmap .bb-link-who > :last-child .bb-host-link { margin-left: auto; text-align: right; }
+.bb-link small { display: block; font-size: 11px; line-height: 16px; }
+.bb-link table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.bb-link :is(td, th) { padding: 7px 0; border-top: 1px solid var(--bb-line); vertical-align: top; line-height: 18px; }
+.bb-link th { width: 96px; color: var(--bb-muted); font-weight: normal; text-align: center; white-space: nowrap; }
+.bb-link th.bb-flow-in, .bb-link th.bb-flow-out { color: color-mix(in srgb, var(--flow) 75%, var(--bb-text)); }
+.bb-link td { font-weight: bold; font-variant-numeric: tabular-nums; }
+.bb-link td:last-child { text-align: right; }
+.bb-link-use .bb-tip-bar { margin: 3px 0 2px; border-radius: 0; }
+.bb-link-use .bb-tip-bar i { border-radius: 0; }
+.bb-link td:last-child .bb-tip-bar i { margin-left: auto; }
+.bb-link-charts { display: flex; flex-wrap: wrap; gap: 0 12px; font-weight: normal; }
+.bb-link td:last-child .bb-link-charts { justify-content: flex-end; }
 .bb-detail .bb-state i { width: 8px; height: 8px; }
 .bb-port-note { overflow-wrap: anywhere; }
 .bb-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }

@@ -1433,6 +1433,11 @@
 					alerts.length > 3 && el('li', {}, `e mais ${alerts.length - 3}`)));
 		}
 
+		alertLines(problems) {
+			return problems.map((one) => el('div', {class: 'bb-tip-alert'}, one.level && el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level),
+				el('span', {}, one.name.replace(/\s*\(\s*\)/g, ''), one.age !== undefined && el('small', {class: 'bb-muted'}, 'há ' + span(one.age)))));
+		}
+
 		/* Cartão de um host: os alertas dele e as rotas que passam por ele, da pior para a melhor. */
 		hostTip(object, status) {
 			const LABELS = {ok: 'Sem alertas', high: 'Com alerta', down: 'Com problema'}, ORDER = ['down', 'high', 'unknown', 'ok'];
@@ -1454,8 +1459,7 @@
 					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), state && el('span', {class: 'bb-tip-state'}, el('i', {style: 'background:' + STATES[state].color}), LABELS[state] || STATES[state].label)),
 					facts && el('div', {class: 'bb-muted'}, facts)),
 				problems.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(problems.length))),
-					problems.slice(0, 3).map((one) => el('div', {class: 'bb-tip-alert'}, one.level && el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level),
-						el('span', {}, one.name.replace(/\s*\(\s*\)/g, ''), one.age !== undefined && el('small', {class: 'bb-muted'}, 'há ' + span(one.age))))), more(problems, 3)),
+					this.alertLines(problems.slice(0, 3)), more(problems, 3)),
 				routes.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Rotas', el('span', {}, String(routes.length))),
 					routes.slice(0, 3).map((one) => el('div', {class: 'bb-tip-route-line'}, el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.route.name), el('small', {class: 'bb-muted'}, traffic(one)))), more(routes, 3)),
 				el('div', {class: 'bb-tip-foot bb-muted'}, model ? 'Clique para ver o equipamento em 3D' : 'Clique para ver os detalhes'));
@@ -1973,28 +1977,34 @@
 			const content = [];
 			// Descrição curta fica na linha dos dados; a longa ganha o próprio parágrafo.
 			const descr = (object.descr || '').trim(), short = descr.length <= 60 && !descr.includes('\n');
-			const facts = [object.type === LINE && ['Traçado', km(object.length_m)], object.type === LINE && object.info?.fiber_m && ['Fibra', km(object.info.fiber_m)],
-				object.grp && ['Pasta', object.grp], descr && short && ['Descrição', descr]].filter(Boolean);
-			if (facts.length) content.push(el('p', {class: 'bb-muted bb-facts'}, facts.map(([name, value]) => el('span', {}, name + ' ', el('b', {}, value)))));
-			if (descr && !short) content.push(el('p', {class: 'bb-descr'}, descr));
-
 			const ends = object.links.flatMap((link, index) => {
 				const same = link.a && link.b && link.a.hostid !== undefined && link.a.hostid === link.b.hostid && link.a.port === link.b.port;
 				return ['a', 'b'].filter((side) => link[side] && !(same && side === 'b'))
 					.map((side) => ({key: `${index}${side}`, index, side, end: link[side], now: status?.links?.[index]?.[side]}));
 			});
+			// Com os dois lados, a distância aparece no desenho do enlace.
+			const paired = ends.some(({side, index}) => side === 'a' && ends.some((one) => one.side === 'b' && one.index === index));
+			const facts = [object.type === LINE && !paired && ['Traçado', km(object.length_m)], object.type === LINE && object.info?.fiber_m && ['Fibra', km(object.info.fiber_m)],
+				object.grp && ['Pasta', object.grp], descr && short && ['Descrição', descr]].filter(Boolean);
+			if (facts.length) content.push(el('p', {class: 'bb-muted bb-facts'}, facts.map(([name, value]) => el('span', {}, name + ' ', el('b', {}, value)))));
+			if (descr && !short) content.push(el('p', {class: 'bb-descr'}, descr));
+
 			for (const group of this.groupsOf(id)) {
 				content.push(el('div', {class: 'bb-card bb-lag-of'}, this.lagLine(group), button('Ver enlace', () => this.selectLag(group.groupid), 'btn-link')));
 			}
 			if (object.info?.fault) content.push(this.faultCard(object));
 			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
 			if (flows.length) content.push(this.trafficBlock(id, flows));
+			// O mesmo alerta pode vir das duas pontas: aparece uma vez só, do mais grave para o menos grave.
+			const alerts = [...new Map(ends.flatMap(({now}) => now?.problems || []).map((one) => [one.name, one])).values()].sort((a, b) => b.severity - a.severity);
+			if (alerts.length) content.push(el('div', {class: 'bb-route-alerts'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(alerts.length))), this.alertLines(alerts)));
 			// Cada par de portas na sua linha: lado A à esquerda e lado B à direita.
 			for (const index of new Set(ends.map((end) => end.index))) {
-				content.push(el('div', {class: 'bb-ends'}, ends.filter((end) => end.index === index).map(({end, now, side}) => this.endCard(end, now, side))));
+				const pair = ends.filter((end) => end.index === index);
+				content.push(pair.length > 1 ? this.linkCard(object, pair) : el('div', {class: 'bb-ends'}, pair.map(({end, now, side}) => this.endCard(end, now, side))));
 			}
 			if (object.hostid) {
-				content.push(el('div', {class: 'bb-card'}, object.host_name ? this.hostLink(object.hostid, object.host_name) : el('b', {}, 'Host sem acesso'), this.problems(status?.problems),
+				content.push(el('div', {class: 'bb-card'}, object.host_name ? this.hostLink(object.hostid, object.host_name) : el('b', {}, 'Host sem acesso'), this.alertLines(status?.problems || []),
 					object.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
 			}
 			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
@@ -2996,6 +3006,35 @@
 			load();
 		}
 
+		/* O enlace desenhado: lado A ligado ao lado B, e os valores dos dois frente a frente. */
+		linkCard(object, pair) {
+			const states = pair.map(({now}) => STATES[now?.state] ? now.state : 'unknown'), state = ['down', 'high', 'unknown', 'ok'].find((name) => states.includes(name));
+			const who = ({end, now, side}, i) => {
+				const note = now?.label ? portLabel(now.label).match(/\(([\s\S]+)\)$/)?.[1].trim() : '';
+				return el('div', {}, el('small', {class: 'bb-muted'}, 'Lado ' + side.toUpperCase() + ' · ' + STATES[states[i]].label),
+					end.keep !== undefined ? el('div', {class: 'bb-muted'}, 'Host sem acesso para o seu usuário.') : [this.hostLink(end.hostid, end.host_name), el('div', {}, portName(end, now)), note && el('div', {class: 'bb-muted'}, note)].filter(Boolean));
+			};
+			const row = (name, cell, cls = '') => {
+				const cells = pair.map(cell);
+				return cells.some(Boolean) && el('tr', {}, el('td', {}, cells[0] || el('span', {class: 'bb-muted'}, '–')), el('th', {scope: 'row', class: cls}, name), el('td', {}, cells[1] || el('span', {class: 'bb-muted'}, '–')));
+			};
+			const use = ({now}) => now?.util !== undefined && el('div', {class: 'bb-link-use'}, now.util.toLocaleString('pt-BR') + '%',
+				el('div', {class: 'bb-tip-bar'}, el('i', {style: `width:${Math.min(100, Math.max(1, now.util))}%;background:${STATES[now.util >= 80 ? 'high' : 'ok'].color}`})));
+			const light = ({end, now}) => now?.rx && el('div', {}, now.rx, now.rx_loss !== undefined && el('small', {class: 'bb-loss', title: `Normal: ${end.ref.rx} dBm`}, `${now.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal`));
+			const charts = ({now}) => {
+				const links = [['Tráfego', ['in', 'out']], ['Potência', ['rx', 'tx']]].map(([name, roles]) => [name, roles.map((role) => now?.itemids?.[role]).filter(Boolean)]).filter(([, ids]) => ids.length);
+				return links.length > 0 && el('div', {class: 'bb-link-charts'}, links.map(([name, ids]) => el('a', {href: 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&'), target: '_blank'}, name)));
+			};
+			return el('div', {class: 'bb-link'},
+				el('div', {class: 'bb-link-rail' + (state === 'down' ? ' bb-link-cut' : ''), style: '--rail:' + STATES[state].color},
+					el('i', {style: 'background:' + STATES[states[0]].color}), el('span', {}, km(object.length_m)), el('i', {style: 'background:' + STATES[states[1]].color})),
+				el('div', {class: 'bb-link-who'}, pair.map(who)),
+				el('table', {}, el('tbody', {}, [
+					row('↓ Download', ({now}) => now?.in, 'bb-flow-in'), row('↑ Upload', ({now}) => now?.out, 'bb-flow-out'), row('Uso', use), row('Velocidade', ({now}) => now?.speed),
+					row('Potência RX', light), row('Potência TX', ({now}) => now?.tx), row('Gráficos', charts)
+				])));
+		}
+
 		/* Cartão de uma ponta, em três partes: quem é, os números e os atalhos. Lado a lado, as partes ficam na mesma altura. */
 		endCard(end, status, side = null) {
 			const tag = side && el('small', {class: 'bb-end-side'}, 'Lado ' + side.toUpperCase());
@@ -3016,7 +3055,8 @@
 					rows.length > 0 && el('dl', {class: 'bb-end-rows'}, rows.map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
 					this.useBar(status),
 					status?.rx_loss !== undefined && el('div', {class: 'bb-loss'}, `Sinal ${status.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal (${end.ref.rx} dBm)`),
-					this.problems(status?.problems)),
+					// Na rota os alertas têm um bloco próprio.
+					!side && this.alertLines(status?.problems || [])),
 				(graph.length > 0 || optical.length > 0) && el('div', {class: 'bb-links'},
 					graph.length > 0 && el('a', {href: chart(graph), target: '_blank'}, 'Gráfico de tráfego'),
 					optical.length > 0 && el('a', {href: chart(optical), target: '_blank'}, 'Gráfico da potência'))
