@@ -2788,7 +2788,9 @@
 				select.addEventListener('change', () => setModel(select.value, true));
 				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
 					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
-				view?.ready && view.paint(states(), chosen, traffic());
+				if (!view?.ready) return;
+				view.supply(new Set(BbDevice.slots(MODELS[model]).filter((one) => one.type === 'power' && BbDevice.isDc(itemsOf(one).items)).map(({id}) => id)));
+				view.paint(states(), chosen, traffic());
 			};
 			const pick = (id) => { chosen = id; info.scrollTop = 0; draw(); };
 

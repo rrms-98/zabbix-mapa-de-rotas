@@ -9,8 +9,8 @@
 		{type: 'fan', n: 2, side: 'back', box: [6.15, 10.15, -2.05, 1.9, -20.9]},
 		{type: 'fan', n: 3, side: 'back', box: [1.95, 5.95, -2.05, 1.9, -20.9]},
 		{type: 'fan', n: 4, side: 'back', box: [-2.3, 1.75, -2.05, 1.9, -20.9]},
-		{type: 'power', n: 1, side: 'back', box: [-11.8, -2.75, -2.05, 1.9, -20.9]},
-		{type: 'power', n: 2, side: 'back', box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
+		{type: 'power', n: 1, side: 'back', dc: 'PDC1000S12-DB', box: [-11.8, -2.75, -2.05, 1.9, -20.9]},
+		{type: 'power', n: 2, side: 'back', dc: 'PDC1000S12-DB', box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
 	];
 
 	const UPLINKS = [[14.135, 16.116], [16.713, 18.694], [19.287, 21.268]].map(([x0, x1], i) => ({type: 'C', first: 1 + i * 2, cols: 1, box: [x0, x1, -1.456, 1.097, 21.5]}));
@@ -195,6 +195,10 @@
 	};
 
 	/* Situação de uma peça do desenho. Entrada de reserva sem energia não é defeito, a não ser que haja alerta. */
+	/* A fonte é DC? Diz o item de tipo de alimentação ou o modelo do módulo (PDC...). Sem isso, fica como AC. */
+	const isDc = (items) => items.some(({name, value}) => /\bPDC[-\d]/i.test(`${name} ${value ?? ''}`)
+		|| (/tipo|type|mod[eo]|aliment/i.test(name) && /^\s*(dc|cc|corrente cont[ií]nua)\b/i.test(value ?? '')));
+
 	const partHealth = (slot, items) => {
 		const now = health(items);
 		return now === 'down' && slot?.spare && !items.some(({problems}) => problems.length) ? null : now;
@@ -372,14 +376,20 @@
 				[10.92, 12.36].forEach((x, i) => { p.rect(x, x + 1.4, -1.9, -1.62, YELLOW); p.text(String(2 - i), x + .7, -1.76, .24, '#111', 'center'); });
 			},
 			handles: [-17.9, -6.52, 7.27, 15.64],
-			back: (p) => {
+			back: (p, dc) => {
 				p.rect(-22.1, 22.1, -2.18, 2.18, '#2b2b2d');
-				const power = (x) => {
+				const power = (x, id) => {
 					p.rect(x, x + 10.45, -2.1, 2.1, '#303032', '#141415');
 					p.screw(x + .82, 1.45);
 					p.text('STATUS', x + 1.35, 1.5, .26, '#ddd');
 					p.dot(x + 1.9, 1, .1, '#8d9092');
 					p.vent(x + 2.16, x + 5.85, -1.6, 1.6, .27, '#5b5d60');
+					if (dc?.has(id)) {
+						p.rect(x + 7.05, x + 8.25, -1.4, 1.35, '#161618', '#77797b');
+						for (const [y, word] of [[.65, 'RTN(+)'], [-.7, 'NEG(-)']]) { p.rect(x + 7.2, x + 8.1, y - .5, y + .5, '#050506', '#444'); p.rect(x + 7.35, x + 7.95, y - .28, y - .2, '#e4e6e7'); p.text(word, x + 8.45, y, .27, '#ddd'); }
+						p.text('-48V~-60V', x + 6.6, -1.84, .26, '#ddd');
+						return;
+					}
 					p.rect(x + 6.05, x + 9.5, -1.55, 1.55, '#3b3b3e', '#8b8e90');
 					p.rect(x + 6.5, x + 7.25, -.95, .95, '#1a1a1c', '#66686b');
 					p.path([[x + 7.55, -1.25], [x + 9.25, -1.25], [x + 9.25, .75], [x + 8.8, 1.25], [x + 7.55, 1.25]], '#0d0d0e', '#5b5d60');
@@ -395,7 +405,7 @@
 					p.vent(x + 1.5, x + 8.75, -1.6, 1.6, .27, '#5b5d60');
 					p.text('FAN-40HA-B', x + .25, -1.86, .28, '#eee');
 				};
-				power(-22.05); fan(-11.6); fan(2.13); power(11.5);
+				power(-22.05, 'power1'); fan(-11.6); fan(2.13); power(11.5, 'power2');
 				p.rect(-1.8, -.2, 1.25, 1.62, '#f3b9b3');
 				p.text('CONSOLE', -1, 1.43, .24, '#7a2018', 'center');
 				p.rj45(-1.75, -.25, .02, 1.2, true);
@@ -497,7 +507,14 @@
 		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
 		const drawn = (draw) => { const p = painter(T, W, H); draw(p); return new T.MeshStandardMaterial({map: p.map(), roughness: .7}); };
 		add(plate, drawn(front), 0, 0, FRONT);
-		add(new T.PlaneGeometry(W, H), drawn(back), 0, 0, rear).rotation.y = Math.PI;
+		const behind = add(new T.PlaneGeometry(W, H), drawn(back), 0, 0, rear);
+		behind.rotation.y = Math.PI;
+		// Troca o conector das fontes DC, que aqui é pintado.
+		group.userData.supply = (dc) => {
+			behind.material.map.dispose();
+			behind.material.dispose();
+			behind.material = drawn((p) => back(p, dc));
+		};
 
 		source.updateMatrixWorld(true);
 		for (const [name, x] of cages) {
@@ -512,6 +529,70 @@
 			for (const y of [-1.4, 1.4]) add(new T.CylinderGeometry(.17, .17, 1.7, 12), metal, -x, y, rear - .85).rotation.x = Math.PI / 2;
 		}
 		return group;
+	};
+
+	/* Fonte DC do S6730, pelas fotos do módulo PDC1000S12-DB: o corpo é o da fonte AC do arquivo; mudam a tomada e a etiqueta.
+	   Devolve uma função que liga e desliga a troca. Medidas a partir do centro da fonte, vista de trás. */
+	const dcPower = (T, device, {dc: name, box: [x0, x1]}) => {
+		const cx = (x0 + x1) / 2, [L, R, B, U] = [.95, 4.42, -1.98, 1.82], hole = [2.2, 3.52, -1.5, .83], ray = new T.Raycaster();
+		device.updateMatrixWorld(true);
+		const hit = (u, y) => { ray.set(new T.Vector3(cx - u, y, -80), new T.Vector3(0, 0, 1)); return ray.intersectObject(device, true)[0]; };
+		const panel = hit(1.05, -1.7), handle = hit(-.28, .9), mesh = panel?.object;
+		if (!mesh || !handle) return () => {};
+
+		// Tira a tomada AC: os triângulos que cabem na área nova.
+		const whole = mesh.geometry, cut = whole.clone(), {position} = whole.attributes, order = whole.index, left = [], v = new T.Vector3();
+		for (let i = 0; i < (order?.count ?? position.count); i += 3) {
+			const three = [0, 1, 2].map((k) => order ? order.getX(i + k) : i + k);
+			const inside = three.every((k) => { v.fromBufferAttribute(position, k).applyMatrix4(mesh.matrixWorld); return cx - v.x > L && cx - v.x < R && v.y > B && v.y < U && v.z < panel.point.z + 3; });
+			if (!inside) left.push(...three);
+		}
+		cut.setIndex(left);
+
+		const group = new T.Group(), rect = (Kind, [a, b, c, d]) => new Kind([[a, c], [b, c], [b, d], [a, d]].map((point) => new T.Vector2(...point)));
+		const put = (geometry, material, x = 0, y = 0, z = 0) => { const one = new T.Mesh(geometry, material); one.position.set(x, y, z); group.add(one); return one; };
+		const std = (color, roughness, metalness = 0, more = {}) => new T.MeshStandardMaterial({color, roughness, metalness, ...more});
+		const [a, b, c, d] = hole, mx = (a + b) / 2, my = (c + d) / 2;
+		// Chapa na mesma cor da fonte: usa o material dela, com a cor de um ponto liso.
+		const face = rect(T.Shape, [L, R, B, U]);
+		face.holes.push(rect(T.Path, hole));
+		const plate = new T.ShapeGeometry(face);
+		if (panel.uv) for (let i = 0; i < plate.attributes.uv.count; i++) plate.attributes.uv.setXY(i, panel.uv.x, panel.uv.y);
+		put(plate, mesh.material, 0, 0, .015);
+		const rim = rect(T.Shape, hole);
+		rim.holes.push(rect(T.Path, [a + .16, b - .16, c + .16, d - .16]));
+		put(new T.ExtrudeGeometry(rim, {depth: .3, bevelEnabled: true, bevelSize: .03, bevelOffset: -.03, bevelThickness: .03, bevelSegments: 2}), std('#2b2d30', .5), 0, 0, -.1);
+		put(new T.BoxGeometry(b - a, d - c, 1.5), std('#0c0d0e', .8, 0, {side: T.BackSide}), mx, my, -.74);
+		put(new T.BoxGeometry(b - a - .3, .1, 1.1), std('#1c1d1f', .7), mx, my, -.5);
+		for (const y of [my + .52, my - .52]) put(new T.BoxGeometry(.56, .09, 1.1), std('#d9a441', .35, .6), mx, y, -.75);
+
+		const ink = painter(T, R - L, U - B, 130), ox = (L + R) / 2, oy = (B + U) / 2;
+		const word = (text, x, y, size) => ink.text(text, x - ox, y - oy, size, '#222', 'center');
+		word('NEG(-)', 1.62, .18, .24);
+		word('RTN(+)', 1.62, -1, .24);
+		ink.rect(3.74 - ox, 4.26 - ox, -1.43 - oy, .85 - oy, '#f1f2f2', '#b5b8ba');
+		const down = (p, text, x, y, size, color) => { p.c.save(); p.c.translate(x, y); p.c.rotate(Math.PI / 2); p.c.font = `${size}px Arial, sans-serif`; p.c.fillStyle = color; p.c.textAlign = 'center'; p.c.textBaseline = 'middle'; p.c.fillText(text, 0, 0); p.c.restore(); };
+		down(ink, '⎓ -48~-60 V; 30 A', (4 - L) * 130, (U + .29) * 130, 31, '#222');
+		put(new T.PlaneGeometry(R - L, U - B), std('#fff', .6, 0, {map: ink.map(), transparent: true}), ox, oy, .025);
+
+		// Etiqueta vermelha da alça, por cima da original.
+		const tag = painter(T, .7, 2.4, 200), {c: t} = tag;
+		t.fillStyle = '#e2231a';
+		t.beginPath();
+		t.roundRect(4, 4, 132, 472, 66);
+		t.fill();
+		tag.text('AIR OUT', 0, .8, .13, '#fff', 'center');
+		tag.dot(0, .5, .13, '#e2231a', '#fff');
+		down(tag, 'PWR', 92, 245, 25, '#fff');
+		down(tag, name, 50, 320, 25, '#fff');
+		put(new T.PlaneGeometry(.7, 2.4), std('#fff', .45, 0, {map: tag.map(), transparent: true}), -.28, -.07, panel.point.z - handle.point.z + .02);
+
+		group.position.set(cx, 0, panel.point.z);
+		group.rotation.y = Math.PI;
+		return (on) => {
+			mesh.geometry = on ? cut : whole;
+			if (on) device.add(group); else group.removeFromParent();
+		};
 	};
 
 	/* Datacom DM4370, modelado pelas fotos do fabricante: chapa, conectores, grades, ventilador e tomada com relevo.
@@ -876,6 +957,17 @@
 			this.blink();
 		}
 
+		/* Fontes DC, por id. As outras ficam com o conector do desenho original. */
+		supply(dc) {
+			const now = [...dc].sort().join();
+			if (now === (this.dc ?? '')) return;
+			this.dc = now;
+			this.device.userData.supply?.(dc);
+			this.swaps ??= new Map(slots(this.model).filter((slot) => slot.dc).map((slot) => [slot.id, dcPower(this.T, this.device, slot)]));
+			for (const [id, swap] of this.swaps) swap(dc.has(id));
+			this.draw();
+		}
+
 		moving() { return this.on.blink?.() ?? true; }
 
 		/* Pisca os LEDs das portas com tráfego, cada uma no seu tempo e mais rápido quanto maior o uso. Só redesenha quando algum muda. */
@@ -1000,5 +1092,5 @@
 
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
-	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, guess};
+	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, isDc, guess};
 })();
