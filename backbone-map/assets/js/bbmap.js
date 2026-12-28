@@ -286,6 +286,8 @@
 		return name || (/^\d+$/.test(port) ? 'Porta ' + port : port);
 	};
 
+	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
+
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
 	const CardTip = L.Tooltip.extend({
 		_setPosition(position) {
@@ -427,6 +429,8 @@
 			this.toggleSide(side !== '0', false);
 			this.map = L.map(this.canvas, {preferCanvas: true, doubleClickZoom: false, renderer: L.canvas({tolerance: 6, padding: 0.3})}).setView([-15, -52], 4);
 			this.map.setMaxZoom(19);
+			// O padrão de 3 pixels tomava por arrasto o clique de quem ainda está com o mouse em movimento.
+			if (this.map.dragging?._draggable) L.setOptions(this.map.dragging._draggable, {clickTolerance: 7});
 			// Contorno das rotas, por baixo de todas elas: sem ele a linha some no fundo claro.
 			this.map.createPane('bbcasing').style.zIndex = 390;
 			this.casings = L.canvas({pane: 'bbcasing', padding: 0.3});
@@ -1410,7 +1414,16 @@
 		}
 
 		shape(object) {
-			if (object.type === POINT) return L.circleMarker(object.geom, {radius: 6});
+			if (object.type === POINT) {
+				const point = L.circleMarker(object.geom, {radius: 7}), own = point._containsPoint;
+				// Aceita o mouse até um pouco fora da bolinha. Com dois hosts colados, vale o mais perto.
+				point._containsPoint = (at) => {
+					if (this.mode !== 'view') return own.call(point, at);
+					const far = at.distanceTo(point._point);
+					return far <= REACH && ![...this.shapes.values()].some((other) => other !== point && other._point && other._map && at.distanceTo(other._point) < far);
+				};
+				return point;
+			}
 			if (object.type === SERVICE) {
 				const arcs = this.arcsOf(object);
 				const spots = arcs.map((arc) => BbService.spots([arc]));
@@ -1448,7 +1461,7 @@
 			});
 			// A rota caída fica sem contorno: ele encheria os vãos do tracejado e sujaria o vermelho quando ela pisca.
 			shape.casing?.setStyle({weight: shape.options.weight + 2, opacity: down ? 0 : this.dimmed(id) ? 0.1 : 0.85});
-			if (this.stateOf(id) === 'down' || active) shape.bringToFront();
+			if (this.stateOf(id) === 'down' || active) { shape.bringToFront(); this.liftPoints(); }
 		}
 
 		/* Cartão que aparece ao passar o mouse. */
@@ -2170,7 +2183,17 @@
 			const object = this.objects.get(id), {down} = this.serviceNow(object), {dash} = BbService.KINDS[kindOf(object)];
 			const active = id === this.selected, faded = this.dimmed(id) || !active && this.objects.get(this.selected)?.type === SERVICE;
 			this.shapes.get(id).getLayers().forEach((line, i) => line.setStyle({color: down[i] ? STATES.down.color : object.color, weight: active ? 5 : 3, opacity: faded ? 0.18 : 0.95, dashArray: dash}));
-			if (active) this.shapes.get(id).bringToFront();
+			if (active) { this.shapes.get(id).bringToFront(); this.liftPoints(); }
+		}
+
+		/* Os pontos ficam sempre por cima: uma rota trazida para a frente cobria o host e ficava com o clique dele. */
+		liftPoints() {
+			if (this.lifting) return;
+			this.lifting = true;
+			queueMicrotask(() => {
+				this.lifting = false;
+				for (const [id, shape] of this.shapes) if (this.objects.get(id)?.type === POINT && shape._map) shape.bringToFront();
+			});
 		}
 
 		/* Etiquetas no mapa: o número de cada serviço e, com o tráfego ligado, os valores dos serviços e das rotas. */
@@ -2757,7 +2780,7 @@
 			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front', tab = null;
 			const opened = new Map();
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
-			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + STATES[key].color}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
+			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema'], ['unknown', 'Sem dado']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + (key === 'unknown' ? '#aab0b5' : STATES[key].color)}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
 			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
 			const time = el('span', {class: 'bb-muted'});
@@ -2802,7 +2825,12 @@
 			const states = () => {
 				const all = new Map(), found = ports();
 				for (const slot of BbDevice.slots(MODELS[model])) {
-					if (!isPort(slot.type)) { all.set(slot.id, BbDevice.partHealth(slot, itemsOf(slot).items)); continue; }
+					if (!isPort(slot.type)) {
+						const {items} = itemsOf(slot);
+						// Entrada de reserva sem energia tem dado: o LED dela fica apagado, não cinza.
+						all.set(slot.id, BbDevice.partHealth(slot, items) || (slot.spare && items.length ? null : 'unknown'));
+						continue;
+					}
 					const port = found.get(slot.id);
 					// Porta sem link só fica vermelha se fizer falta: tem alerta ou é de uma rota.
 					all.set(slot.id, !port || port.state === 'unknown' ? null : port.state !== 'down' ? port.problems.length ? 'high' : port.state : port.problems.length || uses(port).length ? 'down' : null);
@@ -2940,13 +2968,13 @@
 			}), 'Nenhuma porta no ar.');
 			// Uma linha por peça: "Fonte 0/PWR1: status" e "Fonte 0/PWR1: potência" são da mesma.
 			const partTable = () => {
-				const groups = new Map();
+				const groups = new Map(), twin = new Map(Object.keys(PARTS).flatMap((kind) => [...BbDevice.twins(data.parts, kind, count(kind))]));
 				for (const part of data.parts.filter(({kind}) => kind !== 'health')) {
-					const [, name, reading] = part.name.match(/^(.+?):\s+(.+)$/) || [null, part.name, ''];
+					const [, own, reading] = part.name.match(/^(.+?):\s+(.+)$/) || [null, part.name, ''], name = twin.has(part) ? `${PARTS[part.kind]} ${twin.get(part)}` : own;
 					groups.set(name, [...groups.get(name) || [], {...part, reading}]);
 				}
 				return grid(['Peça', 'Situação', 'Leituras'], [...groups].filter(([, items]) => items.some(({value, problems}) => value !== null || problems.length)).map(([name, items]) => {
-					const now = BbDevice.partHealth(BbDevice.slots(MODELS[model]).find((slot) => !isPort(slot.type) && itemsOf(slot).items.some(({name}) => name === items[0].name)), items);
+					const now = BbDevice.partHealth(BbDevice.slots(MODELS[model]).find((slot) => !isPort(slot.type) && itemsOf(slot).items.some(({itemid}) => itemid === items[0].itemid)), items);
 					return el('tr', {}, el('td', {}, name), el('td', {}, now ? mark(now, now === 'ok' ? 'Normal' : 'Com problema') : el('span', {class: 'bb-muted'}, '–')),
 						el('td', {}, el('div', {class: 'bb-device-reads'}, items.filter(({value}) => value !== null).map((item) => el('span', {}, item.reading && el('span', {class: 'bb-muted'}, item.reading + ' '), item.value + old(item.age))))));
 				}), 'Este host não tem itens de fonte nem de ventilador no Zabbix.');

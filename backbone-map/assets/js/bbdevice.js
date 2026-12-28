@@ -175,11 +175,25 @@
 		return first ? +first[1] : null;
 	};
 
+	/* Itens de mesmo nome, um por peça ("#0: Fan status" duas vezes): o que os separa é a ordem em que foram criados. Devolve item => número da peça. */
+	const twins = (parts, kind, count) => {
+		const found = new Map(), own = parts.filter((part) => part.kind === kind).sort((a, b) => a.itemid - b.itemid), names = new Map();
+		if (count < 2 || new Set(own.map(partNumber)).size > 1) return found;
+		for (const part of own) names.set(part.name, [...names.get(part.name) || [], part]);
+		const same = [...names.values()];
+		if (same.some((list) => list.length > count) || !same.some((list) => list.length > 1)) return found;
+		// O que não se repete, como "potência total", é do conjunto e não de uma peça.
+		for (const list of same) if (list.length > 1) list.forEach((part, i) => found.set(part, i + 1));
+		return found;
+	};
+
 	/* Itens de uma peça. Os números do Zabbix podem começar em 0 ou pular: vale a ordem. */
 	const partItems = (parts, kind, n, count) => {
 		const own = parts.filter((part) => part.kind === kind);
 		// Uma peça só, como a bandeja com dois ventiladores do S6720-EI: é tudo dela.
 		if (count === 1) return {items: own, shared: []};
+		const twin = twins(parts, kind, count);
+		if (twin.size) return {items: own.filter((part) => twin.get(part) === n), shared: own.filter((part) => !twin.has(part))};
 		const numbers = [...new Set(own.map(partNumber).filter((one) => one !== null))].sort((a, b) => a - b);
 		const at = numbers.every((one) => one >= 1 && one <= count) ? n : numbers[n - 1];
 		const items = own.filter((part) => partNumber(part) === at && at !== undefined);
@@ -1025,20 +1039,20 @@
 			});
 		}
 
-		/* LED de estado de uma fonte ou ventilador, encostado na chapa: verde normal, vermelho com problema. */
+		/* LED de estado de uma fonte ou ventilador, encostado na chapa: verde normal, vermelho com problema, cinza sem dado no Zabbix. */
 		addLights(slot) {
 			const {T} = this, kit = this.kit, back = slot.side === 'back';
 			return (slot.leds || []).flatMap(([x, y]) => {
 				const z = this.surface(x, y, back);
-				return z !== undefined ? ['green', 'red'].map((color) => {
-					const light = new T.Group(), glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
-					glow.position.z = .006;
-					light.add(new T.Mesh(kit.dot, kit[color]), glow);
+				return z !== undefined ? ['green', 'red', 'gray'].map((color) => {
+					const light = new T.Group(), own = kit[color + 'Glow'];
+					light.add(new T.Mesh(kit.dot, kit[color]));
+					if (own) light.add(new T.Mesh(kit.halo, own).translateZ(.006)); // o cinza não brilha: não é um LED aceso
 					light.position.set(x, y, z + (back ? -.004 : .004));
 					if (back) light.rotation.y = Math.PI;
 					light.visible = false;
 					this.scene.add(light);
-					return {light, state: color === 'green' ? 'ok' : 'down'};
+					return {light, state: {green: 'ok', red: 'down', gray: 'unknown'}[color]};
 				}) : [];
 			});
 		}
@@ -1055,7 +1069,7 @@
 			const light = (color) => new T.MeshBasicMaterial({color, toneMapped: false, ...near}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false, ...near});
 			return {
 				up: shape([[-.11, -.12], [.11, -.12], [0, .12]]), low: shape([[-.11, .12], [0, -.12], [.11, .12]]), lamp: shape([[-.11, -.085], [.11, -.085], [.11, .085], [-.11, .085]]),
-				dot: new T.CircleGeometry(.12, 24), red: light('#ff3b30'), redGlow: glow('#ff2a1a'),
+				dot: new T.CircleGeometry(.12, 24), gray: light('#aab0b5'), red: light('#ff3b30'), redGlow: glow('#ff2a1a'),
 				halo: new T.PlaneGeometry(.56, .56), green: light('#35ff72'), greenGlow: glow('#18e05a'), yellow: light('#ffd23c'), yellowGlow: glow('#ffb400'), orange: light('#ff8a1f'), orangeGlow: glow('#ff7a00')
 			};
 		}
@@ -1223,5 +1237,5 @@
 
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
-	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, health, partHealth, supplyOf, guess};
+	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();
