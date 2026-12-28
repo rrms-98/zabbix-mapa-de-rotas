@@ -85,12 +85,16 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-svg svg { width: 100%; height: 100%; }
 #bbmap .bb-icon { width: 32px; height: 32px; min-height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; background: none; border: 0; border-radius: 4px; color: var(--bb-muted); cursor: pointer; }
 #bbmap .bb-icon:hover { background: var(--bb-hover); color: var(--bb-text); }
-.bb-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--bb-line); border: solid var(--bb-line); border-width: 1px 0; }
-#bbmap .bb-tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; height: 62px; min-height: 62px; padding: 4px; margin: 0; background: var(--bb-bg); border: 0; border-radius: 0; color: var(--bb-text); font: inherit; font-size: 12px; line-height: 14px; cursor: pointer; }
-.bb-tool .bb-svg { color: var(--bb-link); }
+.bb-tools { border-bottom: 1px solid var(--bb-line); }
+/* Ferramentas em grupos com título, duas por linha, com o ícone ao lado do nome. */
+.bb-tool-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 4px; }
+.bb-tool-head { grid-column: 1 / -1; margin-bottom: 4px; padding: 4px 14px; background: var(--bb-field); border: solid var(--bb-line); border-width: 1px 0; font-size: 11px; line-height: 16px; color: var(--bb-muted); }
+#bbmap .bb-tool { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; min-height: 32px; padding: 0 4px 0 14px; margin: 0; background: none; border: 0; border-radius: 0; color: var(--bb-text); font: inherit; font-size: 12px; line-height: 16px; text-align: left; white-space: nowrap; cursor: pointer; }
+.bb-tool .bb-svg { width: 18px; height: 18px; color: var(--bb-link); }
 #bbmap .bb-tool:hover { background: var(--bb-hover); }
-#bbmap .bb-tool[aria-pressed=true] { background: var(--bb-hover); box-shadow: inset 0 -3px 0 var(--bb-link); }
+#bbmap .bb-tool[aria-pressed=true] { background: var(--bb-hover); color: var(--bb-link); }
 #bbmap .bb-tool:focus-visible { outline-offset: -3px; }
+@media (max-width: 900px) { #bbmap .bb-tool { gap: 6px; padding-left: 8px; } .bb-tool-head { padding: 4px 8px; } }
 .bb-search { position: relative; margin: 10px; }
 .bb-search .bb-svg { position: absolute; left: 8px; top: 7px; width: 16px; height: 16px; color: var(--bb-muted); pointer-events: none; }
 #bbmap .bb-search input { width: 100%; height: 30px; box-sizing: border-box; padding-left: 30px; }
@@ -470,9 +474,6 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 	.bb-roomy > .bb-actions { bottom: -14px; margin: 14px -16px -14px; padding: 12px 16px 14px; }
 }
 /* Configurações: um painel só, com abas */
-#bbmap .bb-tool-wide { flex-direction: row; gap: 8px; grid-column: 1 / -1; height: 40px; min-height: 40px; }
-#bbmap .bb-tools:has(> .bb-tool:nth-of-type(8)) > .bb-tool-wide { grid-column: span 2; }
-#bbmap .bb-tools:has(> .bb-tool:nth-of-type(8)) > .bb-tool-wide { height: 62px; }
 #bbmap .bb-panel.bb-settings { width: 380px; max-width: calc(100% - 20px); }
 .bb-tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 8px -12px 0; border-bottom: 1px solid var(--bb-line); }
 #bbmap .bb-tabs .bb-choice-item { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 52px; padding: 7px 4px; color: var(--bb-muted); }

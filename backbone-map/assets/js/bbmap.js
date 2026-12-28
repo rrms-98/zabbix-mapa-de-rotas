@@ -321,20 +321,22 @@
 				const go = () => { if (!open) action(); };
 				if (this.guard(go)) go();
 			}}, icon(name), el('span', {}, label));
+			const group = (label, ...nodes) => el('div', {class: 'bb-tool-group', role: 'group', 'aria-label': label}, el('div', {class: 'bb-tool-head', 'aria-hidden': 'true'}, label), nodes);
 			this.tools = el('div', {class: 'bb-tools'},
-				edit && [
+				edit && group('Editar o mapa',
 					tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
 					tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
 					tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
 					tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti())
-				],
-				tool('report', 'Relatórios', 'Quedas, disponibilidade e potência das rotas', () => this.reportForm()),
-				tool('fault', 'Rompimento', 'Achar no mapa a distância medida no OTDR', () => this.faultForm()),
-				tool('export', edit ? 'Exportar' : 'Exportar KMZ', edit ? 'Baixar KMZ, fazer backup e restaurar' : 'Baixar as rotas para o Google Earth', () => this.exportForm()),
-				tool('settings', 'Configurações', 'Mapa de fundo, animação, sons e tour', () => this.settingsForm()),
+				),
+				group('Ferramentas',
+					tool('report', 'Relatórios', 'Quedas, disponibilidade e potência das rotas', () => this.reportForm()),
+					tool('fault', 'Rompimento', 'Achar no mapa a distância medida no OTDR', () => this.faultForm()),
+					tool('export', edit ? 'Exportar' : 'Exportar KMZ', edit ? 'Baixar KMZ, fazer backup e restaurar' : 'Baixar as rotas para o Google Earth', () => this.exportForm()),
+					tool('settings', 'Configurações', 'Mapa de fundo, animação, sons e tour', () => this.settingsForm())
+				),
 				edit && this.fileInput
 			);
-			this.toolNodes.settings.classList.add('bb-tool-wide');
 			this.tree = el('div', {class: 'bb-tree'});
 			this.summary = el('div', {class: 'bb-summary'});
 			this.side = el('div', {class: 'bb-side', id: 'bb-side'},
