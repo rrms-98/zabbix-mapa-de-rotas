@@ -761,7 +761,13 @@
 
 		styleBundles() {
 			const chosen = this.objects.get(this.selected)?.type === SERVICE;
-			for (const group of this.bundles) group.line.setStyle({color: this.bundleNow(group).color, weight: Math.min(6, 2 + group.ids.length), opacity: chosen || group.ids.every((id) => this.dimmed(id)) ? 0.18 : 0.95});
+			for (const group of this.bundles) {
+				// O traço do tipo mais comum, maior quanto mais grossa a linha: senão os espaços se fecham.
+				const kinds = group.ids.map((id) => kindOf(this.objects.get(id))), count = (kind) => kinds.filter((one) => one === kind).length;
+				const kind = kinds.reduce((best, one) => count(one) > count(best) ? one : best), weight = Math.min(6, 2 + group.ids.length);
+				group.line.setStyle({color: this.bundleNow(group).color, weight, opacity: chosen || group.ids.every((id) => this.dimmed(id)) ? 0.18 : 0.95,
+					dashArray: BbService.KINDS[kind].dash.split(' ').map((n) => Math.round(n * weight / 3)).join(' ')});
+			}
 		}
 
 		/* "SW-A ↔ SW-B e mais 2": os locais de cada ponta. */
