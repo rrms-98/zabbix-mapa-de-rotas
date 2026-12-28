@@ -895,19 +895,36 @@
 			const {T} = this, [x0, x1, y0, y1, z] = slot.box, w = x1 - x0, h = y1 - y0;
 			const points = (k) => outline(slot, w, h, isTop(slot)).map(([x, y]) => new T.Vector2(x + Math.sign(x) * k, y + Math.sign(y) * k));
 			// Atrás a cor fica no painel e aparece por cima das alças, que saem dele.
-			const plane = new T.ShapeGeometry(new T.Shape(points(0))), mesh = new T.Mesh(plane, new T.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false, depthTest: slot.side !== 'back'}));
-			mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, z);
+			const plane = new T.ShapeGeometry(new T.Shape(points(0))), mesh = new T.Mesh(plane, new T.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false, depthTest: slot.side !== 'back', polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4}));
+			const {face, rim} = isPort(slot.type) && slot.side !== 'back' ? this.faceOf(slot) : {face: z, rim: z};
+			mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, face);
 			if (slot.side === 'back') mesh.rotation.y = Math.PI;
 			mesh.userData.id = slot.id;
 			// Moldura da peça escolhida, grossa o bastante para aparecer de longe.
 			const t = .12, ring = new T.Shape(points(t));
 			ring.holes.push(new T.Path(points(0).reverse()));
 			const frame = new T.Mesh(new T.ShapeGeometry(ring), new T.MeshBasicMaterial({color: COLORS.select, transparent: true, depthTest: slot.side !== 'back'}));
-			frame.position.z = .02;
+			// A borda da porta pode ser mais alta do que a face: a moldura fica por cima dela.
+			frame.position.z = rim - face + .02;
 			frame.visible = false;
 			mesh.add(frame);
 			this.scene.add(mesh);
 			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot), lights: this.addLights(slot)});
+		}
+
+		/* Onde a cor de uma porta encosta: a face dela e o ponto mais alto da borda. Solta à frente, sairia do lugar vista de lado. */
+		faceOf(slot) {
+			const [x0, x1, y0, y1, z] = slot.box, w = x1 - x0, h = y1 - y0, x = x0 + w / 2, y = y0 + h / 2, middle = this.surface(x, y);
+			// Furo fundo: a cor fecha a boca da porta, como uma tampa.
+			if (middle === undefined || z - middle > .5) return {face: z, rim: z};
+			// Cada porta mede o seu meio, que varia um pouco. O relevo em volta é igual nas portas do mesmo tipo.
+			const key = slot.type + isTop(slot), reliefs = this.reliefs ??= new Map(), top = (points) => Math.max(0, ...points.map(([a, b]) => (this.surface(a, b) ?? middle) - middle));
+			if (!reliefs.has(key)) reliefs.set(key, {
+				inside: top([[x0 + w * .15, y0 + h * .15], [x1 - w * .15, y0 + h * .15], [x0 + w * .15, y1 - h * .15], [x1 - w * .15, y1 - h * .15]]),
+				edge: top([[x, y0 - .06], [x, y1 + .06], [x0 - .06, y], [x1 + .06, y]])
+			});
+			const {inside, edge} = reliefs.get(key), face = Math.min(z, middle + inside + .004);
+			return {face, rim: Math.min(z, Math.max(face, middle + edge))};
 		}
 
 		/* Superfície do desenho num ponto, vista de frente ou de trás. */
