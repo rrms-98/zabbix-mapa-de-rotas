@@ -117,5 +117,5 @@
 		return null;
 	};
 
-	window.BbService = {vlanOf, isMesh, star, KINDS, arc, fan, bundles, spots, place, flow};
+	window.BbService = {vlanOf, isMesh, star, KINDS, arc, fan, bundles, spots, place, short, flow};
 })();

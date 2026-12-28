@@ -770,22 +770,51 @@
 			}
 		}
 
-		/* "SW-A ↔ SW-B e mais 2": os locais de cada ponta. */
-		bundleName({items}) {
+		/* Os locais de cada ponta: ["SW-A", "SW-B e mais 2"]. */
+		bundleEnds({items}) {
 			const names = [new Set(), new Set()];
 			for (const {id, i, flip} of items) [0, i + 1].forEach((site, side) => names[flip ? 1 - side : side].add(this.siteName(this.objects.get(id), site)));
-			return names.map((set) => [...set][0] + (set.size > 1 ? ` e mais ${set.size - 1}` : '')).join(' ↔ ');
+			return names.map((set) => [...set][0] + (set.size > 1 ? ` e mais ${set.size - 1}` : ''));
+		}
+
+		/* Cada curva do grupo: estado e tráfego dela, todos vistos da mesma ponta. */
+		bundleRows({items}) {
+			const single = ({id}) => this.objects.get(id).geom.length === 1, target = ({flip}) => flip ? 0 : 1;
+			// Com vários locais só a porta do destino vale (a do principal soma todos): a ponta com mais destinos é a de quem olha.
+			const many = items.filter((item) => !single(item)), view = many.length && many.filter((item) => target(item) === 1).length * 2 >= many.length ? 1 : 0;
+			const rows = this.byName(items.map(({id}) => id)).filter((id, i, all) => all.indexOf(id) === i).flatMap((id) => items.filter((item) => item.id === id)).map((item) => {
+				const {id, i} = item, object = this.objects.get(id), now = this.serviceNow(object), links = this.status[id]?.links || [];
+				const ends = [{end: object.links[0]?.a, now: links[0]?.a, side: 1 - target(item)}, {end: object.links[i]?.b, now: links[i]?.b, side: target(item)}].filter(({end}) => end);
+				const states = ends.map((one) => one.now?.state || 'unknown');
+				const state = !ends.length ? '' : now.down[i] ? 'down' : ['high', 'unknown', 'ok'].find((name) => states.includes(name)) || 'unknown';
+				// Medido na outra ponta, o que entra lá é o que sai daqui. VLAN que não conta tráfego marca zero: vale a outra porta.
+				const flows = ends.filter((one) => single(item) || one.side === target(item)).filter((one) => BbService.flow(one.now))
+					.map(({now: {bps}, side}) => side === view ? bps : {in: bps.out, out: bps.in, far: true});
+				const busy = ({in: down = 0, out: up = 0}) => down + up > 0;
+				flows.sort((a, b) => busy(b) - busy(a) || !!a.far - !!b.far);
+				return {object, i, state, flow: state === 'down' ? null : flows[0]};
+			});
+			const rank = ({state}) => ['down', 'high'].indexOf(state) + 1 || 3;
+			return {view, rows: rows.sort((a, b) => rank(a) - rank(b))};
 		}
 
 		bundleTip(group) {
-			const now = this.bundleNow(group), list = this.byName(group.ids).map((id) => ({object: this.objects.get(id), state: this.serviceNow(this.objects.get(id))}));
-			// O que está fora vem primeiro.
-			list.sort((a, b) => b.state.down.some(Boolean) - a.state.down.some(Boolean));
-			return el('div', {class: 'bb-tip'},
-				el('div', {class: 'bb-tip-top', style: `--chip: ${now.color}`},
-					el('div', {class: 'bb-tip-head'}, el('strong', {}, this.bundleName(group)), el('span', {class: 'bb-chip'}, now.label))),
-				el('div', {class: 'bb-tip-part bb-bundle'}, list.slice(0, 8).map(({object, state}) => el('div', {}, el('i', {style: 'background:' + state.color}), el('span', {}, object.name), el('span', {class: 'bb-muted'}, state.label || 'Sem porta')))),
-				el('div', {class: 'bb-tip-part bb-muted'}, (list.length > 8 ? `Mais ${list.length - 8}. ` : '') + 'Clique para escolher um.'));
+			const now = this.bundleNow(group), names = this.bundleEnds(group), {view, rows} = this.bundleRows(group), count = (state) => rows.filter((row) => row.state === state).length;
+			const chip = now.down ? {color: now.color, label: now.label} : count('high') ? {color: STATES.high.color, label: `${count('high')} em alerta`} : count('ok') ? STATES.ok : count('unknown') ? STATES.unknown : null;
+			const cells = ({state, flow}) => flow ? ['in', 'out'].map((side) => el('span', {class: 'bb-flow-' + side}, BbService.short(flow[side])))
+				: [el('span', {class: 'bb-bundle-note ' + (state === 'down' ? 'bb-tip-out' : 'bb-muted')}, state === 'down' ? 'Fora do ar' : state ? 'Sem dado' : 'Sem porta')];
+			const more = rows.length - 8;
+			return el('div', {class: 'bb-tip bb-bundle'},
+				el('div', {class: 'bb-tip-top', style: chip ? `--chip: ${chip.color}` : ''},
+					el('div', {class: 'bb-tip-head'}, el('div', {class: 'bb-bundle-ends'}, names.map((name) => el('strong', {}, name))), chip && el('span', {class: 'bb-chip'}, chip.label))),
+				el('div', {class: 'bb-bundle-row bb-bundle-head'}, el('span', {}, plural(group.ids.length, 'serviço', 'serviços')), el('span', {}, 'Download'), el('span', {}, 'Upload')),
+				rows.slice(0, 8).map((row) => el('div', {class: 'bb-bundle-row'},
+					el('i', {style: 'background:' + (STATES[row.state]?.color || 'var(--bb-line)')}),
+					el('span', {}, el('b', {}, row.object.name), el('small', {class: 'bb-muted'}, [BbService.KINDS[kindOf(row.object)].label, row.object.info.code,
+						rows.filter(({object}) => object === row.object).length > 1 && this.siteName(row.object, row.i + 1)].filter(Boolean).join(' · '))),
+					cells(row))),
+				el('div', {class: 'bb-tip-foot bb-muted'}, more > 0 && el('div', {}, `Mais ${more}. Clique para ver todos.`),
+					rows.some(({flow}) => flow) && el('div', {}, `Tráfego visto de ${names[view]}`), more <= 0 && el('div', {}, 'Clique para escolher um serviço')));
 		}
 
 		onBundleClick({ids, line}, latlng) {
