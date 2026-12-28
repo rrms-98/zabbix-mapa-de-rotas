@@ -2839,12 +2839,23 @@
 			};
 			// Uso das portas que têm tráfego agora, para os LEDs. Sem a velocidade não há uso: conta como pouco.
 			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
+			// Interfaces VLAN (Vlanif102, Vlan 10): não têm lugar no desenho, só na lista.
+			const vlans = () => data.ports.map((port) => ({id: 'vlan:' + port.port, port, n: label(port).match(/^(?:l3[-_ ]?)?vlan(?:-?if|-?interface)?[ ._-]*(\d+)/i)?.[1]}))
+				.filter(({n}) => n !== undefined).sort((a, b) => a.n - b.n);
+			// Há templates que só coletam o tráfego da VLAN: sem o item de estado, diz se está passando algo.
+			const vlanState = (port) => {
+				if (port.state === 'down') return port.problems.length || uses(port).length ? ['down', 'Inativa'] : ['unknown', 'Inativa'];
+				if (isUp(port)) return port.problems.length ? ['high', 'Com alerta'] : [port.state, STATES[port.state].label];
+				if (port.problems.length) return ['high', 'Com alerta'];
+				if (port.old || port.itemids.status || (port.in ?? port.out) === undefined) return ['unknown', 'Sem dado'];
+				return [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? '')) ? ['ok', 'Com tráfego'] : ['unknown', 'Sem tráfego'];
+			};
 			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), brief(item.problems, [item.itemid]))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
 				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, tab === 'view' ? '‹ Fechar' : '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text),
-				tab !== 'view' && el('button', {type: 'button', class: 'btn-link bb-device-find', onclick: find}, 'Ver no 3D'));
+				tab !== 'view' && tab !== 'vlans' && el('button', {type: 'button', class: 'btn-link bb-device-find', onclick: find}, 'Ver no 3D'));
 			// Da lista para o desenho, já na face em que a peça está.
 			const find = () => {
 				tab = 'view';
@@ -2860,7 +2871,8 @@
 			const grid = (titles, rows, empty) => rows.length ? el('table', {class: 'bb-device-table'}, el('thead', {}, el('tr', {}, titles.map((title) => el('th', {scope: 'col'}, title)))), el('tbody', {}, rows)) : el('p', {class: 'bb-muted'}, empty);
 			const portInfo = (slot, port) => {
 				if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
-				const now = port.state === 'down' ? {color: STATES[uses(port).length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
+				const [vlan, text] = slot.vlan ? vlanState(port) : [];
+				const now = vlan ? {color: STATES[vlan].color, label: text} : port.state === 'down' ? {color: STATES[uses(port).length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
 				const chart = (roles) => roles.map((role) => port.itemids[role]).filter(Boolean), url = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
 				const flow = chart(['in', 'out']), light = chart(['rx', 'tx']), used = uses(port);
 				return [head(label(port), now.label, now.color, note(port)),
@@ -2966,6 +2978,11 @@
 					el('td', {}, mark(port.state === 'down' ? missing ? 'down' : 'unknown' : port.problems.length ? 'high' : port.state, port.state === 'down' ? 'Sem link' : STATES[port.state].label)),
 					el('td', {}, isUp(port) && port.in), el('td', {}, isUp(port) && port.out), el('td', {}, isUp(port) && use(port)));
 			}), 'Nenhuma porta no ar.');
+			const vlanTable = (rows) => grid(['Interface', 'Descrição', 'Estado', 'Download', 'Upload'], rows.map(({id, port}) => {
+				const [key, text] = vlanState(port), flow = port.state !== 'down' && !port.old;
+				return el('tr', {onclick: () => pick(id)}, el('td', {}, el('button', {type: 'button', class: 'btn-link'}, label(port))), el('td', {class: 'bb-muted'}, note(port)),
+					el('td', {}, mark(key, text)), el('td', {}, flow && port.in), el('td', {}, flow && port.out));
+			}), 'Nenhuma interface VLAN.');
 			// Uma linha por peça: "Fonte 0/PWR1: status" e "Fonte 0/PWR1: potência" são da mesma.
 			const partTable = () => {
 				const groups = new Map(), twin = new Map(Object.keys(PARTS).flatMap((kind) => [...BbDevice.twins(data.parts, kind, count(kind))]));
@@ -2996,15 +3013,15 @@
 					el('span', {class: 'bb-muted'}, title), el('strong', {}, key && el('i', {style: 'background:' + STATES[key].color}), value)));
 			};
 			const summary = () => {
-				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health');
-				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, alerts: `Alertas (${data.alerts.length})`};
+				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), nets = vlans();
+				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, ...nets.length && {vlans: `VLANs (${nets.length})`}, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, alerts: `Alertas (${data.alerts.length})`};
 				if (!options[tab]) tab = 'view';
 				const focus = tabs.contains(document.activeElement);
 				tabs.replaceChildren(BbUi.choices({kind: 'line', label: 'Informações', value: tab, options, onchange: (value) => { tab = value; pick(null); }}));
 				if (focus) tabs.querySelector('[aria-checked=true]')?.focus({preventScroll: true});
 				return tab === 'view' ? [] : [
 					['up', 'all'].includes(tab) && !found.length ? el('p', {class: 'bb-muted'}, 'Nenhuma porta deste modelo nos itens do Zabbix.')
-						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
+						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'vlans' ? vlanTable(nets) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
 						: [alertTable(), resolvedTable()],
 					['up', 'all', 'parts'].includes(tab) && MODELS[model].note && el('p', {class: 'bb-muted'}, MODELS[model].note)
 				];
@@ -3031,13 +3048,13 @@
 				}
 				const all = units();
 				if (!all.includes(unit)) unit = all[0] ?? 0;
-				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen);
+				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen), vlan = chosen && vlans().find(({id}) => id === chosen);
 				// As abas ficam também com uma peça aberta: assim a janela não muda de altura.
 				const page = summary();
 				// A primeira aba é só o desenho; a peça clicada abre uma faixa embaixo dele. Nas outras, a lista usa a janela toda.
 				faces.hidden = stage.hidden = tab !== 'view';
 				info.hidden = tab === 'view' && !slot;
-				const nodes = (!slot ? page : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
+				const nodes = (vlan ? portInfo({vlan: true}, vlan.port) : !slot ? page : isPort(slot.type) ? portInfo(slot, ports().get(slot.id)) : partInfo(slot)).flat(3).filter(Boolean);
 				sums.replaceChildren(...sumUp());
 				info.replaceChildren(...nodes);
 				info.scrollTop = scroll;

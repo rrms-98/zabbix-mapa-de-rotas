@@ -383,6 +383,10 @@ class MapDevice extends Base {
 
 		$limit = isset($itemids['in']) || isset($itemids['out']) ? self::STALE_TRAFFIC : self::STALE_STATUS;
 
+		if ($newest && time() - $newest > $limit) {
+			$result['old'] = true;
+		}
+
 		if (!$newest || time() - $newest > $limit || (int) ($raw['status'] ?? 0) === 0) {
 			$state = 'unknown';
 		}
