@@ -910,15 +910,25 @@
 			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot), lights: this.addLights(slot)});
 		}
 
-		/* LEDs apagados: acendem em paint() e blink(). */
+		/* Superfície do desenho num ponto, vista de frente ou de trás. */
+		surface(x, y, back = false) {
+			const {T} = this;
+			return new T.Raycaster(new T.Vector3(x, y, back ? -80 : 80), new T.Vector3(0, 0, back ? 1 : -1)).intersectObject(this.device, true)[0]?.point.z;
+		}
+
+		/* LEDs apagados: acendem em paint() e blink(). Encostados no painel: soltos à frente dele, sairiam do lugar vistos de lado. */
 		addLamps(slot) {
 			const {T} = this, kit = this.kit ??= this.lampKit();
 			return lampsOf(slot, this.model).map(([x, y, form, job]) => {
 				const lamp = new T.Group(), color = job !== 'traffic' ? 'green' : this.model.size ? 'yellow' : 'orange';
 				const glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
-				glow.position.z = .01;
+				// Cada LED mede a sua profundidade, que varia um pouco. A borda do furo é igual nas portas do mesmo tipo.
+				const z = this.surface(x, y) ?? slot.box[4], key = [slot.type, form, job, y].join(), rims = this.rims ??= new Map();
+				if (!rims.has(key)) rims.set(key, Math.max(0, (this.surface(x, y + .2) ?? z) - z));
+				// Seta vazada: ela fica no fundo do furo e o brilho, na borda.
+				glow.position.z = rims.get(key) + .006;
 				lamp.add(new T.Mesh(kit[form], kit[color]), glow);
-				lamp.position.set(x, y, slot.box[4] + .04);
+				lamp.position.set(x, y, z + .004);
 				lamp.visible = false;
 				this.scene.add(lamp);
 				return {lamp, job};
@@ -929,12 +939,12 @@
 		addLights(slot) {
 			const {T} = this, kit = this.kit, back = slot.side === 'back';
 			return (slot.leds || []).flatMap(([x, y]) => {
-				const ray = new T.Raycaster(new T.Vector3(x, y, back ? -80 : 80), new T.Vector3(0, 0, back ? 1 : -1)), at = ray.intersectObject(this.device, true)[0];
-				return at ? ['green', 'red'].map((color) => {
+				const z = this.surface(x, y, back);
+				return z !== undefined ? ['green', 'red'].map((color) => {
 					const light = new T.Group(), glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
-					glow.position.z = .01;
+					glow.position.z = .006;
 					light.add(new T.Mesh(kit.dot, kit[color]), glow);
-					light.position.set(x, y, at.point.z + (back ? -.03 : .03));
+					light.position.set(x, y, z + (back ? -.004 : .004));
 					if (back) light.rotation.y = Math.PI;
 					light.visible = false;
 					this.scene.add(light);
@@ -951,7 +961,8 @@
 			fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
 			c.fillStyle = fade;
 			c.fillRect(0, 0, 64, 64);
-			const map = new T.CanvasTexture(canvas), light = (color) => new T.MeshBasicMaterial({color, toneMapped: false}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false});
+			const map = new T.CanvasTexture(canvas), near = {polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8};
+			const light = (color) => new T.MeshBasicMaterial({color, toneMapped: false, ...near}), glow = (color) => new T.MeshBasicMaterial({color, map, transparent: true, depthWrite: false, ...near});
 			return {
 				up: shape([[-.11, -.12], [.11, -.12], [0, .12]]), low: shape([[-.11, .12], [0, -.12], [.11, .12]]), lamp: shape([[-.11, -.085], [.11, -.085], [.11, .085], [-.11, .085]]),
 				dot: new T.CircleGeometry(.12, 24), red: light('#ff3b30'), redGlow: glow('#ff2a1a'),
