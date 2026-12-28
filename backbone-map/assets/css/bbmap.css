@@ -476,10 +476,34 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-panel.bb-settings { width: 380px; max-width: calc(100% - 20px); }
 .bb-tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 8px -12px 0; border-bottom: 1px solid var(--bb-line); }
 #bbmap .bb-tabs .bb-choice-item { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 52px; padding: 7px 4px; color: var(--bb-muted); }
+#bbmap .bb-settings .bb-tabs .bb-choice-item { flex-direction: row; justify-content: center; gap: 7px; height: 42px; }
 #bbmap .bb-tabs .bb-choice-item:hover { background: var(--bb-hover); }
 #bbmap .bb-tabs .bb-choice-item[aria-checked=true] { color: var(--bb-link); font-weight: bold; box-shadow: inset 0 -3px 0 var(--bb-link); }
 #bbmap .bb-tabs .bb-choice-item:focus-visible { outline: 2px solid var(--bb-link); outline-offset: -3px; }
-.bb-settings-body > h5:first-child { border-top: 0; }
+/* Seções com título em faixa, nome à esquerda e controle à direita, como nos formulários do Zabbix. */
+#bbmap .bb-settings, #bbmap .bb-settings :is(.bb-segments, .bb-segments .bb-choice-item, .bb-menu-open, .bb-cards .bb-choice-item, .bb-cards canvas, .bb-thumb svg, .bb-preview, input[type=color]) { border-radius: 2px; }
+.bb-settings .bb-head h4 { font-size: 15px; line-height: 24px; }
+.bb-set-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px -12px 10px; padding: 7px 12px; background: var(--bb-field); border: solid var(--bb-line); border-width: 1px 0; }
+.bb-settings-body > .bb-set-head:first-child { margin-top: 0; border-top: 0; }
+#bbmap .bb-set-head h5 { margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 18px; }
+.bb-set-head small { font-size: 11px; color: var(--bb-muted); }
+.bb-settings-body .bb-field { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; gap: 0 14px; margin: 10px 0; }
+.bb-settings-body .bb-field[hidden] { display: none; }
+.bb-settings-body .bb-field > span { margin: 0; color: var(--bb-text); line-height: 16px; }
+.bb-settings-body .bb-field > span small { display: block; font-size: 11px; color: var(--bb-muted); }
+.bb-settings-body .bb-cards { margin: 10px 0; }
+#bbmap .bb-settings .bb-sound .btn-alt { border-radius: 2px; }
+.bb-time { display: flex; align-items: center; gap: 12px; }
+.bb-time b { flex: none; min-width: 76px; text-align: right; }
+.bb-tour-start { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 14px; }
+#bbmap .bb-tour-start p { margin: 0; }
+.bb-settings > .bb-actions { align-items: center; }
+.bb-settings > .bb-actions > span { margin-left: auto; }
+@media (min-width: 1000px) {
+	#bbmap .bb-panel.bb-settings { width: 450px; }
+	.bb-stage:has(> .bb-settings:not([hidden])) :is(.bb-tour, .bb-bar, .bb-alarm) { max-width: calc(100% - 530px); box-sizing: border-box; }
+	.bb-settings-body .bb-cards:not(.bb-bases) { grid-template-columns: repeat(5, 1fr); }
+}
 .bb-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; cursor: pointer; }
 .bb-setting + .bb-setting { border-top: 1px solid var(--bb-line); }
 .bb-setting b, .bb-setting small { display: block; line-height: 17px; }

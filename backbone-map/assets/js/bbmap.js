@@ -1079,7 +1079,7 @@
 			const apply = () => { for (const id of this.shapes.keys()) this.style(id); this.syncAnimation(); };
 
 			const synced = [];
-			const own = () => el('h5', {}, 'Neste navegador'), everyone = () => el('h5', {}, 'Para todos os usuários');
+			const own = (title) => this.settingHead(title, 'Só neste navegador'), everyone = (title) => this.settingHead(title, 'Para todos os usuários');
 			const toggle = (label, hint, get, set) => {
 				const input = el('input', {type: 'checkbox', class: 'bb-check bb-switch', onchange: () => set(input.checked)});
 				synced.push(() => { input.checked = get(); });
@@ -1094,7 +1094,7 @@
 					base.classList.add('bb-bases');
 					synced.push(() => base.set(this.base));
 					return [
-						own(), base,
+						own('Mapa de fundo'), base, own('O que aparece no mapa'),
 						this.services.length > 0 && toggle('Serviços', 'Arcos de L2VC, VPLS, L3VPN e transportes', () => this.shown.on, (on) => this.showServices((shown) => { shown.on = on; })),
 						toggle('Tráfego', 'Escreve em cada rota quanto está passando', () => this.trafficOn, (on) => this.setTraffic(on)),
 						toggle('Separar rotas', 'Lado a lado quando passam pelo mesmo lugar', () => this.lanesOn, (on) => this.setLanes(on)),
@@ -1104,8 +1104,8 @@
 				motion: () => {
 					const unlinked = el('input', {type: 'checkbox', class: 'bb-check bb-switch', checked: this.animation.unlinked, onchange: () => { this.animation.unlinked = unlinked.checked; change(); }});
 					return [
-						own(), toggle('Animar as rotas', 'Desligue se o computador ficar lento', () => this.anim.enabled, (on) => this.setMotion(on)),
-						everyone(),
+						own('Animação'), toggle('Animar as rotas', 'Desligue se o computador ficar lento', () => this.anim.enabled, (on) => this.setMotion(on)),
+						!edit && everyone('Efeitos'),
 						...(edit ? [this.animationFields(this.animation, change),
 							el('label', {class: 'bb-setting'}, el('span', {}, el('b', {}, 'Rotas sem porta vinculada'), el('small', {class: 'bb-muted'}, 'Animar também essas rotas')), unlinked)]
 							: [locked('Os efeitos são escolhidos por quem pode editar o mapa.')])
@@ -1115,23 +1115,23 @@
 					const volume = el('input', {type: 'range', min: 0, max: 100, value: Math.round(this.sound.volume * 100), 'aria-label': 'Volume'});
 					const listen = (name) => this.sound.preview(name, volume.value / 100);
 					volume.addEventListener('change', () => { this.sound.save(this.sound.on, volume.value / 100); listen('blip'); });
-					const choice = (event, label) => {
+					const choice = (event, label, hint) => {
 						const select = el('select', {}, el('option', {value: 'none'}, 'Sem som'),
 							Object.entries(RouteSound.SOUNDS).map(([value, one]) => el('option', {value, selected: value === draft[event]}, one.label)));
 						select.addEventListener('change', () => { draft[event] = select.value; change(); listen(select.value); });
-						return el('div', {class: 'bb-field'}, el('span', {}, label), el('div', {class: 'bb-sound'}, BbUi.menu(select, {label, play: listen}), button('▶ Ouvir', () => listen(select.value))));
+						return el('div', {class: 'bb-field'}, el('span', {}, label, hint && el('small', {}, hint)), el('div', {class: 'bb-sound'}, BbUi.menu(select, {label, play: listen}), button('▶ Ouvir', () => listen(select.value))));
 					};
 					const repeat = el('select', {}, Object.entries({0: 'Não repetir', 30: 'A cada 30 segundos', 60: 'A cada 1 minuto', 300: 'A cada 5 minutos'})
 						.map(([value, label]) => el('option', {value, selected: +value === draft.repeat}, label)));
 					repeat.addEventListener('change', () => { draft.repeat = +repeat.value; change(); });
 					return [
-						own(), toggle('Tocar sons', 'Avisa quando uma rota cai ou volta', () => this.sound.on, (on) => { this.sound.save(on, volume.value / 100); this.drawSound(); }),
+						own('Som'), toggle('Tocar sons', 'Avisa quando uma rota cai ou volta', () => this.sound.on, (on) => { this.sound.save(on, volume.value / 100); this.drawSound(); }),
 						this.field('Volume', volume),
-						everyone(),
+						everyone('Som de cada aviso'),
 						...(edit ? [
 							choice('down', 'Rota caiu'),
-							this.field('Repetir enquanto estiver caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
-							choice('lag', 'Entrega protegida fora do ar (todos os caminhos)'),
+							this.field('Repetir enquanto caída', BbUi.menu(repeat, {label: 'Repetir enquanto estiver caída'})),
+							choice('lag', 'Entrega protegida fora do ar', 'Todos os caminhos caíram'),
 							choice('back', 'Rota voltou'),
 							choice('high', 'Uso alto ou alerta')
 						] : [locked('Os sons são escolhidos por quem pode editar o mapa.')])
@@ -1157,11 +1157,11 @@
 					}, '');
 					start.disabled = !n;
 					return [
-						own(), el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
-						el('div', {class: 'bb-field'}, el('span', {class: 'bb-tour-label'}, 'Tempo em cada enlace', shown), time),
+						own('Tour pelos enlaces'), el('p', {class: 'bb-muted'}, 'Passa sozinho por cada rota com porta vinculada nas camadas marcadas. Se uma rota cair, o zoom na queda tem preferência.'),
+						el('div', {class: 'bb-field'}, el('span', {}, 'Tempo em cada enlace'), el('div', {class: 'bb-time'}, time, shown)),
 						toggle('Mostrar todos no fim', 'O mapa inteiro aparece no fim de cada volta', () => tour.overview, (on) => { tour.overview = on; this.saveTour(); draw(); }),
 						toggle('Iniciar em tela cheia', 'Só o mapa na tela, como no F11. Esc para sair', () => tour.startFull, (on) => { tour.startFull = on; this.saveTour(); }),
-						total, start
+						el('div', {class: 'bb-tour-start'}, start, total)
 					];
 				}
 			};
@@ -1194,11 +1194,12 @@
 				apply();
 				self.show(tab);
 			});
-			const actions = el('div', {class: 'bb-actions'}, save, cancel);
+			const note = el('span', {class: 'bb-muted', role: 'status'}), actions = el('div', {class: 'bb-actions'}, save, cancel, note);
 			const footer = () => {
 				const dirty = changed();
 				actions.hidden = !edit || !dirty && !['motion', 'sound'].includes(tab);
 				save.disabled = cancel.disabled = !dirty;
+				note.textContent = dirty ? 'Mudanças não salvas' : 'Tudo salvo';
 			};
 			const change = () => { apply(); footer(); };
 			const body = el('div', {class: 'bb-settings-body'});
@@ -1327,6 +1328,9 @@
 			this.anim.set(routes);
 		}
 
+		/* Título de uma parte das configurações, dizendo para quem ela vale. */
+		settingHead(title, scope) { return el('div', {class: 'bb-set-head'}, el('h5', {}, title), el('small', {}, scope)); }
+
 		/* Campos da animação, com prévia. Altera "cfg" direto e avisa em onchange. */
 		animationFields(cfg, onchange) {
 			const pick = (kind, field, label, options) => BbUi.choices({kind, label, value: String(cfg[field]),
@@ -1352,18 +1356,18 @@
 			};
 			const preview = (down) => {
 				const canvas = el('canvas', {class: 'bb-preview', 'aria-hidden': 'true'});
-				RouteAnimation.preview(canvas, () => ({cfg, down, util: 40, width: 5, color: down ? STATES.down.color : STATES.ok.color}));
+				RouteAnimation.preview(canvas, () => ({cfg, down, util: 40, width: 5, color: down ? STATES.down.color : STATES.ok.color}), 424, 46);
 				return canvas;
 			};
 			const node = el('div', {},
-				el('h5', {}, 'Rota no ar'), preview(false),
+				this.settingHead('Rota no ar', 'Para todos os usuários'), preview(false),
 				effects('up', 'Efeito da rota no ar', {dots: 'Luzes', arrows: 'Setas', dash: 'Feixes', glow: 'Brilho', none: 'Parada'}),
 				speed, dirField, colorField,
-				el('h5', {}, 'Rota caída'), preview(true),
+				this.settingHead('Rota caída', 'Para todos os usuários'), preview(true),
 				effects('down', 'Efeito da rota caída', {blink: 'Piscar', pulse: 'Pulsar', rings: 'Ondas', dash: 'Traço', none: 'Parada'}),
 				downSpeed,
-				el('h5', {}, 'As duas'),
-				this.field('Tamanho dos efeitos', pick('segments', 'size', 'Tamanho dos efeitos', {1: 'Pequeno', 2: 'Médio', 3: 'Grande'}))
+				this.settingHead('Nas duas', 'Para todos os usuários'),
+				this.field('Tamanho', pick('segments', 'size', 'Tamanho dos efeitos', {1: 'Pequeno', 2: 'Médio', 3: 'Grande'}))
 			);
 			update();
 			return node;
