@@ -444,6 +444,13 @@
 			try { lanes = localStorage.getItem('bbmap.lanes'); } catch (e) { /* sem armazenamento local */ }
 			this.setLanes(lanes !== '0', false);
 			this.map.on('zoomend', () => this.applyLanes());
+			let grouped = null;
+			try { grouped = localStorage.getItem('bbmap.grouped'); } catch (e) { /* sem armazenamento local */ }
+			this.grouped = grouped !== '0';
+			this.bundles = [];
+			this.bundled = new Set();
+			// O que está perto na tela muda com o zoom. As etiquetas vêm depois, no moveend.
+			this.map.on('zoomend', () => this.grouped && this.drawBundles());
 			this.shown = {on: true, off: new Set()};
 			let traffic = null;
 			try {
@@ -658,12 +665,14 @@
 				this.info.classList.remove('bb-error');
 				for (const id of this.shapes.keys()) this.style(id);
 				this.syncAnimation();
+				this.styleBundles();
 				this.drawLabels();
 				this.updateSound();
 				this.updateFocus();
 				if (this.choice?.popup.isOpen()) this.drawChoice();
 				// O cartão é da rota ou, no serviço com vários locais, de cada curva.
 				for (const shape of this.shapes.values()) for (const one of shape.getTooltip() ? [shape] : shape.getLayers?.() || []) if (one.isTooltipOpen()) one.getTooltip().update();
+				for (const {line} of this.bundles) if (line.isTooltipOpen()) line.getTooltip().update();
 				if (this.mode === 'view') {
 					this.renderTree();
 					if (this.selected) this.showDetails(this.selected);
@@ -691,7 +700,7 @@
 			for (const object of this.objects.values()) if (object.info?.fault && this.visible(object)) this.drawFault(object);
 			const order = {[AREA]: 0, [LINE]: 1, [SERVICE]: 2, [POINT]: 3};
 			const services = this.services;
-			this.fan = BbService.fan(services);
+			this.fan = this.grouped ? new Map() : BbService.fan(services);
 			this.labelSpots.clear();
 			this.servicesToggle.hidden = !services.length;
 			this.setToggle(this.servicesToggle, this.shown.on, `Serviços no mapa: ${this.shown.on ? 'ligados' : 'desligados'} (só neste navegador)`);
@@ -711,7 +720,77 @@
 			this.lanes.set([...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object.type === LINE)
 				.map(({objectid, width, geom}) => ({id: objectid, width, geom})));
 			this.applyLanes();
+			this.drawBundles();
 			this.drawLabels();
+		}
+
+		/* ----- serviços agrupados ----- */
+
+		setGrouped(on) {
+			this.grouped = on;
+			this.settings?.sync();
+			try { localStorage.setItem('bbmap.grouped', on ? '1' : '0'); } catch (e) { /* sem armazenamento local */ }
+			this.drawAll();
+		}
+
+		/* Uma linha para todos os serviços que ligam os mesmos lugares. As curvas deles ficam escondidas até um ser escolhido. */
+		drawBundles() {
+			for (const {line} of this.bundles) line.remove();
+			const services = [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object?.type === SERVICE);
+			this.bundles = this.grouped ? BbService.bundles(this.map, services) : [];
+			this.bundled = new Set(this.bundles.flatMap(({items}) => items.map(({id, i}) => `${id}/${i}`)));
+			for (const group of this.bundles) {
+				const arc = BbService.arc(this.map, group.a, group.b);
+				group.spots = BbService.spots([arc]);
+				group.size = this.map.project(group.a).distanceTo(this.map.project(group.b));
+				group.line = L.polyline(arc).on('click', (e) => this.onBundleClick(group, e.latlng))
+					.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.bundleTip(group))).addTo(this.map);
+				// Com a lista aberta, o cartão só atrapalha.
+				group.line.on('tooltipopen', () => { if (this.choice?.popup.isOpen()) group.line.closeTooltip(); });
+			}
+			for (const {objectid} of services) this.styleService(objectid);
+			this.styleBundles();
+			this.liftPoints();
+		}
+
+		bundleNow({items, ids}) {
+			const down = new Set(items.filter(({id, i}) => this.serviceNow(this.objects.get(id)).down[i]).map(({id}) => id)).size;
+			const colors = new Set(ids.map((id) => this.objects.get(id).color));
+			return {down, color: down ? STATES.down.color : colors.size > 1 ? '#64748b' : [...colors][0], label: down ? `${down} de ${ids.length} fora` : `${ids.length} serviços`};
+		}
+
+		styleBundles() {
+			const chosen = this.objects.get(this.selected)?.type === SERVICE;
+			for (const group of this.bundles) group.line.setStyle({color: this.bundleNow(group).color, weight: Math.min(6, 2 + group.ids.length), opacity: chosen || group.ids.every((id) => this.dimmed(id)) ? 0.18 : 0.95});
+		}
+
+		/* "SW-A ↔ SW-B e mais 2": os locais de cada ponta. */
+		bundleName({items}) {
+			const names = [new Set(), new Set()];
+			for (const {id, i, flip} of items) [0, i + 1].forEach((site, side) => names[flip ? 1 - side : side].add(this.siteName(this.objects.get(id), site)));
+			return names.map((set) => [...set][0] + (set.size > 1 ? ` e mais ${set.size - 1}` : '')).join(' ↔ ');
+		}
+
+		bundleTip(group) {
+			const now = this.bundleNow(group), list = this.byName(group.ids).map((id) => ({object: this.objects.get(id), state: this.serviceNow(this.objects.get(id))}));
+			// O que está fora vem primeiro.
+			list.sort((a, b) => b.state.down.some(Boolean) - a.state.down.some(Boolean));
+			return el('div', {class: 'bb-tip'},
+				el('div', {class: 'bb-tip-top', style: `--chip: ${now.color}`},
+					el('div', {class: 'bb-tip-head'}, el('strong', {}, this.bundleName(group)), el('span', {class: 'bb-chip'}, now.label))),
+				el('div', {class: 'bb-tip-part bb-bundle'}, list.slice(0, 8).map(({object, state}) => el('div', {}, el('i', {style: 'background:' + state.color}), el('span', {}, object.name), el('span', {class: 'bb-muted'}, state.label || 'Sem porta')))),
+				el('div', {class: 'bb-tip-part bb-muted'}, (list.length > 8 ? `Mais ${list.length - 8}. ` : '') + 'Clique para escolher um.'));
+		}
+
+		onBundleClick({ids, line}, latlng) {
+			if (this.mode !== 'view') return;
+			line.closeTooltip();
+			this.clickedObject = true;
+			this.openChoice(ids, latlng, 'serviços aqui');
+		}
+
+		byName(ids) {
+			return [...ids].sort((a, b) => this.objects.get(a).name.localeCompare(this.objects.get(b).name, undefined, {numeric: true}));
 		}
 
 		/* ----- rotas no mesmo caminho ----- */
@@ -747,16 +826,19 @@
 				return;
 			}
 			this.clickedObject = true;
-			this.choice = {ids: ids.sort((a, b) => this.objects.get(a).name.localeCompare(this.objects.get(b).name, undefined, {numeric: true})),
-				popup: L.popup({className: 'bb-choice', maxHeight: 260, minWidth: 200, maxWidth: 320})};
+			this.openChoice(ids, latlng, 'rotas passam aqui');
+		}
+
+		openChoice(ids, latlng, title) {
+			this.choice = {ids: this.byName(ids), title, popup: L.popup({className: 'bb-choice', maxHeight: 260, minWidth: 200, maxWidth: 320})};
 			this.drawChoice();
 			this.choice.popup.setLatLng(latlng).openOn(this.map);
 		}
 
 		drawChoice() {
-			const {ids, popup} = this.choice;
-			popup.setContent(el('div', {}, el('strong', {}, `${ids.length} rotas passam aqui`), ids.map((id) => {
-				const object = this.objects.get(id), state = STATES[this.stateOf(id)];
+			const {ids, popup, title} = this.choice;
+			popup.setContent(el('div', {}, el('strong', {}, `${ids.length} ${title}`), ids.map((id) => {
+				const object = this.objects.get(id), now = object.type === SERVICE && this.serviceNow(object), state = now ? now.label && now : STATES[this.stateOf(id)];
 				return el('button', {type: 'button', class: 'bb-item', onclick: () => { this.map.closePopup(); this.onObjectClick(id); this.clickedObject = false; }},
 					el('i', {class: 'bb-dash', style: 'background:' + (state?.color || object.color)}), el('span', {}, object.name), state && el('small', {}, state.label));
 			})));
@@ -947,6 +1029,7 @@
 		restyle() {
 			for (const id of this.shapes.keys()) this.style(id);
 			this.syncAnimation();
+			this.styleBundles();
 			this.drawLabels();
 		}
 
@@ -1136,6 +1219,7 @@
 					return [
 						own('Mapa de fundo'), base, own('O que aparece no mapa'),
 						this.services.length > 0 && toggle('Serviços', 'Arcos de L2VC, VPLS, L3VPN e transportes', () => this.shown.on, (on) => this.showServices((shown) => { shown.on = on; })),
+						this.services.length > 1 && toggle('Agrupar serviços', 'Uma linha só para os que ligam os mesmos lugares', () => this.grouped, (on) => this.setGrouped(on)),
 						toggle('Tráfego', 'Escreve em cada rota quanto está passando', () => this.trafficOn, (on) => this.setTraffic(on)),
 						toggle('Separar rotas', 'Lado a lado quando passam pelo mesmo lugar', () => this.lanesOn, (on) => this.setLanes(on)),
 						toggle('Zoom na queda', 'Aproxima da rota que caiu', () => this.focusOn, (on) => this.setFocus(on))
@@ -2182,7 +2266,11 @@
 		styleService(id) {
 			const object = this.objects.get(id), {down} = this.serviceNow(object), {dash} = BbService.KINDS[kindOf(object)];
 			const active = id === this.selected, faded = this.dimmed(id) || !active && this.objects.get(this.selected)?.type === SERVICE;
-			this.shapes.get(id).getLayers().forEach((line, i) => line.setStyle({color: down[i] ? STATES.down.color : object.color, weight: active ? 5 : 3, opacity: faded ? 0.18 : 0.95, dashArray: dash}));
+			this.shapes.get(id).getLayers().forEach((line, i) => {
+				const inside = !active && this.bundled.has(`${id}/${i}`);
+				line.options.interactive = !inside;
+				line.setStyle({color: down[i] ? STATES.down.color : object.color, weight: active ? 5 : 3, opacity: inside ? 0 : faded ? 0.18 : 0.95, dashArray: dash});
+			});
 			if (active) { this.shapes.get(id).bringToFront(); this.liftPoints(); }
 		}
 
@@ -2201,15 +2289,26 @@
 			if (!this.labels) return;
 			this.labels.clearLayers();
 			const taken = [], chosen = this.objects.get(this.selected)?.type === SERVICE ? this.selected : null;
-			const add = (id, spots, text, flow, color, cls, arc) => {
+			const add = (id, spots, text, flow, color, cls, arc, group) => {
 				const at = BbService.place(this.map, spots, (text.length + flow.length) * 6.6 + (text && flow ? 26 : 20), taken);
 				if (!at) return;
 				const mark = L.marker(at, {keyboard: false, icon: L.divIcon({className: 'bb-label', iconSize: [0, 0], html: el('div', {class: cls + (text ? '' : ' bb-label-flow'), style: `--label: ${color}`}, text, flow && el('b', {}, flow))}), riseOnHover: true});
-				mark.on('click', () => this.onObjectClick(id));
-				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => this.tooltip(id, arc)));
+				mark.on('click', () => {
+					if (!group) { this.onObjectClick(id); return; }
+					mark.closeTooltip();
+					this.onBundleClick(group, at);
+					this.clickedObject = false; // o clique na etiqueta não chega ao mapa
+				});
+				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => group ? this.bundleTip(group) : this.tooltip(id, arc)));
 				this.labels.addLayer(mark);
 			};
 			const shown = [...this.shapes.keys()].map((id) => this.objects.get(id)).filter((object) => object && !this.dimmed(object.objectid));
+			if (!chosen) for (const group of this.bundles) {
+				const now = this.bundleNow(group);
+				// Lugares quase juntos: a etiqueta cobriria a linha. Com algo fora, aparece mesmo assim.
+				if (group.ids.every((id) => this.dimmed(id)) || group.size < 50 && !now.down) continue;
+				add(null, group.spots, now.label, '', now.color, 'bb-label-service', undefined, group);
+			}
 			for (const object of shown.filter(({type, objectid}) => type === SERVICE && (!chosen || objectid === chosen))) {
 				const {down} = this.serviceNow(object), links = this.status[object.objectid]?.links || [];
 				const spots = this.labelSpots.get(object.objectid);
@@ -2223,6 +2322,7 @@
 					continue;
 				}
 				spots.forEach((spots, i) => {
+					if (!chosen && this.bundled.has(`${object.objectid}/${i}`)) return;
 					const flow = this.trafficOn ? (links.length === 1 && BbService.flow(links[0].a)) || BbService.flow(links[i]?.b) : '';
 					add(object.objectid, spots, (object.info.code || object.name).slice(0, 24), flow, down[i] ? STATES.down.color : object.color, 'bb-label-service', i);
 				});

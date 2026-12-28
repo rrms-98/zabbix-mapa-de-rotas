@@ -47,6 +47,31 @@
 		return result;
 	};
 
+	/* Junta as curvas que ligam os mesmos lugares. Locais a menos de "near" pixels um do outro, no zoom de agora, contam como
+	   um lugar só, no ponto do que tem mais serviços. Volta só onde há mais de um serviço. */
+	const bundles = (map, services, near = 30) => {
+		const sites = new Map(), groups = new Map(), leads = [];
+		const site = (at) => {
+			const key = at.map((n) => n.toFixed(3)).join();
+			if (!sites.has(key)) sites.set(key, {at, count: 0});
+			return sites.get(key);
+		};
+		const arcs = services.filter((service) => !isMesh(service)).flatMap(({objectid, geom}) => geom.map(([a, b], i) => ({id: objectid, i, ends: [site(a), site(b)]})));
+		for (const {ends} of arcs) for (const end of ends) end.count++;
+		for (const one of [...sites.values()].sort((a, b) => b.count - a.count)) {
+			const p = map.project(one.at);
+			one.lead = leads.find((lead) => map.project(lead.at).distanceTo(p) < near) || one;
+			if (one.lead === one) leads.push(one);
+		}
+		for (const {id, i, ends} of arcs) {
+			// Dentro do mesmo lugar vale o par exato: a curva é curta, mas não some.
+			const [a, b] = ends[0].lead === ends[1].lead ? ends : ends.map(({lead}) => lead), key = pairKey(a.at, b.at);
+			if (!groups.has(key)) groups.set(key, {a: a.at, b: b.at, items: []});
+			groups.get(key).items.push({id, i, flip: groups.get(key).a !== a.at});
+		}
+		return [...groups.values()].map((group) => ({...group, ids: [...new Set(group.items.map(({id}) => id))]})).filter(({ids}) => ids.length > 1);
+	};
+
 	/* Lugares possíveis da etiqueta ao longo de um traçado. */
 	const spots = (parts) => {
 		const line = parts.reduce((best, part) => part.length > best.length ? part : best, []).map((p) => L.latLng(p));
@@ -92,5 +117,5 @@
 		return null;
 	};
 
-	window.BbService = {vlanOf, isMesh, star, KINDS, arc, fan, spots, place, flow};
+	window.BbService = {vlanOf, isMesh, star, KINDS, arc, fan, bundles, spots, place, flow};
 })();

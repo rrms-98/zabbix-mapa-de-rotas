@@ -458,6 +458,9 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-label > div { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border: 1.5px solid var(--label); border-radius: 11px; background: var(--bb-bg); color: var(--bb-text); font-size: 11px; line-height: 16px; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
 .bb-label > div > b { margin-left: 6px; font-variant-numeric: tabular-nums; }
 .bb-label > .bb-label-service { font-weight: bold; }
+.bb-bundle > div { display: flex; align-items: center; gap: 8px; line-height: 20px; }
+.bb-bundle i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bb-bundle span:last-child { margin-left: auto; padding-left: 12px; white-space: nowrap; }
 .bb-label > .bb-label-route { border-width: 1px 1px 1px 4px; border-radius: 4px; }
 .bb-label > .bb-label-site { padding: 0; width: 26px; border-color: #fff; border-width: 2px; border-radius: 50%; background: var(--label); color: #fff; font-size: 13px; font-weight: bold; line-height: 26px; text-align: center; cursor: grab; }
 /* Cartões do cadastro que recolhem */
