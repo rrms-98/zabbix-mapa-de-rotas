@@ -134,6 +134,10 @@ class Store {
 			$result['fault'] = $fault;
 		}
 
+		if (array_key_exists('optic', $info)) {
+			$result['optic'] = $info['optic'] === null ? null : self::optic($info['optic']);
+		}
+
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
 		if (array_key_exists('kind', $info)) {
 			if (!in_array($info['kind'], ['l2vc', 'vpls', 'vpn', 'trans'], true)) {
@@ -155,6 +159,37 @@ class Store {
 		else {
 			self::deleteInfo($objectid);
 		}
+	}
+
+	/**
+	 * Conta da potência esperada: comprimento de onda, perdas em dB e, se informados, TX e sensibilidade em dBm.
+	 * "splices" nulo é a quantidade calculada pela distância.
+	 */
+	private static function optic($optic): array {
+		if (!is_array($optic) || !in_array((string) ($optic['wave'] ?? ''), ['1310', '1550'], true)) {
+			throw new Exception('Potência esperada inválida.');
+		}
+
+		$result = ['wave' => (string) $optic['wave']];
+		$limits = ['att' => [0, 10, false], 'splices' => [0, 10000, true], 'splice_db' => [0, 10, false], 'connectors' => [0, 1000, false],
+			'connector_db' => [0, 10, false], 'extra' => [0, 100, false], 'gain' => [0, 100, false],
+			'sens' => [-60, 30, true], 'tx_a' => [-60, 30, true], 'tx_b' => [-60, 30, true]
+		];
+
+		foreach ($limits as $name => [$min, $max, $optional]) {
+			$value = $optic[$name] ?? null;
+
+			if ($value === null && $optional) {
+				$result[$name] = null;
+				continue;
+			}
+			if (!is_numeric($value) || $value < $min || $value > $max) {
+				throw new Exception('Potência esperada: há um valor fora do limite.');
+			}
+			$result[$name] = round((float) $value, 3);
+		}
+
+		return $result;
 	}
 
 	private static function deleteInfo(string $objectid): void {

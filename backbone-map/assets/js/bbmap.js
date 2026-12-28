@@ -73,6 +73,7 @@
 		mute: '<path d="M3 8v4h3l4 3.5v-11L6 8zM13.5 8l4 4M17.5 8l-4 4"/>',
 		report: '<path d="M3 17h14M5.5 14v-4M10 14V4M14.5 14V8"/>',
 		fault: '<path d="M2 12h4l2-3M18 8h-4l-2 3M8 3.5l1 2.5M13 3l-1.5 2.5M7 17l1.5-2.5M12 17l-1-2.5"/>',
+		optic: '<path d="M3 15a7.500 7.500 0 1 1 14 0zM10 12.500l3-5"/>',
 		export: '<path d="M10 12V3M6.5 6.5 10 3l3.5 3.5M3 13v4h14v-4"/>',
 		full: '<path d="M3 7.500V3h4.500M12.500 3H17v4.500M17 12.500V17h-4.500M7.500 17H3v-4.500"/>',
 		window: '<path d="M7.500 3v4.500H3M17 7.500h-4.500V3M12.500 17v-4.500H17M3 12.500h4.500V17"/>',
@@ -127,6 +128,22 @@
 	const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
 	// Aceita "23,4" e "23.4". Vazio ou texto vira null.
 	const decimal = (text) => /^\s*-?\d+([.,]\d+)?\s*$/.test(text) ? parseFloat(text.replace(',', '.')) : null;
+	const oneDecimal = (n) => (Math.abs(n) < .05 ? 0 : n).toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+
+	/* Potência esperada: valores comuns de projeto, que cada rota pode trocar. */
+	const Optic = {
+		ATT: {1310: .35, 1550: .22},
+		SPLICE_KM: 4, // uma emenda a cada bobina
+		WARN: 3, // dB: menos do que isso cabe no erro de leitura do próprio SFP
+		DEFAULTS: {wave: '1550', att: .22, splices: null, splice_db: .1, connectors: 2, connector_db: .5, extra: 0, gain: 0, sens: null, tx_a: null, tx_b: null},
+		splices: (meters) => Math.floor(meters / 1000 / Optic.SPLICE_KM),
+		loss(meters, set) {
+			const fiber = meters / 1000 * set.att, splices = (set.splices ?? Optic.splices(meters)) * set.splice_db, connectors = set.connectors * set.connector_db;
+			return {fiber, splices, connectors, extra: set.extra, gain: set.gain, total: fiber + splices + connectors + set.extra - set.gain};
+		},
+		// Abaixo de -39 dBm o equipamento está dizendo que não chega luz.
+		read(text) { const value = parseFloat(text); return Number.isFinite(value) && value > -39 ? value : null; }
+	};
 	const inKm = (m) => (m / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 3, useGrouping: false});
 	const plural = (n, one, many) => n.toLocaleString('pt-BR') + ' ' + (n === 1 ? one : many);
 
@@ -332,6 +349,7 @@
 				group('Ferramentas',
 					tool('report', 'Relatórios', 'Quedas, disponibilidade e potência das rotas', () => this.reportForm()),
 					tool('fault', 'Rompimento', 'Achar no mapa a distância medida no OTDR', () => this.faultForm()),
+					tool('optic', 'Potência', 'Calcular quantos dBm a rota deve receber', () => this.opticForm()),
 					tool('export', edit ? 'Exportar' : 'Exportar KMZ', edit ? 'Baixar KMZ, fazer backup e restaurar' : 'Baixar as rotas para o Google Earth', () => this.exportForm()),
 					tool('settings', 'Configurações', 'Mapa de fundo, animação, sons e tour', () => this.settingsForm())
 				),
@@ -1713,7 +1731,7 @@
 				const rows = byKind[kind].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
 				if (!rows.length) return [];
 				const shown = multi || !this.folded.has('state-' + kind);
-				return [el('button', {type: 'button', class: 'bb-state', disabled: multi, 'aria-expanded': String(shown), onclick: () => this.fold('state-' + kind)},
+				return [el('button', {type: 'button', class: 'bb-list-state', disabled: multi, 'aria-expanded': String(shown), onclick: () => this.fold('state-' + kind)},
 					icon(shown ? 'close' : 'open'), el('span', {}, titles[kind]), el('small', {}, String(rows.length))), ...(shown ? rows.flatMap((row) => row.nodes) : [])];
 			};
 			nodes.push(...section('down'), ...section('high'), ...folders[0], ...section('ok'), ...section('unknown'), ...section('none'), ...folders[1]);
@@ -2030,7 +2048,7 @@
 			// Cada par de portas na sua linha: lado A à esquerda e lado B à direita.
 			for (const index of new Set(ends.map((end) => end.index))) {
 				const pair = ends.filter((end) => end.index === index);
-				content.push(pair.length > 1 ? this.linkCard(object, pair) : el('div', {class: 'bb-ends'}, pair.map(({end, now, side}) => this.endCard(end, now, side))));
+				content.push(pair.length > 1 ? this.linkCard(object, pair) : el('div', {class: 'bb-ends'}, pair.map(({end, now, side}) => this.endCard(end, now, side, this.expected(object, index, side)))));
 			}
 			if (object.hostid) {
 				content.push(el('div', {class: 'bb-card'}, object.host_name ? this.hostLink(object.hostid, object.host_name) : el('b', {}, 'Host sem acesso'), this.alertLines(status?.problems || []),
@@ -2040,6 +2058,7 @@
 			if (this.config.can_edit || object.type === LINE) {
 				content.push(el('div', {class: 'bb-actions'}, this.config.can_edit && button('Editar', () => this.objectForm(clone(object)), ''),
 					object.type === LINE && button('Rompimento', () => this.faultForm(id)),
+					object.type === LINE && button('Potência', () => this.opticForm(id)),
 					this.config.can_edit && this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
 						await this.edit('delete_objects', {objectids: [id]});
 						this.select(null);
@@ -3050,6 +3069,11 @@
 			const use = ({now}) => now?.util !== undefined && el('div', {class: 'bb-link-use'}, now.util.toLocaleString('pt-BR') + '%',
 				el('div', {class: 'bb-tip-bar'}, el('i', {style: `width:${Math.min(100, Math.max(1, now.util))}%;background:${STATES[now.util >= 80 ? 'high' : 'ok'].color}`})));
 			const light = ({end, now}) => now?.rx && el('div', {}, now.rx, now.rx_loss !== undefined && el('small', {class: 'bb-loss', title: `Normal: ${end.ref.rx} dBm`}, `${now.rx_loss.toLocaleString('pt-BR')} dB abaixo do normal`));
+			const hoped = ({now, index, side}) => {
+				const value = this.expected(object, index, side), rx = Optic.read(now?.rx);
+				if (value === null) return null;
+				return el('div', {}, `${oneDecimal(value)} dBm`, rx !== null && value - rx >= Optic.WARN && el('small', {class: 'bb-loss'}, `${oneDecimal(value - rx)} dB abaixo do esperado`));
+			};
 			const charts = ({now}) => {
 				const links = [['Tráfego', ['in', 'out']], ['Potência', ['rx', 'tx']]].map(([name, roles]) => [name, roles.map((role) => now?.itemids?.[role]).filter(Boolean)]).filter(([, ids]) => ids.length);
 				return links.length > 0 && el('div', {class: 'bb-link-charts'}, links.map(([name, ids]) => el('a', {href: 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&'), target: '_blank'}, name)));
@@ -3060,17 +3084,17 @@
 				el('div', {class: 'bb-link-who'}, pair.map(who)),
 				el('table', {}, el('tbody', {}, [
 					row('↓ Download', ({now}) => now?.in, 'bb-flow-in'), row('↑ Upload', ({now}) => now?.out, 'bb-flow-out'), row('Uso', use), row('Velocidade', ({now}) => now?.speed),
-					row('Potência RX', light), row('Potência TX', ({now}) => now?.tx), row('Gráficos', charts)
+					row('Potência RX', light), row('RX esperado', hoped), row('Potência TX', ({now}) => now?.tx), row('Gráficos', charts)
 				])));
 		}
 
 		/* Cartão de uma ponta, em três partes: quem é, os números e os atalhos. Lado a lado, as partes ficam na mesma altura. */
-		endCard(end, status, side = null) {
+		endCard(end, status, side = null, hoped = null) {
 			const tag = side && el('small', {class: 'bb-end-side'}, 'Lado ' + side.toUpperCase());
 			if (end.keep !== undefined) return el('div', {class: 'bb-card bb-end-card'}, el('div', {}, tag, el('div', {class: 'bb-muted'}, 'Host sem acesso para o seu usuário.')));
 			const state = STATES[status?.state] || STATES.unknown;
 			const note = status?.label ? portLabel(status.label).match(/\(([\s\S]+)\)$/)?.[1].trim() : '';
-			const rows = [['↓ Download', status?.in], ['↑ Upload', status?.out], ['Potência RX', status?.rx], ['Potência TX', status?.tx]].filter(([, value]) => value);
+			const rows = [['↓ Download', status?.in], ['↑ Upload', status?.out], ['Potência RX', status?.rx], ['RX esperado', hoped !== null && `${oneDecimal(hoped)} dBm`], ['Potência TX', status?.tx]].filter(([, value]) => value);
 			const graph = ['in', 'out'].map((role) => status?.itemids?.[role]).filter(Boolean);
 			const optical = ['rx', 'tx'].map((role) => status?.itemids?.[role]).filter(Boolean);
 			const chart = (ids) => 'history.php?action=batchgraph&graphtype=0&' + ids.map((id) => `itemids[${id}]=${id}`).join('&');
@@ -3609,6 +3633,162 @@
 			], close, '');
 			setRoute();
 			dist.focus();
+		}
+
+		/* ----- potência esperada ----- */
+
+		/* RX esperado num lado da rota, pelos valores gravados nela; null quando não há conta ou falta o TX do outro lado. */
+		expected(object, index, side) {
+			const set = object.info?.optic;
+			if (!set) return null;
+			const other = side === 'a' ? 'b' : 'a', tx = set['tx_' + other] ?? Optic.read(this.status[object.objectid]?.links?.[index]?.[other]?.tx);
+			return tx === null ? null : tx - Optic.loss(object.info.fiber_m || object.length_m, {...Optic.DEFAULTS, ...set}).total;
+		}
+
+		opticForm(id = null) {
+			const {lines} = this, edit = this.config.can_edit;
+			this.dismissFocus(false);
+			id ??= this.selected;
+			let object = this.objects.get(id)?.type === LINE ? this.objects.get(id) : null, index = 0, wave = '1550', values = null, dirty = false, autoSplices = true;
+			this.select(null);
+			const route = el('select', {}, el('option', {value: '', selected: !object}, 'Enlace novo, sem rota'), lines.map((line) => el('option', {value: line.objectid, selected: line === object}, line.name)));
+			const input = (name, hint = '') => el('input', {type: 'text', inputMode: 'decimal', placeholder: hint, 'data-name': name});
+			const nodes = {km: input('km', 'Ex.: 67,3'), tx_a: input('tx_a', 'Ex.: 2'), tx_b: input('tx_b', 'Ex.: 2'), att: input('att'), splices: input('splices'), splice_db: input('splice_db'), connectors: input('connectors'),
+				connector_db: input('connector_db'), extra: input('extra'), gain: input('gain'), sens: input('sens', 'Ex.: -24')};
+			const text = (value) => value === null || value === undefined ? '' : value.toLocaleString('pt-BR', {maximumFractionDigits: 3, useGrouping: false});
+			const read = (name) => decimal(nodes[name].value.replace('−', '-').replace(/^\s*\+/, ''));
+			const waves = el('div'), pairs = el('div'), txs = el('div', {class: 'bb-optic-grid'}), result = el('div', {class: 'bb-optic-result', 'aria-live': 'polite'}), note = el('p', {class: 'bb-muted bb-hint'});
+			const now = (side) => object && this.status[object.objectid]?.links?.[index]?.[side];
+			const live = (side) => Optic.read(now(side)?.tx);
+			const nameOf = (side) => {
+				const {a, b} = object?.links[index] || {}, name = (side === 'a' ? a : b)?.host_name;
+				// O mesmo equipamento nos dois lados: só o nome não diz qual é qual.
+				return !name ? `Lado ${side.toUpperCase()}` : a?.host_name === b?.host_name ? `${name} (lado ${side.toUpperCase()})` : name;
+			};
+			const hasEnds = () => !!object?.links.length;
+			const save = button('Salvar na rota', () => this.saving(async () => {
+				const {meters, set} = values, target = object, typed = meters !== Math.round(target.info?.fiber_m || lengthOf(target.geom));
+				await this.edit('save_info', {objectid: target.objectid, info: {optic: set, ...(typed ? {fiber_m: meters} : {})}});
+				close();
+				await this.load();
+				this.select(target.objectid);
+				this.message('Potência esperada gravada na rota.');
+			}), '');
+			const forget = this.confirmButton('Tirar da rota', 'Tirar mesmo?', async () => {
+				const target = object;
+				await this.edit('save_info', {objectid: target.objectid, info: {optic: null}});
+				close();
+				await this.load();
+				this.select(target.objectid);
+			});
+
+			const draw = () => {
+				values = null;
+				save.disabled = true;
+				const kilometers = read('km');
+				if (autoSplices && document.activeElement !== nodes.splices) nodes.splices.value = kilometers > 0 ? text(Optic.splices(kilometers * 1000)) : '';
+				const wrong = (message) => result.replaceChildren(el('p', {class: 'bb-muted'}, message));
+				if (!(kilometers > 0) || kilometers > 20000) { wrong('Escreva o comprimento da fibra em km, por exemplo 67,3.'); return; }
+				const set = {wave};
+				for (const [name, label] of Object.entries({att: 'a perda da fibra', splices: 'as emendas', splice_db: 'a perda por emenda', connectors: 'os conectores', connector_db: 'a perda por conector', extra: 'a perda extra', gain: 'o ganho'})) {
+					set[name] = name === 'splices' && autoSplices ? Optic.splices(kilometers * 1000) : read(name) ?? (nodes[name].value.trim() ? NaN : 0);
+					if (!(set[name] >= 0)) { result.replaceChildren(el('p', {class: 'bb-error-text'}, `Confira ${label}: use um número, por exemplo 0,5.`)); return; }
+				}
+				for (const name of ['tx_a', 'tx_b', 'sens']) {
+					set[name] = read(name);
+					if (set[name] === null && nodes[name].value.trim()) { result.replaceChildren(el('p', {class: 'bb-error-text'}, `Confira ${name === 'sens' ? 'a sensibilidade' : 'o TX'}: use um número em dBm, por exemplo -18,5.`)); return; }
+				}
+				const meters = Math.round(kilometers * 1000), loss = Optic.loss(meters, set);
+				const parts = [['Fibra', loss.fiber], ['emendas', loss.splices], ['conectores', loss.connectors], ['extra', loss.extra], ['ganho', -loss.gain]].filter(([name, value]) => value || name === 'Fibra');
+				// Cada coluna é quem recebe: o TX é o do outro lado.
+				const ways = (hasEnds() ? [['a', 'b'], ['b', 'a']] : [['b', 'a']]).map(([side, from]) => {
+					const tx = set['tx_' + from], hoped = tx === null ? null : tx - loss.total, rx = Optic.read(now(side)?.rx), dark = !!now(side)?.rx && rx === null;
+					return {side, hoped, rx, dark, gap: hoped !== null && rx !== null ? rx - hoped : null, margin: set.sens !== null && (rx ?? hoped) !== null ? (rx ?? hoped) - set.sens : null};
+				});
+				const row = (label, cell, cls = '') => { const cells = ways.map(cell); return cells.some((one) => one !== null) && el('tr', {class: cls}, el('th', {scope: 'row'}, label), cells.map((one) => el('td', {}, one ?? '–'))); };
+				const low = ways.some(({gap}) => gap !== null && gap <= -Optic.WARN), high = ways.some(({gap}) => gap !== null && gap >= Optic.WARN), weak = ways.some(({margin}) => margin !== null && margin < Optic.WARN);
+				result.replaceChildren(...[
+					el('p', {}, 'Perda total ', el('b', {}, `${oneDecimal(loss.total)} dB`), el('span', {class: 'bb-muted'}, ' · ' + parts.map(([name, value]) => `${name} ${oneDecimal(value)}`).join(' · '))),
+					ways.some(({hoped}) => hoped !== null) ? el('table', {},
+						hasEnds() && el('thead', {}, el('tr', {}, el('th', {}, 'Quem recebe'), ways.map(({side}) => el('th', {scope: 'col'}, nameOf(side))))),
+						el('tbody', {}, [
+							row('RX esperado', ({hoped}) => hoped === null ? null : `${oneDecimal(hoped)} dBm`, 'bb-optic-main'),
+							row('Medido agora', ({rx, dark}) => dark ? 'sem luz' : rx === null ? null : `${oneDecimal(rx)} dBm`),
+							row('Diferença', ({gap}) => gap === null ? null : el('span', {class: Math.abs(gap) >= Optic.WARN ? 'bb-loss' : ''}, Math.abs(gap) < .05 ? 'igual' : `${oneDecimal(Math.abs(gap))} dB ${gap < 0 ? 'abaixo' : 'acima'}`)),
+							row('Margem', ({margin}) => margin === null ? null : el('span', {class: margin < Optic.WARN ? 'bb-loss' : ''}, `${oneDecimal(margin)} dB`))
+						])) : el('p', {class: 'bb-muted'}, 'Escreva o TX em dBm para ver quanto deve chegar.'),
+					low && el('p', {class: 'bb-loss'}, 'Chega menos luz do que deveria: confira emendas, conectores e curvas da fibra.'),
+					!low && high && el('p', {class: 'bb-muted'}, 'Chega mais luz do que a conta prevê: as perdas podem estar altas demais ou há um amplificador no caminho.'),
+					weak && el('p', {class: 'bb-loss'}, 'Margem baixa: o sinal fica perto ou abaixo do mínimo que o SFP aceita.')
+				].filter(Boolean));
+				if (object) {
+					// Fica gravado só o TX escrito à mão: o lido pelo Zabbix muda e é usado na hora.
+					for (const side of ['a', 'b']) if (set['tx_' + side] !== null && live(side) !== null && Math.abs(set['tx_' + side] - live(side)) < .05) set['tx_' + side] = null;
+					if (autoSplices) set.splices = null;
+					values = {meters, set};
+					save.disabled = false;
+				}
+			};
+			const drawWaves = () => waves.replaceChildren(BbUi.choices({label: 'Comprimento de onda', kind: 'segments', value: wave, options: {1310: '1310 nm', 1550: '1550 nm'}, onchange: (value) => {
+				wave = String(value);
+				nodes.att.value = text(Optic.ATT[wave]);
+				dirty = true;
+				draw();
+			}}));
+			const setEnds = () => {
+				const set = object?.info?.optic || {};
+				for (const side of ['a', 'b']) nodes['tx_' + side].value = text(set['tx_' + side] ?? live(side));
+				txs.replaceChildren(...(hasEnds() ? ['a', 'b'].map((side) => this.field(`TX de ${nameOf(side)} (dBm)`, nodes['tx_' + side])) : [this.field('TX (dBm)', nodes.tx_a)]));
+				draw();
+			};
+			const setRoute = () => {
+				object = this.objects.get(route.value) || null;
+				index = 0;
+				dirty = false;
+				const set = {...Optic.DEFAULTS, ...object?.info?.optic}, meters = object && (object.info?.fiber_m || Math.round(lengthOf(object.geom)));
+				wave = set.wave;
+				autoSplices = set.splices === null;
+				nodes.km.value = meters ? inKm(meters) : '';
+				for (const name of ['att', 'splices', 'splice_db', 'connectors', 'connector_db', 'extra', 'gain', 'sens']) nodes[name].value = text(set[name]);
+				note.textContent = !object ? 'Para planejar um enlace que ainda não está no mapa.' : object.info?.fiber_m ? 'Comprimento da fibra gravado na rota.' : 'Comprimento do desenho no mapa. A fibra costuma ser maior: troque se tiver a medida do OTDR.';
+				pairs.replaceChildren();
+				if (object?.links.length > 1) {
+					const pick = el('select', {}, object.links.map((link, i) => el('option', {value: i}, `Par ${i + 1} · ${[link.a, link.b].map((end) => end?.host_name || '–').join(' ↔ ')}`)));
+					pick.addEventListener('change', () => { index = +pick.value; setEnds(); });
+					pairs.append(this.field('Par de portas', BbUi.menu(pick, {label: 'Par de portas'})));
+				}
+				save.hidden = !object;
+				forget.hidden = !object?.info?.optic;
+				drawWaves();
+				setEnds();
+				if (object) this.map.fitBounds(this.boundsOf(object.objectid), {paddingTopLeft: [60, 40], paddingBottomRight: [this.map.getSize().x > 720 ? 392 : 40, 50], maxZoom: 15, animate: false});
+			};
+			route.addEventListener('change', setRoute);
+			for (const [name, node] of Object.entries(nodes)) node.addEventListener('input', () => {
+				if (name === 'splices') autoSplices = !node.value.trim();
+				dirty = true;
+				draw();
+			});
+			// A quantidade automática só volta ao sair do campo vazio, para não atrapalhar quem digita.
+			nodes.splices.addEventListener('blur', () => draw());
+			const close = () => { this.mode = 'view'; this.panel.hidden = true; this.panel.replaceChildren(); };
+			this.enter('form', 'optic', close, () => edit && !!object && dirty);
+			this.showPanel('Potência esperada', [
+				this.field('Rota', BbUi.menu(route, {label: 'Rota'})), pairs,
+				el('div', {class: 'bb-optic-grid'}, this.field('Fibra (km)', nodes.km), this.field('Comprimento de onda', waves)), note,
+				txs, result,
+				el('details', {class: 'bb-optic-more'}, el('summary', {}, 'Ajustar perdas'),
+					el('div', {class: 'bb-optic-grid'},
+						this.field('Perda da fibra (dB/km)', nodes.att), this.field('Perda extra: DIO, mux (dB)', nodes.extra),
+						this.field('Emendas', nodes.splices), this.field('Perda por emenda (dB)', nodes.splice_db),
+						this.field('Conectores', nodes.connectors), this.field('Perda por conector (dB)', nodes.connector_db),
+						this.field('Ganho de amplificador (dB)', nodes.gain), this.field('Sensibilidade do SFP (dBm)', nodes.sens)),
+					el('p', {class: 'bb-muted bb-hint'}, 'Emendas: uma a cada 4 km, até você escrever outro número. A sensibilidade está na ficha do SFP e mostra a margem.')),
+				el('p', {class: 'bb-muted bb-hint'}, 'É uma estimativa: a leitura do próprio SFP pode errar de 2 a 3 dB.'),
+				el('div', {class: 'bb-actions'}, edit && save, edit && forget, button('Fechar', close))
+			], close, '');
+			setRoute();
+			(object ? nodes.km : route).focus?.();
 		}
 
 		/* ----- relatórios ----- */
