@@ -3137,15 +3137,17 @@
 					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.partHealth(slot, itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
 					return [title, all.length ? `${all.length - bad} de ${all.length}` : 'Sem dado', all.length ? bad ? 'down' : 'ok' : null, 'parts'];
 				};
-				const heat = data.parts.filter(({kind, name, value}) => kind === 'health' && !/limit|threshold|m[áa]xim/i.test(name) && /°\s*C/.test(value || '')).map(({value}) => parseFloat(value.replace(',', '.'))).filter(Number.isFinite);
 				const has = (kind) => MODELS[model].parts.some(({type}) => type === kind);
-				return [
-					['Portas no ar', found.length ? `${up.length} de ${found.length}` : 'Sem dado', up.length ? 'ok' : null, 'up'],
-					has('power') && pieces('power', 'Fontes normais'), has('fan') && pieces('fan', 'Ventiladores normais'),
-					heat.length > 0 && ['Maior temperatura', Math.max(...heat).toLocaleString('pt-BR') + ' °C', null, 'health'],
-					['Alertas', String(list.length), list.length ? 'down' : null, 'alerts']
-				].filter(Boolean).map(([title, value, key, to]) => el(to ? 'button' : 'div', to ? {type: 'button', onclick: () => { tab = to; pick(null); }} : {},
-					el('span', {class: 'bb-muted'}, title), el('strong', {}, key && el('i', {style: 'background:' + STATES[key].color}), value)));
+				const parts = [has('power') && pieces('power', 'Fontes normais'), has('fan') && pieces('fan', 'Ventiladores normais')].filter(Boolean);
+				const vitals = BbDevice.vitals(data.parts).map((one) => ({...one, to: 'health', key: one.level}));
+				// CPU, memória e temperatura vêm primeiro. Fonte e ventilador só sobem até aqui com problema, ou quando faltam esses dados.
+				const full = vitals.length > 2;
+				const cells = [...vitals, ...full ? [] : [{title: 'Portas no ar', value: found.length ? `${up.length} de ${found.length}` : 'Sem dado', key: up.length ? 'ok' : null, to: 'up'}],
+					...parts.filter(([,, key]) => !full || key === 'down').map(([title, value, key, to]) => ({title, value, key, to})),
+					{title: 'Alertas', value: String(list.length), key: list.length ? 'down' : null, to: 'alerts'}];
+				return cells.map(({title, value, key, to, note, share}) => el('button', {type: 'button', onclick: () => { tab = to; pick(null); }},
+					el('span', {class: 'bb-muted'}, title), el('strong', {}, key && el('i', {style: 'background:' + STATES[key].color}), value, note && el('small', {class: 'bb-muted'}, note)),
+					share !== undefined && el('div', {class: 'bb-device-gauge'}, el('i', {style: `width:${Math.max(1, Math.min(100, share))}%;background:${STATES[key || 'unknown'].color}`}))));
 			};
 			const summary = () => {
 				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), nets = vlans();

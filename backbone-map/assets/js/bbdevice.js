@@ -1237,5 +1237,44 @@
 
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
-	window.BbDevice = {MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	/* O que mais importa do equipamento: CPU, memória, temperatura e tempo ligado. Os nomes mudam de um template para outro.
+	   Com várias placas vale a pior. "level" é a cor: alerta aberto no item, uso alto ou temperatura no limite. */
+	const vitals = (parts) => {
+		const LIMIT = /limit|threshold|m[áa]xim/i, number = (text) => parseFloat(String(text).replace(',', '.'));
+		const items = parts.filter(({kind, value}) => kind === 'health' && value !== null);
+		const worst = (list) => ['down', 'high'].find((level) => list.some((one) => one.level === level)) || 'ok';
+		const late = ({age}) => age !== null && age > 3600;
+		const result = [];
+		const add = (title, list, text, more) => {
+			if (!list.length) return;
+			const fresh = list.filter((one) => !late(one.item)), top = (fresh.length ? fresh : list).reduce((a, b) => b.n > a.n || b.n === a.n && b.max ? b : a);
+			// Leitura velha aparece, mas sem cor: não diz como está agora.
+			result.push(fresh.length ? {title, value: text(top), level: worst(fresh), ...more?.(top)} : {title, value: text(top), level: null, note: 'dado antigo'});
+		};
+		const use = (title, name) => add(title, items.filter((item) => name.test(item.name) && /^[\d.,]+\s*%$/.test(item.value) && !LIMIT.test(item.name) && !/temperat|dispon|livre|free|availab/i.test(item.name)).map((item) => {
+			const n = number(item.value);
+			return {item, n, level: n >= 90 ? 'down' : n >= 80 || item.problems.length ? 'high' : 'ok'};
+		}), ({n}) => Math.round(n) + ' %', ({n}) => ({share: n}));
+		use('CPU', /\bcpu\b|processador|processor/i);
+		use('Memória', /mem[óo]r/i);
+
+		// "Placa 0: temperatura" e "Placa 0: limite de temperatura" são do mesmo sensor.
+		const heat = items.filter(({value}) => /^-?[\d.,]+\s*°\s*C$/.test(value)), stem = (name) => name.toLowerCase().replace(/limite? de|limite?|threshold|temperatur[ea]|[:\s]+/g, '');
+		add('Temperatura', heat.filter(({name}) => !LIMIT.test(name)).map((item) => {
+			const n = number(item.value), max = number(heat.find(({name}) => LIMIT.test(name) && stem(name) === stem(item.name))?.value);
+			return {item, n, max: max > 0 ? max : null, level: max > 0 && n >= max ? 'down' : item.problems.length ? 'high' : 'ok'};
+		}), ({n}) => n.toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' °C', ({n, max}) => max ? {note: `limite ${Math.round(max)} °C`, share: n / max * 100} : {});
+
+		// Há templates com dois contadores, um deles sempre zerado: vale o maior.
+		add('Ligado há', items.filter(({name}) => /uptime|tempo ligado/i.test(name) && !/ospf|bgp|vizinh|neighbo|peer/i.test(name)).map((item) => {
+			const found = item.value.match(/^(?:(\d+)\s*[a-z]+,?\s*)?(\d+):(\d+):(\d+)$/i);
+			return found && {item, n: +(found[1] || 0) * 86400 + +found[2] * 3600 + +found[3] * 60 + +found[4], level: 'ok'};
+		}).filter((one) => one?.n > 0), ({n}) => {
+			const days = Math.floor(n / 86400), hours = Math.floor(n / 3600);
+			return days ? `${days.toLocaleString('pt-BR')} ${days > 1 ? 'dias' : 'dia'}` : hours ? `${hours} h` : `${Math.max(1, Math.floor(n / 60))} min`;
+		}, ({n}) => n < 86400 ? {level: 'high', note: 'reiniciou'} : {level: null});
+		return result;
+	};
+
+	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();
