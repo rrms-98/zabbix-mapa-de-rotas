@@ -70,8 +70,8 @@
 			parts: [
 				{type: 'M', n: 1, side: 'back', box: [.25, 1.75, -1.2, -.02, -20.85]},
 				{type: 'power', n: 1, side: 'back', swap: true, leds: [[20.15, 1]], box: [11.65, 22, -2.05, 2.05, -20.85]},
-				{type: 'fan', n: 1, side: 'back', box: [2.35, 11.55, -2.05, 2.05, -20.85]},
-				{type: 'fan', n: 2, side: 'back', box: [-11.4, -2.2, -2.05, 2.05, -20.85]},
+				{type: 'fan', n: 1, side: 'back', leds: [[10.45, 1]], box: [2.35, 11.55, -2.05, 2.05, -20.85]},
+				{type: 'fan', n: 2, side: 'back', leds: [[-3.28, 1]], box: [-11.4, -2.2, -2.05, 2.05, -20.85]},
 				{type: 'power', n: 2, side: 'back', swap: true, leds: [[-13.4, 1]], box: [-21.9, -11.55, -2.05, 2.05, -20.85]}
 			]
 		},
@@ -323,32 +323,115 @@
 			dot: (x, y, r, color, line) => { c.beginPath(); c.arc(X(x), Y(y), r * S, 0, 7); c.fillStyle = color; c.fill(); if (line) { c.strokeStyle = line; c.lineWidth = .05 * S; c.stroke(); } },
 			text: (words, x, y, size, color = '#222', align = 'left', bold = false, family = 'Arial') => { c.font = `${bold ? 'bold ' : ''}${size * S}px ${family}, sans-serif`; c.textAlign = align; c.textBaseline = 'middle'; c.fillStyle = color; c.fillText(words, X(x), Y(y)); },
 			hex: (x, y, r, color) => p.path([0, 1, 2, 3, 4, 5].map((k) => [x + r * Math.sin(k * Math.PI / 3), y + r * Math.cos(k * Math.PI / 3)]), color),
-			// Grade de colmeia com o canto de cima cortado, como nos módulos da Huawei.
-			vent: (x0, x1, y0, y1, r, color, cell = '#0b0b0c', cut = .9) => {
-				const edge = [[x0, y0], [x1, y0], [x1, y1], [x0 + cut, y1], [x0, y1 - cut]];
-				p.path(edge, color);
-				c.save();
-				c.beginPath();
-				edge.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](X(x), Y(y)));
-				c.clip();
-				const dx = r * 2.02, dy = r * 1.75;
-				for (let j = 0; y0 + j * dy < y1 + r; j++) for (let x = x0 + (j % 2 ? dx / 2 : 0); x < x1 + r; x += dx) p.hex(x, y0 + j * dy, r * .9, cell);
-				c.restore();
-				p.path(edge, null, '#77797b');
-			},
-			screw: (x, y, r = .32) => { p.dot(x, y, r, '#17181a', '#5b5d60'); p.rect(x - r * .6, x + r * .6, y - .04, y + .04, '#777'); p.rect(x - .04, x + .04, y - r * .6, y + r * .6, '#777'); },
-			// Conector de rede: a trava fica para cima ou para baixo.
-			rj45: (x0, x1, y0, y1, up) => {
-				p.rect(x0, x1, y0, y1, '#d8dadb', '#8b8e90');
-				const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = (x1 - x0) * .4, h = (y1 - y0) * .4, k = up ? 1 : -1;
-				p.path([[-w, -h * k], [w, -h * k], [w, h * .3 * k], [w * .5, h * .3 * k], [w * .5, h * k], [-w * .5, h * k], [-w * .5, h * .3 * k], [-w, h * .3 * k]].map(([x, y]) => [cx + x, cy + y]), '#111');
-				for (let i = 0; i < 8; i++) { const x = cx - w * .7 + i * w * .2; p.rect(x - .02, x + .02, cy - h * k, cy - h * .55 * k, '#b98a3c'); }
-			},
-			usb: (x0, x1, y0, y1) => { p.rect(x0, x1, y0, y1, '#101112', '#b9bcbe'); p.rect(x0 + (x1 - x0) * .4, x1 - (x1 - x0) * .2, y0 + .15, y1 - .15, '#e8eaeb'); },
 			map: () => { const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8; return map; }
 		};
 		return p;
 	};
+	/* Ferramentas dos modelos feitos aqui: material, contornos, caixas e chapas recortadas. */
+	const tools = (T) => {
+		const std = (color, roughness, metalness = 0, more = {}) => new T.MeshStandardMaterial({color, roughness, metalness, ...more});
+		const round = (Kind, x0, x1, y0, y1, r) => {
+			const s = new Kind();
+			s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+			s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0);
+			return s;
+		};
+		const path = (Kind, points) => new Kind(points.map(([x, y]) => new T.Vector2(x, y)));
+		const circle = (Kind, x, y, r) => { const s = new Kind(); s.absarc(x, y, r, 0, Math.PI * 2, true); return s; };
+		const put = (group, geometry, material, x = 0, y = 0, z = 0) => { const mesh = new T.Mesh(geometry, material); mesh.position.set(x, y, z); group.add(mesh); return mesh; };
+		const block = (group, material, x0, x1, y0, y1, z0, z1) => put(group, new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), material, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		// Chapa recortada, com a quina levemente quebrada. "z" é a face da frente.
+		const sheet = (group, shape, holes, depth, material, z, bevel = .02) => {
+			shape.holes.push(...holes);
+			return put(group, new T.ExtrudeGeometry(shape, {depth, curveSegments: 8, bevelEnabled: bevel > 0, bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel, bevelSegments: 2}), material, 0, 0, z - depth - bevel);
+		};
+		return {std, round, path, circle, put, block, sheet};
+	};
+
+	/* Conectores, grades, parafusos e LEDs com relevo dos painéis pintados. Cada peça entra no grupo e pede o seu furo na chapa.
+	   Medidas do painel, vistas de quem olha: x para a direita, y para cima e z zero na chapa. */
+	const fittings = (T, group) => {
+		const {std, path, circle, put, block, sheet} = tools(T), holes = [], turn = Math.PI / 2;
+		const steel = std('#c6cacc', .4, .3), gold = std('#d9a441', .35, .4), black = std('#1c1d1f', .6), rim = std('#2b2d30', .5), grey = std('#8d9194', .5, .2);
+		const hollow = std('#141516', .9, 0, {side: T.BackSide}), lens = std('#63676a', .35), dark = std('#0c0d0e', .8);
+		const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+		const cut = (points) => holes.push(path(T.Path, points));
+		const well = (x0, x1, y0, y1, depth) => put(group, new T.BoxGeometry(x1 - x0 + .02, y1 - y0 + .02, depth), hollow, (x0 + x1) / 2, (y0 + y1) / 2, -depth / 2 + .01);
+		const disc = (material, x, y, r, z0, z1, sides = 28) => { put(group, new T.CylinderGeometry(r, r, z1 - z0, sides), material, x, y, (z0 + z1) / 2).rotation.x = turn; };
+		return {
+			holes,
+			// Rede: a trava fica para cima ou para baixo e os oito contatos, do outro lado.
+			rj45: (x0, x1, y0, y1, up) => {
+				const x = (x0 + x1) / 2, y = (y0 + y1) / 2, w = (x1 - x0) * .8, h = (y1 - y0) * .82, k = up ? 1 : -1;
+				cut(box(x0 + .04, x1 - .04, y0 + .04, y1 - .04));
+				sheet(group, path(T.Shape, box(x0, x1, y0, y1)), [path(T.Path, outline({shape: 'rj45'}, w, h, up).map(([a, b]) => [x + a, y + b]))], .45, steel, .07, .02);
+				well(x - w / 2 - .02, x + w / 2 + .02, y - h / 2 - .02, y + h / 2 + .02, 1.6);
+				for (let i = 0; i < 8; i++) {
+					const wire = block(group, gold, x + (i - 3.5) * w * .092 - .02, x + (i - 3.5) * w * .092 + .02, y - .02, y + .02, -.85, -.12);
+					wire.position.y = y - k * h * .27;
+					wire.rotation.x = k * .42;
+				}
+			},
+			// USB em pé: a capa de metal e a lingueta com os quatro contatos.
+			usb: (x0, x1, y0, y1) => {
+				const w = x1 - x0, h = y1 - y0, t = .07;
+				cut(box(x0 + .03, x1 - .03, y0 + .03, y1 - .03));
+				sheet(group, path(T.Shape, box(x0, x1, y0, y1)), [path(T.Path, box(x0 + t, x1 - t, y0 + t, y1 - t))], .9, steel, .08, .015);
+				well(x0 + t, x1 - t, y0 + t, y1 - t, 1.3);
+				block(group, std('#e4e6e4', .5), x0 + w * .5, x0 + w * .72, y0 + h * .13, y1 - h * .13, -1.2, -.1);
+				for (let i = 0; i < 4; i++) block(group, gold, x0 + w * .46, x0 + w * .5, y0 + h * (.24 + i * .16), y0 + h * (.28 + i * .16), -1.1, -.16);
+			},
+			// Entrada DC, como a do S6730: duas câmaras, cada uma com a sua lâmina.
+			dc: (x0, x1, y0, y1) => {
+				const x = (x0 + x1) / 2, y = (y0 + y1) / 2, rooms = [y + .06, y0 + .14].map((from, i) => box(x0 + .14, x1 - .14, from, i ? y - .06 : y1 - .14));
+				cut(box(x0 + .04, x1 - .04, y0 + .04, y1 - .04));
+				sheet(group, path(T.Shape, box(x0, x1, y0, y1)), rooms.map((points) => path(T.Path, points)), .6, rim, .16, .03);
+				for (const [[a, c], , [b, d]] of rooms) {
+					well(a, b, c, d, 1.6);
+					block(group, gold, x - .29, x + .29, (c + d) / 2 - .05, (c + d) / 2 + .05, -1.5, -.12);
+				}
+			},
+			// Tomada AC deitada: moldura, poço com os cantos quebrados e três pinos.
+			ac: (x0, x1, y0, y1) => {
+				const x = (x0 + x1) / 2, y = (y0 + y1) / 2, w = x1 - x0, h = y1 - y0, edge = (k) => [[x0, y0], [x1 - w * .26, y0], [x1, y0 + h * .2], [x1, y1 - h * .2], [x1 - w * .26, y1], [x0, y1]].map(([a, b]) => [x + (a - x) * k, y + (b - y) * k]);
+				cut(edge(1));
+				sheet(group, path(T.Shape, edge(1.12)), [path(T.Path, edge(.97))], .2, black, .14, .03);
+				sheet(group, path(T.Shape, edge(1.02)), [path(T.Path, edge(.96))], 1.5, dark, .1, 0);
+				block(group, dark, x0, x1, y0, y1, -1.65, -1.5);
+				for (const [a, b] of [[.36, .28], [.64, 0], [.36, -.28]]) block(group, steel, x0 + w * a - .2, x0 + w * a + .2, y + h * b - .07, y + h * b + .07, -1.5, -.15);
+			},
+			// Grade de colmeia furada, com o canto de cima cortado, como nos módulos da Huawei.
+			vent: (x0, x1, y0, y1, r, color, cutted = .9) => {
+				const edge = [[x0, y0], [x1, y0], [x1, y1], [x0 + cutted, y1], [x0, y1 - cutted]], side = r + .06, wide = x1 - x0 - side * 2, tall = y1 - y0 - side * 2, cells = [];
+				// O espaço entre os furos se ajusta para a grade encher a moldura.
+				const rows = Math.round(tall / (r * 1.75)) + 1, cols = Math.round(wide / (r * 2.02) + .5), dx = wide / (cols - .5), dy = tall / (rows - 1);
+				for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+					const x = x0 + side + i * dx + (j % 2 ? dx / 2 : 0), y = y0 + side + j * dy;
+					if (x - x0 + y1 - y < cutted + side * 1.42) continue;
+					cells.push(path(T.Path, [0, 1, 2, 3, 4, 5].map((k) => [x + r * .97 * Math.sin(k * Math.PI / 3), y + r * .97 * Math.cos(k * Math.PI / 3)])));
+				}
+				cut(edge);
+				sheet(group, path(T.Shape, edge.map(([x, y]) => [x + Math.sign(x - (x0 + x1) / 2) * .05, y + Math.sign(y - (y0 + y1) / 2) * .05])), cells, .14, std(color, .55, .25), .05, 0);
+			},
+			// Ventilador visto por trás da grade.
+			hub: (x, y, r) => {
+				disc(std('#26282b', .5), x, y, r + .35, -1.5, -1.1);
+				disc(std('#d4d6d7', .6), x, y, r, -1.1, -.6);
+				block(group, std('#b89a63', .6), x + .05, x + .5, y - r * .88, y + r * .88, -.61, -.59);
+			},
+			hole: (x, y, r) => { holes.push(circle(T.Path, x, y, r)); put(group, new T.CylinderGeometry(r, r, 1.2, 28, 1, true), hollow, x, y, -.59).rotation.x = turn; },
+			slot: (x0, x1, y0, y1) => { cut(box(x0, x1, y0, y1)); well(x0, x1, y0, y1, .5); },
+			screw: (x, y, r = .32) => {
+				disc(grey, x, y, r, 0, .06);
+				disc(std('#3a3c3f', .5, .3), x, y, r * .86, .06, .16);
+				block(group, dark, x - r * .55, x + r * .55, y - .045, y + .045, .13, .165);
+				block(group, dark, x - .045, x + .045, y - r * .55, y + r * .55, .13, .165);
+			},
+			// LED de estado apagado: o aro e a lente. A luz vem de addLights().
+			led: (x, y) => { disc(dark, x, y, .18, 0, .035); disc(lens, x, y, .125, .035, .055); }
+		};
+	};
+
 	const pairs = (p, x0, step, first, cols, color) => {
 		p.rect(x0, x0 + step * cols, 1.16, 1.5, color);
 		for (let k = 0; k < cols; k++) p.text(`${first + k * 2}▼▲${first + k * 2 + 1}`, x0 + step * (k + .5), 1.33, .24, '#111', 'center');
@@ -376,46 +459,46 @@
 				[10.92, 12.36].forEach((x, i) => { p.rect(x, x + 1.4, -1.9, -1.62, YELLOW); p.text(String(2 - i), x + .7, -1.76, .24, '#111', 'center'); });
 			},
 			handles: [-17.9, -6.52, 7.27, 15.64],
-			back: (p, dc) => {
+			back: (p, f, dc) => {
 				p.rect(-22.1, 22.1, -2.18, 2.18, '#2b2b2d');
 				const power = (x, id) => {
 					p.rect(x, x + 10.45, -2.1, 2.1, '#303032', '#141415');
-					p.screw(x + .82, 1.45);
+					f.screw(x + .82, 1.45);
 					p.text('STATUS', x + 1.35, 1.5, .26, '#ddd');
-					p.dot(x + 1.9, 1, .1, '#8d9092');
-					p.vent(x + 2.16, x + 5.85, -1.6, 1.6, .27, '#5b5d60');
+					f.led(x + 1.9, 1);
+					f.vent(x + 2.16, x + 5.85, -1.6, 1.6, .27, '#5b5d60');
 					if (dc?.has(id)) {
-						p.rect(x + 7.05, x + 8.25, -1.4, 1.35, '#161618', '#77797b');
-						for (const [y, word] of [[.65, 'RTN(+)'], [-.7, 'NEG(-)']]) { p.rect(x + 7.2, x + 8.1, y - .5, y + .5, '#050506', '#444'); p.rect(x + 7.35, x + 7.95, y - .28, y - .2, '#e4e6e7'); p.text(word, x + 8.45, y, .27, '#ddd'); }
+						f.dc(x + 7.05, x + 8.25, -1.4, 1.35);
+						for (const [y, word] of [[.65, 'RTN(+)'], [-.7, 'NEG(-)']]) p.text(word, x + 8.45, y, .27, '#ddd');
 						p.text('-48V~-60V', x + 6.6, -1.84, .26, '#ddd');
 						return;
 					}
 					p.rect(x + 6.05, x + 9.5, -1.55, 1.55, '#3b3b3e', '#8b8e90');
-					p.rect(x + 6.5, x + 7.25, -.95, .95, '#1a1a1c', '#66686b');
-					p.path([[x + 7.55, -1.25], [x + 9.25, -1.25], [x + 9.25, .75], [x + 8.8, 1.25], [x + 7.55, 1.25]], '#0d0d0e', '#5b5d60');
-					for (const [a, b] of [[8.1, .7], [8.6, 0], [8.1, -.7]]) p.rect(x + a, x + a + .45, b - .1, b + .1, '#e4e6e7');
-					p.dot(x + 9.95, 0, .24, '#0c0c0d', '#55575a');
+					f.slot(x + 6.5, x + 7.25, -.95, .95);
+					f.ac(x + 7.65, x + 9.2, -1.2, 1.2);
+					f.hole(x + 9.95, 0, .22);
 					p.text('PAC-600WA-B', x + .6, -1.86, .3, '#eee');
 					p.text('~100-240V;50/60 Hz;8A', x + 6, -1.86, .24, '#ddd');
 				};
 				const fan = (x) => {
 					p.rect(x, x + 9.3, -2.1, 2.1, '#303032', '#141415');
-					p.screw(x + .4, 1.45);
+					f.screw(x + .4, 1.45);
 					p.text('STATUS', x + .85, 1.5, .24, '#ddd');
-					p.vent(x + 1.5, x + 8.75, -1.6, 1.6, .27, '#5b5d60');
+					f.led(x + 1.15, 1);
+					f.vent(x + 1.5, x + 8.75, -1.6, 1.6, .27, '#5b5d60');
 					p.text('FAN-40HA-B', x + .25, -1.86, .28, '#eee');
 				};
 				power(-22.05, 'power1'); fan(-11.6); fan(2.13); power(11.5, 'power2');
 				p.rect(-1.8, -.2, 1.25, 1.62, '#f3b9b3');
 				p.text('CONSOLE', -1, 1.43, .24, '#7a2018', 'center');
-				p.rj45(-1.75, -.25, .02, 1.2, true);
-				p.rj45(-1.75, -.25, -1.2, -.02, false);
+				f.rj45(-1.75, -.25, .02, 1.2, true);
+				f.rj45(-1.75, -.25, -1.2, -.02, false);
 				p.rect(-1.8, -.2, -1.62, -1.25, '#f3b9b3');
 				p.text('ETH', -1, -1.43, .24, '#7a2018', 'center');
 				p.text('HUAWEI', 1.95, 1.8, .3, '#fff', 'right', true);
 				[['SYS', 1.3], ['MST', .85]].forEach(([word, y]) => { p.text(word, .95, y, .22, '#ddd'); p.dot(1.75, y, .08, '#8d9092'); });
 				[['ACT', .3], ['L/A', -.4], ['ID', -.95]].forEach(([word, y]) => p.text(word, .1, y, .2, '#ddd'));
-				p.usb(1.05, 1.6, -1.3, .1);
+				f.usb(1.05, 1.6, -1.3, .1);
 				p.text('◀PWR1 FAN1', -1.95, -1.88, .22, '#ddd');
 				p.text('FAN2 PWR2▶', 2, -1.88, .22, '#ddd', 'right');
 			}
@@ -425,7 +508,7 @@
 			// Grupos de 12 portas: o bloco de 8 duas vezes, com duas colunas uma sobre a outra.
 			cages: [...[0, 1, 2, 3].flatMap((i) => [0, 2].map((k) => ['optical_interface_12', 9.478 - 20.2 + i * 8.83 + k * 5.79 / 4])), ['optical_ports_12-40GE', 15.93 - 14.135]],
 			holes: [...[0, 1, 2, 3].map((i) => [-20.2 + i * 8.83, -11.515 + i * 8.83]), [15.93, 17.911]],
-			front: (p) => {
+			front: (p, f) => {
 				p.rect(-22.1, 22.1, -2.22, 2.22, '#d6d8d9');
 				p.rect(-22.1, 22.1, 1.98, 2.22, '#2c2d2f');
 				p.rect(-22.1, 22.1, -2.22, -2.02, '#2c2d2f');
@@ -442,16 +525,16 @@
 				p.text('MODE', -21.28, -1.43, .22, '#eee', 'center');
 				p.rect(18.4, 19.95, 1.02, 1.36, '#f3b9b3');
 				p.text('CONSOLE', 19.18, 1.19, .23, '#7a2018', 'center');
-				p.rj45(18.45, 19.9, -.13, .98, true);
-				p.rj45(18.45, 19.9, -1.3, -.19, false);
+				f.rj45(18.45, 19.9, -.13, .98, true);
+				f.rj45(18.45, 19.9, -1.3, -.19, false);
 				p.rect(18.4, 19.95, -1.7, -1.36, '#f3b9b3');
 				p.text('ETH', 19.18, -1.53, .23, '#7a2018', 'center');
 				p.text('▼', 20.75, 1, .3, '#222', 'center');
-				p.usb(20.4, 21.1, -1.2, .55);
+				f.usb(20.4, 21.1, -1.2, .55);
 				p.text('USB', 20.75, -1.55, .24, '#222', 'center');
 			},
 			handles: [-3.8, 15.2],
-			back: (p) => {
+			back: (p, f) => {
 				p.rect(-22.1, 22.1, -2.22, 2.22, '#2b2b2d');
 				p.dot(-20.47, 1.2, .5, '#c9cccd', '#77797b');
 				p.rect(-20.72, -20.22, 1.15, 1.25, '#444');
@@ -463,27 +546,22 @@
 				p.rect(-21.95, -18.8, -2, -1.62, null, '#ccc');
 				p.text('CARD  FAN  PWR2  PWR1', -20.38, -1.81, .23, '#ddd', 'center');
 				for (const [x0, x1] of [[-18.67, -8.7], [1.32, 11.37]]) p.rect(x0, x1, -2.05, 2.05, '#3d3c3b', '#141415');
-				p.screw(-18.2, 0);
-				p.screw(-9.15, 0);
+				f.screw(-18.2, 0);
+				f.screw(-9.15, 0);
 				p.rect(-8.7, 1.32, -2.05, 2.05, '#303032', '#141415');
 				p.text('STATUS', -8.15, 1.55, .27, '#ddd');
-				p.dot(-7.6, 1, .12, '#8d9092');
-				p.vent(-7.28, -.23, -1.65, 1.55, .2, '#5b5d60');
-				for (const x of [-5.84, -1.75]) {
-					p.dot(x, 0, 1.08, '#d4d6d7', '#222');
-					p.rect(x + .05, x + .5, -.95, .95, '#b89a63');
-					for (let j = -5; j < 6; j++) for (let i = -5; i < 6; i++) { const a = (i + (j % 2 ? .5 : 0)) * .4, b = j * .35; if (Math.hypot(a, b) < 1.15) p.path([0, 1, 2, 3, 4, 5].map((k) => [x + a + .23 * Math.sin(k * Math.PI / 3), b + .23 * Math.cos(k * Math.PI / 3)]), null, '#26272a'); }
-				}
-				p.text('FAN-060B-B', -8.5, -1.83, .32, '#eee');
-				p.screw(.72, 0);
+				f.led(-7.6, 1);
+				f.vent(-7.28, -.23, -1.65, 1.55, .2, '#5b5d60');
+				for (const x of [-5.84, -1.75]) f.hub(x, 0, 1.08);
+				p.text('FAN-060B-B', -8.5, -1.88, .26, '#eee');
+				f.screw(.72, 0);
 				p.rect(11.37, 22.05, -2.05, 2.05, '#303032', '#141415');
-				p.screw(11.75, 1.5);
+				f.screw(11.75, 1.5);
 				p.text('STATUS', 12.25, 1.55, .27, '#ddd');
-				p.dot(12.8, 1, .12, '#8d9092');
-				p.vent(13.07, 16.8, -1.6, 1.6, .3, '#c3c6c8');
-				p.text('PDC-350WA-B', 11.6, -1.83, .32, '#eee');
-				p.rect(18.85, 20.05, -1.6, 1.15, '#161618', '#77797b');
-				for (const y of [-.9, .45]) { p.rect(19, 19.9, y - .5, y + .5, '#050506', '#444'); p.rect(19.15, 19.75, y - .28, y - .2, '#e4e6e7'); }
+				f.led(12.8, 1);
+				f.vent(13.07, 16.8, -1.6, 1.6, .3, '#c3c6c8');
+				p.text('PDC-350WA-B', 11.6, -1.87, .28, '#eee');
+				f.dc(18.85, 20.05, -1.6, 1.15);
 				p.text('RTN(+)', 20.25, .45, .27, '#ddd');
 				p.text('NEG(-)', 20.25, -.9, .27, '#ddd');
 				p.text('-48V~-60V;11A', 18, -1.84, .26, '#ddd');
@@ -499,22 +577,32 @@
 		// Por dentro é escuro: sem isto, dava para ver o fundo da janela através das portas.
 		add(new T.BoxGeometry(W - .1, H - .1, FRONT - 14.8), new T.MeshBasicMaterial({color: '#0d0d0e', side: T.BackSide}), 0, 0, (FRONT + 14.8) / 2 - .02);
 
-		// A frente é vazada onde ficam as portas.
+		add(new T.BoxGeometry(W - .1, H - .1, 6), new T.MeshBasicMaterial({color: '#0d0d0e', side: T.BackSide}), 0, 0, rear + 3.02);
+
+		// Painel: a chapa pintada, vazada nas portas e nas peças com relevo.
 		const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((point) => new T.Vector2(...point));
-		const face = new T.Shape(box(-W / 2, W / 2, -H / 2, H / 2));
-		for (const [x0, x1] of holes) face.holes.push(new T.Path(box(x0 + .04, x1 - .04, -1.42, 1.08).reverse()));
-		const plate = new T.ShapeGeometry(face), {position, uv} = plate.attributes;
-		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
-		const drawn = (draw) => { const p = painter(T, W, H); draw(p); return new T.MeshStandardMaterial({map: p.map(), roughness: .7}); };
-		add(plate, drawn(front), 0, 0, FRONT);
-		const behind = add(new T.PlaneGeometry(W, H), drawn(back), 0, 0, rear);
-		behind.rotation.y = Math.PI;
-		// Troca o conector das fontes DC, que aqui é pintado.
-		group.userData.supply = (dc) => {
-			behind.material.map.dispose();
-			behind.material.dispose();
-			behind.material = drawn((p) => back(p, dc));
+		const panel = (draw, open = []) => {
+			const side = new T.Group(), p = painter(T, W, H), f = fittings(T, side), face = new T.Shape(box(-W / 2, W / 2, -H / 2, H / 2));
+			draw(p, f);
+			for (const [x0, x1] of open) face.holes.push(new T.Path(box(x0 + .04, x1 - .04, -1.42, 1.08).reverse()));
+			face.holes.push(...f.holes);
+			const plate = new T.ShapeGeometry(face), {position, uv} = plate.attributes;
+			for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
+			side.add(new T.Mesh(plate, new T.MeshStandardMaterial({map: p.map(), roughness: .7})));
+			group.add(side);
+			return side;
 		};
+		panel(front, holes).position.z = FRONT;
+		let behind = null;
+		// Trocar o conector das fontes DC refaz a traseira.
+		group.userData.supply = (dc) => {
+			behind?.traverse(({geometry, material}) => { geometry?.dispose(); material?.map?.dispose(); material?.dispose(); });
+			behind?.removeFromParent();
+			behind = panel((p, f) => back(p, f, dc));
+			behind.rotation.y = Math.PI;
+			behind.position.z = rear;
+		};
+		group.userData.supply();
 
 		source.updateMatrixWorld(true);
 		for (const [name, x] of cages) {
@@ -608,27 +696,12 @@
 			return map;
 		})();
 		const rough = (x, y = x) => { const map = grain.clone(); map.repeat.set(x, y); return map; };
-		const std = (color, roughness, metalness = 0, more = {}) => new T.MeshStandardMaterial({color, roughness, metalness, ...more});
+		const {std, round, path, circle, put, block, sheet} = tools(T);
 		const paint = std('#2a2b2e', .62, .25, {bumpMap: rough(.35), bumpScale: .5});
 		const nickel = std('#d6d1c8', .34, .9), zinc = std('#c3c8cb', .42, .8), pin = std('#e2e4e5', .22, 1), gold = std('#d9a441', .3, .9);
 		const plastic = std('#101113', .55), pinned = std('#3c3e41', .4, .6), hollow = std('#08090a', .9, 0, {side: T.BackSide}), tunnel = std('#1d1a16', .8, .3, {side: T.BackSide, envMapIntensity: .2}), dull = std('#0d0e0f', 1, 0, {envMapIntensity: .3});
 
-		const round = (Kind, x0, x1, y0, y1, r) => {
-			const s = new Kind();
-			s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
-			s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0);
-			return s;
-		};
-		const path = (Kind, points) => new Kind(points.map(([x, y]) => new T.Vector2(x, y)));
-		const circle = (Kind, x, y, r) => { const s = new Kind(); s.absarc(x, y, r, 0, Math.PI * 2, true); return s; };
 		const jack = (cx, cy, up) => outline({shape: 'rj45'}, 1.2, .98, up).map(([x, y]) => [cx + x, cy + y]);
-		const put = (group, geometry, material, x = 0, y = 0, z = 0) => { const mesh = new T.Mesh(geometry, material); mesh.position.set(x, y, z); group.add(mesh); return mesh; };
-		const block = (group, material, x0, x1, y0, y1, z0, z1) => put(group, new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), material, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-		// Chapa recortada, com a quina levemente quebrada. "z" é a face da frente.
-		const sheet = (group, shape, holes, depth, material, z, bevel = .02) => {
-			shape.holes.push(...holes);
-			return put(group, new T.ExtrudeGeometry(shape, {depth, curveSegments: 8, bevelEnabled: bevel > 0, bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel, bevelSegments: 2}), material, 0, 0, z - depth - bevel);
-		};
 		const panel = (group, holes, draw) => {
 			const shape = path(T.Shape, [[-W / 2 + .1, -2.1], [W / 2 - .1, -2.1], [W / 2 - .1, 2.1], [-W / 2 + .1, 2.1]]);
 			shape.holes.push(...holes);
