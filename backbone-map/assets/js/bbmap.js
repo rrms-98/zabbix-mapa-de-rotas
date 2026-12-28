@@ -295,7 +295,7 @@
 			this.mode = 'view'; // view | draw | form | multi | import
 			this.multi = new Set();
 			this.open = new Set();
-			this.folded = new Set(); // o que está recolhido na lista: routes (todas as rotas) e os tipos de serviço
+			this.folded = new Set(); // o que está recolhido na lista: routes (todas as rotas), state-… (cada situação) e os tipos de serviço
 			this.list = 'routes'; // aba da lista: routes, services, lag
 			try { this.list = ['services', 'lag'].find((name) => name === localStorage.getItem('bbmap.list')) || 'routes'; } catch (e) { /* sem armazenamento local */ }
 			try { this.folded = new Set(JSON.parse(localStorage.getItem('bbmap.folded')) || []); } catch (e) { /* sem armazenamento local */ }
@@ -1613,6 +1613,15 @@
 				create && el('button', {type: 'button', class: 'bb-new', onclick: () => this.guard(create[1]) && create[1]()}, icon('plus'), create[0]), eye);
 		}
 
+		/* Rota sem problema: uma linha só, com o uso à direita. Os botões tomam o lugar do uso com o mouse em cima. */
+		slimRow({name, color, label, info, util, note = '', on, faded, onclick, side = []}) {
+			const use = util === undefined ? '' : `${Math.round(util)}%`;
+			return el('div', {class: 'bb-entry bb-slim' + (on ? ' bb-on' : '') + (faded ? ' bb-hidden' : ''), style: `--state: ${color}`},
+				el('button', {type: 'button', class: 'bb-entry-main', title: [name, info, use && 'Uso: ' + use].filter(Boolean).join('\n'), 'aria-label': [name, label, info, use && 'uso ' + use].filter(Boolean).join(', '), onclick},
+					el('span', {class: 'bb-entry-name'}, name), el('span', {class: 'bb-entry-num'}, note || use)),
+				side.some(Boolean) && el('div', {class: 'bb-entry-tools'}, side));
+		}
+
 		/* Linha da lista: bolinha com a cor do estado, nome, uma linha de detalhes e, à direita, os botões. */
 		row({name, color, label = '', bad = false, badge = null, info = '', util, on = false, faded = false, title = name, onclick, side = []}) {
 			return el('div', {class: 'bb-entry' + (on ? ' bb-on' : '') + (faded ? ' bb-hidden' : ''), style: `--state: ${color}`},
@@ -1623,11 +1632,13 @@
 				side);
 		}
 
-		routeRow(object, side = [], faded = false) {
-			const id = object.objectid, state = STATES[this.stateOf(id)];
+		/* "titled": já está debaixo do título da situação, que não precisa ser repetida na linha. */
+		routeRow(object, side = [], faded = false, titled = false) {
+			const id = object.objectid, state = STATES[this.stateOf(id)], bad = !!state && state !== STATES.ok;
+			const slim = !this.search && state !== STATES.down && state !== STATES.high;
 			const ends = (this.status[id]?.links || []).flatMap((link) => ['a', 'b'].map((one) => link[one])).filter(Boolean);
 			const flow = ends.map((end) => BbService.flow(end)).find(Boolean), utils = ends.map(({util}) => util).filter((util) => util !== undefined);
-			return this.row({name: object.name, color: state?.color || object.color, label: state?.label || 'Sem porta vinculada', bad: !!state && state !== STATES.ok, faded, side,
+			return this[slim ? 'slimRow' : 'row']({name: object.name, color: state?.color || object.color, label: state?.label || 'Sem porta vinculada', bad: bad && !titled, note: bad && !titled ? state.label : '', faded, side,
 				info: [km(object.length_m), flow].filter(Boolean).join(' · '), util: utils.length ? Math.max(...utils) : undefined,
 				on: id === this.selected || this.multi.has(id), onclick: () => this.onObjectClick(id, true)});
 		}
@@ -1653,6 +1664,8 @@
 			const worst = new Map(list.map(({layer, lines}) => [layer, Math.min(2, ...lines.map(rank))]));
 			list.sort((a, b) => worst.get(a.layer) - worst.get(b.layer));
 
+			// Camadas de uma rota só ficam juntas por situação; as pastas vêm depois, e antes das rotas no ar se tiverem problema.
+			const byKind = {down: [], high: [], ok: [], unknown: [], none: []}, folders = [[], []];
 			for (const {layer, all, match, lines} of list) {
 				if (this.search && !match.length) continue;
 				const key = layer.layerid, open = !!this.search || this.open.has(key), seen = layer.visible == 1;
@@ -1665,13 +1678,14 @@
 				// Camada de uma rota só: a rota já diz tudo, sem repetir o nome da camada.
 				if (!this.search && lines.length === 1 && all.every(({grp}) => !grp)) {
 					const rest = all.filter(({type}) => type !== LINE);
-					nodes.push(this.routeRow(lines[0], [...tools, rest.length > 0 && folded(`${open ? 'Esconder' : 'Ver'} ${plural(rest.length, 'ponto', 'pontos')} de ${lines[0].name}`)], !seen));
-					if (open && rest.length) nodes.push(el('div', {class: 'bb-entry-more'}, rest.slice(0, 300).map((object) => this.plainItem(object))));
+					const kind = byKind[this.stateOf(lines[0].objectid)] || byKind.none;
+					kind.push({name: lines[0].name, nodes: [this.routeRow(lines[0], [...tools, rest.length > 0 && folded(`${open ? 'Esconder' : 'Ver'} ${plural(rest.length, 'ponto', 'pontos')} de ${lines[0].name}`)], !seen, true),
+						open && rest.length > 0 && el('div', {class: 'bb-entry-more'}, rest.slice(0, 300).map((object) => this.plainItem(object)))].filter(Boolean)});
 					continue;
 				}
 
-				const down = lines.filter((object) => rank(object) === 0).length;
-				nodes.push(el('div', {class: 'bb-folder' + (seen ? '' : ' bb-hidden')},
+				const down = lines.filter((object) => rank(object) === 0).length, into = this.search ? nodes : folders[worst.get(layer) < 2 ? 0 : 1];
+				into.push(el('div', {class: 'bb-folder' + (seen ? '' : ' bb-hidden')},
 					el('button', {type: 'button', class: 'bb-folder-name', title: layer.name, 'aria-expanded': String(open), onclick: () => this.flip(key)}, icon(open ? 'close' : 'open'), el('b', {}, layer.name),
 						el('small', {class: 'bb-muted'}, down ? `${down} de ${lines.length} fora` : String(all.length))), tools));
 				if (!open) continue;
@@ -1691,9 +1705,18 @@
 					inside.push(...sorted.slice(0, 300).map((object) => object.type === LINE ? this.routeRow(object, [], !seen) : this.plainItem(object)));
 					if (sorted.length > 300) inside.push(el('div', {class: 'bb-note'}, `Mais ${sorted.length - 300}. Use a busca para achar.`));
 				}
-				nodes.push(el('div', {class: 'bb-folder-body'}, inside));
+				into.push(el('div', {class: 'bb-folder-body'}, inside));
 			}
 			if (this.search) return nodes;
+			const titles = {down: 'Caídas', high: STATES.high.label, ok: 'No ar', unknown: 'Sem dado', none: 'Sem porta vinculada'};
+			const section = (kind) => {
+				const rows = byKind[kind].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
+				if (!rows.length) return [];
+				const shown = multi || !this.folded.has('state-' + kind);
+				return [el('button', {type: 'button', class: 'bb-state', disabled: multi, 'aria-expanded': String(shown), onclick: () => this.fold('state-' + kind)},
+					icon(shown ? 'close' : 'open'), el('span', {}, titles[kind]), el('small', {}, String(rows.length))), ...(shown ? rows.flatMap((row) => row.nodes) : [])];
+			};
+			nodes.push(...section('down'), ...section('high'), ...folders[0], ...section('ok'), ...section('unknown'), ...section('none'), ...folders[1]);
 			if (!nodes.length) return [el('div', {class: 'bb-note'}, edit ? 'Nenhuma rota ainda. Importe um KMZ ou desenhe a primeira rota.' : 'Nenhuma rota cadastrada ainda.')];
 			const every = this.layers.every(({visible}) => visible == 1), hidden = this.layers.filter(({visible}) => visible != 1).length;
 			// Na seleção de várias a lista fica sempre aberta.
