@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.95** — **Ligada em** também leva até o host que só tem o mesmo nome no Zabbix, sem item com o nome do sistema.
 - **1.94** — A porta mostra em **Ligada em** o equipamento e a porta do outro lado, lidos do LLDP. Um clique leva até lá. Precisa de um item com os vizinhos no Zabbix (veja o guia).
 - **1.93** — Corrige as bordas e os títulos sem negrito que o tema do Zabbix punha no resumo do rack.
 - **1.92** — Resumo do rack com desenho novo: sem caixas, no mesmo fundo do rack, com o tráfego em destaque, barras de CPU, memória e temperatura e os alertas embaixo de cada equipamento.

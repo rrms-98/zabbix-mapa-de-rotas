@@ -35,7 +35,26 @@ class MapLinks extends Base {
 			'monitored' => true
 		]) ?: [];
 
-		$this->json(['links' => self::resolve($this->getInput('hostid'), $items, time())]);
+		$links = self::resolve($this->getInput('hostid'), $items, time());
+
+		// Host sem item com o nome do sistema: ainda pode estar cadastrado com o mesmo nome que ele anuncia.
+		$missing = array_unique(array_column(array_filter($links, static fn(array $link): bool => !$link['hosts']), 'name'));
+		$hosts = $missing ? API::Host()->get(['output' => ['hostid', 'name'], 'filter' => ['name' => array_values($missing)]]) ?: [] : [];
+
+		$this->json(['links' => self::fill($links, $hosts)]);
+	}
+
+	public static function fill(array $links, array $hosts): array {
+		foreach ($links as &$link) {
+			foreach ($link['hosts'] ? [] : $hosts as $host) {
+				if (self::plain($host['name']) === self::plain($link['name'])) {
+					$link['hosts'][] = ['hostid' => (string) $host['hostid'], 'name' => $host['name']];
+				}
+			}
+		}
+		unset($link);
+
+		return $links;
 	}
 
 	/** Vale o que o próprio host informa. Porta que ele não informa vem do vizinho que diz estar ligado nela. */
