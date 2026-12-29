@@ -53,6 +53,8 @@
 			note: cards.length ? 'As placas aparecem conforme o que o Zabbix lê em cada slot. A traseira está sem detalhes no desenho.' : 'O Zabbix ainda não informou as placas desta OLT. Elas aparecem sozinhas quando o host tiver os itens de placa.'};
 	};
 
+	// MikroTik RB4011: centro de cada conector de rede.
+	const RB_JACKS = [-6.34, -4.92, -3.5, -2.08, -.66, 4.11, 5.53, 6.95, 8.37, 9.79];
 	const UPLINKS = [[14.135, 16.116], [16.713, 18.694], [19.287, 21.268]].map(([x0, x1], i) => ({type: 'C', first: 1 + i * 2, cols: 1, box: [x0, x1, -1.456, 1.097, 21.5]}));
 	// Medidas do próprio modelo: [x esquerda, x direita, y baixo, y alto, z]. As portas ímpares ficam embaixo.
 	// "cols": portas em pares, da esquerda para a direita. "side": em que face está. "leds": LEDs de estado da peça, [x, y].
@@ -160,6 +162,15 @@
 			// O nome do sistema não diz o tamanho do chassi: as fontes nos slots 10 e 11 dizem.
 			fits: ({boards = []}) => boards.some(({slot, type}) => (slot === 10 || slot === 11) && /^H\d+PI/.test(type)) && boards.every(({slot}) => slot < 12)
 		},
+		// Os LEDs das dez portas ficam juntos, no meio da frente. O modelo com Wi-Fi tem antenas e não é este.
+		'RB4011iGS': {
+			label: 'MikroTik RB4011iGS+RM', match: /RB4011iGS(?!\+?5)/i, make: 'rb4011', tint: .6, lens: 8, tilt: .3, turn: -.3, fill: .62, front: 21.2, blocks: [],
+			parts: [
+				{type: 'S', n: 1, box: [-9.2, -7.65, -.93, .4, 21.3], glow: [[-9.61, -.49, 'dot', 'both']]},
+				...RB_JACKS.map((x, i) => ({type: 'R', n: i + 1, shape: 'rj45', latch: 'up', box: [x - .62, x + .62, -1.1, .28, 21.28], glow: [[.7 + i % 5 * .507, i < 5 ? .09 : -.49, 'dot', 'both']]})),
+				{type: 'power', n: 1, side: 'back', box: [-6.75, -5.86, -.4, .36, 9.2]}
+			]
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -187,6 +198,9 @@
 		// OLT: a placa muda, então o slot faz parte do nome da peça. PON 0/1/15 é a P1/15.
 		P: {test: 'PON ', slot: true},
 		E: {test: 'ethernet', slot: true},
+		// MikroTik: o nome pode ter um complemento, como ether4-CLIENTE. "ether1.100" é uma VLAN.
+		R: {plain: /^ether(\d+)(?![\d.])/i, name: 'ether'},
+		S: {plain: /^sfp-sfpplus(\d+)(?![\d.])/i, name: 'sfp-sfpplus'},
 		// Só o número, como "Porta 5" ou "5".
 		N: {plain: /^(?:porta |port )?(\d+)$/i, name: 'Porta '}
 	};
@@ -299,7 +313,7 @@
 			: [[-x, -y * k], [x, -y * k], [x, y * .35 * k], [x * .62, y * .35 * k], [x * .62, y * .7 * k], [x * .34, y * .7 * k], [x * .34, y * k],
 				[-x * .34, y * k], [-x * .34, y * .7 * k], [-x * .62, y * .7 * k], [-x * .62, y * .35 * k], [-x, y * .35 * k]];
 	};
-	const isTop = ({box}) => box[2] + box[3] > -.4;
+	const isTop = ({box, latch}) => latch ? latch === 'up' : box[2] + box[3] > -.4;
 
 	/* Equipamento sem arquivo 3D: uma caixa com a frente e a traseira pintadas a partir da posição das peças. */
 	const build = (T, model) => {
@@ -1364,7 +1378,152 @@
 		put(all, new T.PlaneGeometry(12, 5), std('#fff', .6, 0, {map: lid.map(), transparent: true}), 9, top + .012, FRONT - 6).rotation.x = -Math.PI / 2;
 		return all;
 	};
-	const MAKERS = {datacom, datacom4050, ma5800x7};
+	/* MikroTik RB4011iGS+RM, modelada pelas fotos do fabricante: 22,8 x 12 x 3 cm. "racked": com as orelhas que vêm na caixa, da largura do rack. */
+	const rb4011 = (T, {racked}) => {
+		const W = 22.8, H = 3, DEPTH = 12, REAR_Z = FRONT - DEPTH, half = W / 2, all = new T.Group(), white = '#c4c7ca', dark = '#141517';
+		const {std, round, path, circle, put, block, sheet, nickel, zinc, pin, gold, plastic, pinned, hollow, dull, rough} = datacomKit(T, W, H, 170);
+		const paint = std('#47494c', .6, .3, {bumpMap: rough(.35), bumpScale: .4}), cream = std('#dcdad5', .45, .15), lens = std('#7d9148', .25, .1), deep = new T.MeshBasicMaterial({color: '#0a0b0c'}), turn = Math.PI / 2;
+		const square = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+		const face = (group, holes, draw, edge = square(-half + .02, half - .02, -H / 2 + .01, H / 2 - .06)) => {
+			const shape = path(T.Shape, edge), p = painter(T, W, H, 170);
+			shape.holes.push(...holes);
+			const plate = new T.ShapeGeometry(shape, 12), {position, uv} = plate.attributes;
+			for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
+			p.rect(-half, half, -H / 2, H / 2, '#47494c');
+			draw(p);
+			put(group, plate, std('#fff', .6, .3, {map: p.map(), bumpMap: rough(6, 1), bumpScale: .4}), 0, 0, .012);
+		};
+		const jack = (x, y, k = 1) => outline({shape: 'rj45'}, 1.24, 1.38, k > 0).map(([a, b]) => [x + a, y + b]);
+		const screw = (x, y, z, up) => {
+			const one = new T.Group();
+			put(one, new T.CylinderGeometry(.2, .27, .07, 24), pinned);
+			for (const [a, b] of [[.26, .05], [.05, .26]]) put(one, new T.BoxGeometry(a, .02, b), plastic, 0, .035);
+			one.position.set(x, y, z);
+			if (!up) one.rotation.x = Math.PI;
+			all.add(one);
+		};
+
+		/* ----- frente ----- */
+		const front = new T.Group(), rows = [[-7.24, .22, RB_JACKS.slice(0, 5)], [3.21, 10.67, RB_JACKS.slice(5)]], word = (p, text, x, y, size = .2) => p.text(text, x, y, size, white, 'center', false, '"Segoe UI", "Noto Sans", Arial');
+		face(front, [...rows.map(([x0, x1]) => path(T.Path, square(x0, x1, -1.33, .35))), path(T.Path, square(-9.2, -7.65, -.93, .4))], (p) => {
+			RB_JACKS.forEach((x, i) => word(p, String(i + 1), x, .58));
+			word(p, 'RESET', -10.39, -.62, .17);
+			word(p, 'PWR', -9.67, .43, .17);
+			word(p, 'SFP+', -9.61, -.86, .17);
+			word(p, 'SFP+', -8.42, .6, .18);
+			for (let i = 0; i < 10; i++) word(p, String(i + 1), .7 + i % 5 * .507, i < 5 ? .43 : -.86, .19);
+			for (const [text, x] of [['PoE in 18-57 V', -6.28], ['PoE out', 9.66]]) word(p, text, x, -1.42, .13);
+			for (const [x0, x1] of rows) p.rect(x0 - .07, x1 + .07, -1.34, .42, dark);
+			p.rect(-9.28, -7.57, -1, .47, dark);
+		});
+		for (const [x0, x1, jacks] of rows) {
+			sheet(front, path(T.Shape, square(x0 + .03, x1 - .03, -1.3, .32)), jacks.map((x) => path(T.Path, jack(x, -.41))), .5, cream, .07, .02);
+			for (const x of jacks) {
+				put(front, new T.BoxGeometry(1.3, 1.44, 1.6), hollow, x, -.41, -.95);
+				block(front, dull, x - .45, x + .45, -1.08, -.92, -1.2, -.12);
+				for (let i = 0; i < 8; i++) block(front, gold, x - .4 + i * .109, x - .355 + i * .109, -.91, -.88, -1.15, -.16).rotation.x = .3;
+			}
+		}
+		// Gaiola SFP+, com as molas em volta e a trava embaixo.
+		sheet(front, path(T.Shape, square(-9.17, -7.68, -.9, .37)), [path(T.Path, square(-9.06, -7.79, -.8, .22))], .5, nickel, .08, .015);
+		put(front, new T.BoxGeometry(1.3, 1.06, 4), std('#1d1a16', .8, .3, {side: T.BackSide, envMapIntensity: .2}), -8.425, -.29, -1.95);
+		block(front, deep, -9.1, -7.75, -.85, .27, -1.5, -1.4);
+		for (let i = 0; i < 4; i++) { const x = -8.92 + i * .33; block(front, nickel, x - .1, x + .1, .3, .36, .06, .13); if (i !== 1 && i !== 2) block(front, nickel, x - .07, x + .07, -.8, -.7, -.05, .07); }
+		sheet(front, path(T.Shape, [[-8.62, -.82], [-8.23, -.82], [-8.29, -.62], [-8.56, -.62]]), [circle(T.Path, -8.425, -.71, .05)], .03, nickel, .1, 0);
+		// Botão de reset e LEDs redondos.
+		const lamp = (x, y, material) => { put(front, new T.TorusGeometry(.155, .03, 10, 28), plastic, x, y, .005); put(front, new T.CylinderGeometry(.115, .14, .07, 24), material, x, y, .035).rotation.x = turn; };
+		put(front, new T.TorusGeometry(.2, .035, 10, 28), plastic, -10.39, -.16, 0);
+		put(front, new T.CylinderGeometry(.18, .18, .1, 28), std('#5d6063', .5, .2), -10.39, -.16, .02).rotation.x = turn;
+		lamp(-9.67, .07, std('#3f63d8', .25, .1));
+		lamp(-9.61, -.49, lens);
+		for (let i = 0; i < 10; i++) lamp(.7 + i % 5 * .507, i < 5 ? .09 : -.49, lens);
+		block(front, paint, -half, half, 1.02, 1.44, -.1, .05); // dobra da tampa
+		front.position.z = FRONT;
+		all.add(front);
+
+		/* ----- traseira, montada de frente para quem olha e depois virada ----- */
+		const back = new T.Group(), low = -H / 2 + .01, high = H / 2 - .06;
+		// Os dois recortes chegam até a borda de baixo.
+		const edge = [[-half + .02, low], [4.49, low], [4.49, -.95], [4.95, -.95], [4.95, low], [5.85, low], [5.85, .38], [8.85, .38], [8.85, -.98], [9.1, low], [half - .02, low], [half - .02, high], [-half + .02, high]];
+		face(back, [circle(T.Path, -7.54, -.02, .17)], (p) => {
+			for (const x of [-10.25, -2.83, 2.77, 10.2]) p.dot(x, -.08, .69, '#47494c', '#2b2d2f');
+			p.rect(4.52, 4.86, -.72, -.36, '#303234');
+			p.c.globalAlpha = .5;
+			word(p, '⏚', -7.54, -.62, .5);
+			p.c.globalAlpha = 1;
+		}, edge);
+		put(back, new T.CylinderGeometry(.17, .17, .8, 24, 1, true), hollow, -7.54, -.02, -.4).rotation.x = turn;
+		block(back, deep, 5.6, 9.3, -1.45, .6, -1.3, -1.2);
+		block(back, deep, 5.6, 9.3, .54, .6, -1.25, -.05);
+		block(back, deep, 4.3, 5.2, -1.45, -.8, -.7, -.6);
+		// Entrada de energia redonda, com o pino no meio.
+		sheet(back, round(T.Shape, 5.9, 6.72, -.42, .36, .1), [circle(T.Path, 6.3, -.02, .27)], .9, plastic, -.12, .03);
+		put(back, new T.CylinderGeometry(.27, .27, .9, 28, 1, true), std('#8c9093', .35, .8, {side: T.BackSide}), 6.3, -.02, -.6).rotation.x = turn;
+		put(back, new T.CylinderGeometry(.07, .07, .8, 18), pin, 6.3, -.02, -.6).rotation.x = turn;
+		// Porta serial, com a trava para baixo.
+		sheet(back, path(T.Shape, square(6.93, 8.55, -1.12, .5)), [path(T.Path, jack(7.74, -.36, -1))], .6, cream, -.12, .02);
+		put(back, new T.BoxGeometry(1.3, 1.44, 1), hollow, 7.74, -.36, -.65);
+		for (let i = 0; i < 8; i++) block(back, gold, 7.34 + i * .109, 7.385 + i * .109, .16, .19, -1, -.3).rotation.x = -.3;
+		back.rotation.y = Math.PI;
+		back.position.z = REAR_Z;
+		all.add(back);
+
+		/* ----- gabinete: tampa com as aletas vazadas atrás, laterais com frestas ----- */
+		const fins = Array.from({length: 33}, (none, i) => -10.67 + i * .667), lid = sheet(all, path(T.Shape, square(-half, half, 0, DEPTH)), fins.map((x) => path(T.Path, square(x - .25, x + .25, 9.62, 11.84))), .1, paint, 0, .04);
+		lid.rotation.x = -turn;
+		lid.position.set(0, H / 2 - .14, FRONT);
+		block(all, paint, -half, half, -H / 2, -H / 2 + .1, REAR_Z + .02, FRONT - .02);
+		for (const side of [-1, 1]) {
+			const wall = sheet(all, path(T.Shape, square(0, DEPTH, -H / 2 + .02, H / 2 - .06)), Array.from({length: 7}, (none, i) => path(T.Path, square(6.2 + i * .62, 6.45 + i * .62, -.95, .95))), .08, paint, 0, .02);
+			wall.rotation.y = turn;
+			wall.position.set(side * (half - .06) - .06, 0, FRONT);
+		}
+		const ribs = new T.InstancedMesh(new T.BoxGeometry(.12, 2.6, 2.2), std('#393b3e', .6, .3, {polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2}), 32), at = new T.Matrix4();
+		for (let i = 0; i < 32; i++) {
+			// Em cima da porta serial e da energia, e no furo do terra, as aletas são curtas.
+			const x = -10.34 + i * .667, short = x < -5.5 && x > -9.4 || Math.abs(x - 7.54) < .3;
+			ribs.setMatrixAt(i, at.makeScale(1, short ? .27 : 1, 1).setPosition(x, short ? .99 : .05, REAR_Z + 1.35));
+		}
+		ribs.computeBoundingBox();
+		ribs.computeBoundingSphere();
+		all.add(ribs);
+		put(all, new T.BoxGeometry(W - .3, H - .3, DEPTH - .1), new T.MeshBasicMaterial({color: '#060607', side: T.BackSide}), 0, 0, FRONT - DEPTH / 2);
+		block(all, deep, -half + .2, half - .2, -1.35, 1.3, FRONT - 9.4, FRONT - 9.3);
+
+		const logo = painter(T, 7, 1.3, 170);
+		logo.c.save();
+		logo.c.transform(1, 0, -.18, 1, 20, 0);
+		logo.text('Mikro', .55, -.05, 1.02, '#8f9295', 'right', false, '"Segoe UI", "Noto Sans", Arial');
+		logo.text('Tik', .6, -.05, 1.02, '#a4a7aa', 'left', true, '"Segoe UI Black", "Arial Black", Arial');
+		logo.c.restore();
+		put(all, new T.PlaneGeometry(7, 1.3), std('#fff', .5, .3, {map: logo.map(), transparent: true}), -.2, H / 2 + .008, FRONT - 5.5).rotation.x = -turn;
+
+		/* ----- fundo: furos sextavados, etiqueta e pés ----- */
+		const under = painter(T, W, DEPTH, 60);
+		for (let j = 0; j < 14; j++) for (let i = 0; i < 48; i++) {
+			const x = -10.6 + i * .45 + (j % 2 ? .225 : 0), y = -3.2 + j * .39, near = Math.min(...[-5.8, 4.3].map((c) => Math.abs(x - c) + Math.abs(y + .7)));
+			if (x < 10.7 && Math.abs(x + .75) > 2.4 && near > 2.1) under.hex(x, y, .2, '#08090a');
+		}
+		under.rect(-2.6, 1.1, -.8, 1.5, '#e4e5e3');
+		for (let i = 0; i < 40; i++) under.rect(-2.2 + i * .073, -2.2 + i * .073 + (i * 7 % 3 + 1) * .016, -.2, .7, '#26282a');
+		for (const [x0, x1] of [[-9.2, -3.8], [-1.6, 1.6], [3.9, 9]]) for (let x = x0; x < x1; x += .55) under.rect(x, x + .36, 3.6, 5.6, '#08090a');
+		const sole = put(all, new T.PlaneGeometry(W, DEPTH), std('#fff', .7, .1, {map: under.map(), transparent: true}), 0, -H / 2 - .012, FRONT - DEPTH / 2);
+		sole.rotation.set(turn, 0, Math.PI);
+		for (const [x, z] of [[-10.6, 1.9], [10.7, 1.9], [0, 1.6], [-9.6, 8.9], [9.7, 8.9]]) screw(x, -H / 2 - .03, FRONT - DEPTH + z, false);
+		if (!racked) for (const x of [-8.2, 8.2]) for (const z of [1.5, 8.4]) put(all, new T.CylinderGeometry(.62, .55, .2, 32), plastic, x, -H / 2 - .1, FRONT - z);
+
+		/* ----- orelhas ----- */
+		if (racked) for (const side of [-1, 1]) {
+			const flip = (points) => points.map(([x, y]) => [side * x, y]), span = (a, b) => [side * a, side * b].sort((m, n) => m - n), [h0, h1] = span(22.7, 23.8), arm = [[half, -1.35], [19.4, -1.35], [20.3, -2.165], [23.98, -2.165], [24.11, -2.03], [24.11, 2.03], [23.98, 2.165], [20.3, 2.165], [19.4, 1.35], [half, 1.35]];
+			sheet(all, path(T.Shape, flip(arm)), [1.585, -1.585].map((y) => round(T.Path, h0, h1, y - .3, y + .3, .28)), .16, paint, FRONT, .02);
+			// Abas dobradas ao longo do braço, que dão a rigidez.
+			for (const y of [-1.35, 1.35]) block(all, paint, ...span(12.6, 19.3), y - .07, y + .07, FRONT - .75, FRONT + .03);
+			block(all, paint, ...span(half + .01, half + .13), -1.5, 1.5, FRONT - 4, FRONT);
+			for (const y of [-1, 1]) { block(all, paint, ...span(9.7, half + .13), y * 1.55 - .05, y * 1.55 + .05, FRONT - 3.6, FRONT - .7); screw(side * 10.5, y * 1.63, FRONT - 2.2, y > 0); }
+		}
+		return all;
+	};
+	const MAKERS = {datacom, datacom4050, ma5800x7, rb4011};
 
 	/* Estúdio para os modelos com metal: reflexos de luz suave e sombra no chão. */
 	const studio = (T, renderer, scene, bounds) => {
@@ -1881,7 +2040,7 @@
 			this.scene = new T.Scene();
 			const made = await Promise.all(this.items.map(async (item, i) => {
 				const model = item.kit, done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
-				const device = model ? await create(kit, model, item.model, this.models, done) : item.piece ? accessory(T, item.piece) : this.plain(item);
+				const device = model ? await create(kit, {...model, racked: true}, item.model, this.models, done) : item.piece ? accessory(T, item.piece) : this.plain(item);
 				done(1);
 				return device;
 			}));

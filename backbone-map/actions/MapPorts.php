@@ -156,7 +156,7 @@ class MapPorts extends Base {
 	public static function physical(string $label): bool {
 		$name = trim(preg_replace('/^(interface|porta?)\s+/i', '', explode('(', $label)[0]));
 
-		return !preg_match('/^(eth-?trunk|vlan|bridge|br-|virtual|v-?eth|in-?loop|loop|lo\d*$|null|nve|tun|gre|eoip|l2tp|pptp|sstp|ovpn|ipsec|wg|wireguard|vrrp|vxlan|lag|ae\d|bond|port-?channel|po\d|agg|stack|mpls|<|ppp|onu|sup-|docker|cpu|dummy)/i', $name)
+		return !preg_match('/^(eth-?trunk|vlan|bridge|br[-_]|virtual|v-?eth|in-?loop|loop|lo\d*$|null|nve|tun|gre|eoip|l2tp|pptp|sstp|ovpn|ipsec|wg|wireguard|vrrp|vxlan|lag|ae\d|bond|port-?channel|po\d|agg|stack|mpls|<|ppp|onu|sup-|docker|cpu|dummy)/i', $name)
 			&& !preg_match('/\.\d+$/', $name);
 	}
 

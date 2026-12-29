@@ -271,7 +271,7 @@ class MapDevice extends Base {
 			return 'health';
 		}
 		// Leituras em bruto, e o que já aparece na placa ou na porta.
-		if (preg_match('/^huawei\.(board|uplink)\.|^huawei\..+\.walk$/', $item['key_'])) {
+		if (preg_match('/^huawei\.(board|uplink)\.|\.walk$/', $item['key_'])) {
 			return null;
 		}
 

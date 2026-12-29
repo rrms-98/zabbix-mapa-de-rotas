@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **2.00** — MikroTik RB4011iGS+RM em 3D, no rack (com as orelhas que vêm na caixa) e sozinho. Portas com complemento no nome, como `ether4-CLIENTE`, são reconhecidas.
 - **1.99** — OLT Huawei SmartAX MA5800-X7 em 3D, no rack e sozinha. O desenho se monta com as placas que o Zabbix lê: placa colocada aparece no slot dela, placa retirada vira tampa. Clicar numa PON mostra as ONUs e o módulo óptico.
 - **1.98** — No rack, os dados da porta seguem o desenho do resumo do rack: sem caixas, números grandes, uso em barra e as mesmas cores nos gráficos.
 - **1.97** — Ao desenhar ou editar uma rota, o mapa sugere o equipamento e a porta do outro lado, lidos do LLDP. Um clique preenche.
