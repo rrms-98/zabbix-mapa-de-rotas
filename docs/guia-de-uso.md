@@ -38,7 +38,7 @@ Se uma rota veio dividida em vários trechos, use **Selecionar**, marque os trec
 
 - **Desenhar rota:** clique no mapa para marcar o caminho e dê um duplo clique para terminar. **Esc** cancela.
 - **Novo ponto:** marca um POP, uma caixa ou outro local. O ponto pode ser ligado a um host e passa a mostrar os alertas dele.
-- **Vários equipamentos no mesmo local:** na edição do ponto, use **+ Outro equipamento**. O mapa sugere os hosts das rotas que terminam ali. O ponto mostra a quantidade e a cor do pior estado. Se os equipamentos já tinham um ponto cada, junte todos em um e apague os outros.
+- **Vários equipamentos no mesmo local:** clique no ponto, depois em **Editar ponto** e em **+ Outro equipamento**. O mapa sugere os hosts das rotas que terminam ali. O ponto mostra a quantidade e a cor do pior estado. Se os equipamentos já tinham um ponto cada, junte todos em um e apague os outros.
 - **Ajustar o traçado:** na edição da rota, arraste os pontos. Os círculos menores criam um ponto novo, e o botão direito apaga.
 
 ## Vincular as portas

@@ -3057,8 +3057,16 @@
 				if (focus) hosts.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
 			};
 			if (place) drawHosts();
+			// O painel do ponto fica atrás desta janela: a edição dele começa daqui também.
+			const point = place || [...this.objects.values()].find((object) => object.type === POINT && this.hostsOf(object).some((host) => String(host.hostid) === String(hostid)));
+			const change = edit && point && this.mode === 'view' && button('Editar ponto', () => {
+				const now = this.objects.get(point.objectid);
+				close();
+				if (now) this.objectForm(clone(now));
+			});
+			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste ponto';
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), faces,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
 				place && hosts, sums, tabs, stage, info);
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
