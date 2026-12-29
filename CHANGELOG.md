@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.93** — Corrige as bordas e os títulos sem negrito que o tema do Zabbix punha no resumo do rack.
 - **1.92** — Resumo do rack com desenho novo: sem caixas, no mesmo fundo do rack, com o tráfego em destaque, barras de CPU, memória e temperatura e os alertas embaixo de cada equipamento.
 - **1.91** — O rack abre em perspectiva, de porta fechada, com um resumo ao lado: tráfego total, temperatura e energia do local, alertas, espaço livre e a situação de cada equipamento. Em **Sensores do local**, escolha os hosts que medem o ambiente.
 - **1.90** — Botão **Mover equipamentos** à vista no rack: arraste com o mouse e veja o U ao lado do cursor. Os equipamentos aparecem com as orelhas parafusadas nos trilhos.

@@ -728,6 +728,9 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-part-pair .bb-part-card:has(.bb-flow-tiles .bb-flow-out:not([hidden])) { background: linear-gradient(135deg, color-mix(in srgb, var(--bb-out) 18%, transparent), transparent 55%), var(--bb-field); }
 @container (max-width: 640px) { .bb-part-top { flex-wrap: wrap; } .bb-part-use { flex: 1 0 100%; } .bb-part-pair { grid-auto-flow: row; } .bb-rack-part .bb-flow-tiles b { font-size: 22px; line-height: 32px; } }
 .bb-rack-part .bb-links { flex-wrap: wrap; }
+/* O tema do Zabbix põe borda em todo <section> e tira o negrito dos títulos. */
+#bbmap .bb-rack-part section:not(.bb-part-card) { padding: 0; background: none; border: 0; }
+#bbmap .bb-rack-part h5 { font-weight: bold; }
 /* Resumo do rack: sem caixas, no mesmo fundo do desenho. */
 .bb-rack-main { --over: min(56%, 980px); }
 .bb-rack-main:has(> .bb-rack-over:not([hidden])) > .bb-device-stage { background: linear-gradient(90deg, #dfe4e7, #eef1f3 26%, #fff 46%); }
