@@ -34,6 +34,19 @@
 		const base = 10 ** Math.floor(Math.log10(Math.max(value, 1000)));
 		return [1, 2, 4, 6, 8, 10].find((n) => n * base >= value) * base;
 	};
+	// Curva que passa por todos os pontos sem inventar pico: entre dois valores ela nunca sai da faixa deles.
+	const smooth = (p) => {
+		const n = p.length, slope = [], turn = [];
+		for (let i = 0; i < n - 1; i++) slope.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0] || 1));
+		for (let i = 0; i < n; i++) {
+			const a = slope[i - 1] ?? slope[0], b = slope[i] ?? slope[n - 2];
+			turn.push(a * b <= 0 ? 0 : 2 * a * b / (a + b));
+		}
+		return p.slice(1).reduce((path, [x, y], i) => {
+			const [x0, y0] = p[i], third = (x - x0) / 3;
+			return `${path}C${[x0 + third, y0 + turn[i] * third, x - third, y - turn[i + 1] * third, x, y].map((v) => v.toFixed(1)).join(',')}`;
+		}, p[0].map((v) => v.toFixed(1)).join(','));
+	};
 	const clock = (time, options) => new Date(time * 1000).toLocaleString('pt-BR', options);
 
 	let count = 0; // cada gráfico tem o próprio degradê: com o mesmo nome, um escondido apagaria o do outro
@@ -41,8 +54,21 @@
 	class TrafficChart {
 		static RANGES = RANGES;
 
-		/* ranges: false deixa a escolha do período para quem usa, com setHours(). */
-		constructor(load, {height = 158, ranges = true} = {}) {
+		/* Arco de 0 a 100% com o valor no meio. */
+		static gauge(percent, color, text, more) {
+			const id = 'bb-gauge-' + ++count, arc = 'M22.4,97.6A53,53 0 1 1 97.6,97.6', part = Math.min(100, Math.max(1, percent));
+			const stop = (offset, opacity) => svg('stop', {offset, style: `stop-color:${color};stop-opacity:${opacity}`});
+			return svg('svg', {class: 'bb-gauge', viewBox: '0 0 120 112', role: 'img', 'aria-label': `Uso da porta: ${text} ${more}`},
+				svg('defs', {}, svg('linearGradient', {id, gradientUnits: 'userSpaceOnUse', x1: 7, x2: 113, y1: 0, y2: 0}, stop(0, .45), stop(1, 1))),
+				svg('path', {class: 'bb-gauge-back', d: arc}), svg('path', {d: arc, pathLength: 100, stroke: `url(#${id})`, 'stroke-dasharray': `${part} 200`}),
+				svg('text', {class: 'bb-gauge-now', x: 60, y: 66}, text), svg('text', {class: 'bb-gauge-more', x: 60, y: 84}, more));
+		}
+
+		/* ranges: false deixa a escolha do período para quem usa, com setHours().
+		   rich: desenho do painel do rack, com os valores do eixo ao lado, linha suave e só as séries que existem. "top" e "body" podem ir para lugares separados. */
+		constructor(load, {height = 158, ranges = true, rich = false} = {}) {
+			this.rich = rich;
+			this.gutter = rich ? 62 : 0;
 			this.id = ++count;
 			this.load = load;
 			this.hours = 6;
@@ -53,14 +79,15 @@
 			const tiles = html('div', 'bb-flow-tiles', ...['in', 'out'].map((role) => {
 				const now = html('b', '', '–'), more = html('small', ''), name = html('em', '');
 				this.tiles[role] = {now, more, name};
-				return html('div', 'bb-flow-' + role, html('span', '', html('i', ''), name), now, more);
+				return this.tiles[role].box = html('div', 'bb-flow-' + role, html('span', '', html('i', ''), name), now, more);
 			}));
+			this.top = tiles;
 			this.svg = svg('svg', {viewBox: `0 0 ${this.w} ${this.h}`, role: 'img', tabindex: 0});
 			this.tip = html('div', 'bb-flow-tip');
 			this.tip.hidden = true;
 			this.note = html('div', 'bb-flow-note bb-muted');
 			const choice = ranges ? BbUi.choices({label: 'Período do gráfico', kind: 'segments', options: RANGES, value: String(this.hours), onchange: (hours) => this.setHours(hours)}) : '';
-			this.node = html('div', 'bb-flow', tiles, html('div', 'bb-flow-plot', this.plot = html('div', '', this.svg), this.tip, this.note), choice);
+			this.node = html('div', 'bb-flow', tiles, this.body = html('div', 'bb-flow-plot', this.plot = html('div', '', this.svg), this.tip, this.note), choice);
 			new ResizeObserver(([{contentRect}]) => this.resize(Math.round(contentRect.width))).observe(this.plot);
 			this.svg.addEventListener('pointermove', (e) => {
 				const box = this.svg.getBoundingClientRect();
@@ -96,13 +123,15 @@
 		show(kind, ids, now, normal = null) {
 			const key = `${kind}/${ids.in || ''}/${ids.out || ''}/${normal}`, changed = key !== this.key;
 			this.kind = kind;
-			this.series = KINDS[kind];
+			this.series = this.rich ? KINDS[kind].filter(([role]) => ids[role]) : KINDS[kind];
+			if (this.rich) for (const [role, {box}] of Object.entries(this.tiles)) box.hidden = !ids[role];
 			this.normal = normal;
 			this.key = key;
 			this.ids = ids;
 			for (const [role, name] of this.series) {
 				this.tiles[role].name.textContent = name;
-				this.tiles[role].now.textContent = now[role] || '–';
+				const [, value, unit] = this.rich && /^(\S+) (\S+)$/.exec(now[role] || '') || [null, now[role] || '–'];
+				this.tiles[role].now.replaceChildren(value, ...unit ? [html('span', 'bb-unit', ' ' + unit)] : []);
 			}
 			this.refresh(changed);
 			return this.node;
@@ -125,7 +154,7 @@
 			}
 		}
 
-		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * this.w; }
+		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * (this.w - this.gutter) + this.gutter; }
 		y(role, value) {
 			const {lo, hi, top, height} = this.scales[role];
 			return top + height * (1 - (value - lo) / (hi - lo));
@@ -152,7 +181,7 @@
 		}
 
 		nearest(at) {
-			const time = this.data.from + at * (this.data.to - this.data.from);
+			const part = (at * this.w - this.gutter) / (this.w - this.gutter), time = this.data.from + part * (this.data.to - this.data.from);
 			let best = 0;
 			this.times.forEach((t, i) => { if (Math.abs(t - time) < Math.abs(this.times[best] - time)) best = i; });
 			return best;
@@ -170,7 +199,7 @@
 			this.svg.replaceChildren();
 			this.note.textContent = note;
 			this.times = [];
-			for (const [role] of this.series) this.tiles[role].more.textContent = '\u00a0\n\u00a0';
+			for (const [role] of this.series) this.tiles[role].more.textContent = this.rich ? '\u00a0' : '\u00a0\n\u00a0';
 			if (note) { this.svg.setAttribute('aria-label', note); this.point(null); return; }
 			const {data} = this, light = this.kind === 'light', format_ = light ? dbm : bps;
 			this.measure(data);
@@ -181,7 +210,7 @@
 			this.svg.append(defs);
 			const level = (scale, value) => scale.top + scale.height * (1 - (value - scale.lo) / (scale.hi - scale.lo));
 			for (const scale of scales) for (const value of scale.marks) {
-				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: 0, x2: this.w, y1: level(scale, value), y2: level(scale, value)}));
+				this.svg.append(svg('line', {class: 'bb-flow-grid', x1: this.gutter, x2: this.w, y1: level(scale, value), y2: level(scale, value)}));
 			}
 			const said = [];
 			for (const [role, , name] of this.series) {
@@ -190,33 +219,43 @@
 				const floor = this.y(role, this.scales[role].lo);
 				defs.append(svg('linearGradient', {id: `bb-flow-${this.id}-${role}`, class: 'bb-flow-' + role, x1: 0, x2: 0, y1: 0, y2: 1},
 					svg('stop', {offset: 0, 'stop-opacity': .5}), svg('stop', {offset: 1, 'stop-opacity': .03})));
+				// Medida no desenho, e não na linha: numa linha reta o degradê pela linha não aparece.
+				if (this.rich) defs.append(svg('linearGradient', {id: `bb-flow-${this.id}-${role}-line`, class: 'bb-flow-' + role, gradientUnits: 'userSpaceOnUse', x1: this.gutter, x2: this.w, y1: 0, y2: 0}, svg('stop', {class: 'bb-flow-far', offset: 0}), svg('stop', {offset: 1})));
 				const group = svg('g', {class: 'bb-flow-' + role});
 				for (const piece of this.pieces(points)) {
-					const line = piece.map((p) => `${this.x(p[0]).toFixed(1)},${this.y(role, p[1]).toFixed(1)}`).join('L');
+					const line = this.rich ? smooth(piece.map((p) => [this.x(p[0]), this.y(role, p[1])])) : piece.map((p) => `${this.x(p[0]).toFixed(1)},${this.y(role, p[1]).toFixed(1)}`).join('L');
 					if (piece.length === 1) { group.append(svg('circle', {cx: this.x(piece[0][0]), cy: this.y(role, piece[0][1]), r: 2})); continue; }
 					const end = piece[piece.length - 1];
 					group.append(svg('path', {class: 'bb-flow-area', fill: `url(#bb-flow-${this.id}-${role})`, d: `M${line}L${this.x(end[0]).toFixed(1)},${floor}L${this.x(piece[0][0]).toFixed(1)},${floor}Z`}),
-						svg('path', {class: 'bb-flow-line', d: 'M' + line}));
+						svg('path', {class: 'bb-flow-line', d: 'M' + line, ...this.rich && {style: `stroke:url(#bb-flow-${this.id}-${role}-line)`}}));
+				}
+				if (this.rich) {
+					const [time, value] = points[points.length - 1], at = {cx: this.x(time), cy: this.y(role, value)};
+					group.append(svg('circle', {...at, r: 8, opacity: .25}), svg('circle', {...at, r: 3.5}));
 				}
 				this.svg.append(group);
 				const mean = points.reduce((sum, p) => sum + p[1], 0) / points.length, peak = light ? Math.min(...points.map((p) => p[3])) : Math.max(...points.map((p) => p[2])), edge = light ? 'mínimo' : 'pico';
-				this.tiles[role].more.textContent = `média ${format_(mean)}\n${edge} ${format_(peak)}`;
+				this.tiles[role].more.textContent = `média ${format_(mean)}${this.rich ? ' · ' : '\n'}${edge} ${format_(peak)}`;
 				said.push(`${name}: média ${format_(mean)}, ${edge} ${format_(peak)}`);
 			}
 			if (light && this.normal !== null && this.scales.in) {
 				const y = this.y('in', this.normal);
-				this.svg.append(svg('line', {class: 'bb-flow-normal', x1: 0, x2: this.w, y1: y, y2: y}),
+				this.svg.append(svg('line', {class: 'bb-flow-normal', x1: this.gutter, x2: this.w, y1: y, y2: y}),
 					svg('text', {class: 'bb-flow-axis', x: this.w, y: y - 3, 'text-anchor': 'end'}, 'normal ' + dbm(this.normal)));
 			}
 			for (const [role, , name] of this.series) {
 				const scale = this.scales[role];
-				if (!scale || (!light && role === 'out')) continue;
+				if (!scale || (!light && role !== this.series[0][0])) continue;
+				if (this.rich) {
+					for (const value of scale.marks) this.svg.append(svg('text', {class: 'bb-flow-axis', x: this.gutter - 10, y: this.y(role, value) + 4, 'text-anchor': 'end'}, light ? `${value} dBm` : value ? bps(value) : '0'));
+					continue;
+				}
 				for (const value of light ? scale.marks : scale.marks.slice(1)) {
 					this.svg.append(svg('text', {class: 'bb-flow-axis', x: 0, y: this.y(role, value) - 3}, light ? `${value === scale.hi ? name + ' ' : ''}${value} dBm` : bps(value)));
 				}
 			}
 			const format = this.hours > 24 ? {day: '2-digit', month: '2-digit'} : {hour: '2-digit', minute: '2-digit'};
-			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: part * this.w, y: this.h - 5,
+			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: this.gutter + part * (this.w - this.gutter), y: this.h - 5,
 				'text-anchor': ['start', 'middle', 'middle', 'end'][i]}, clock(data.from + part * (data.to - data.from), format))));
 			this.svg.setAttribute('aria-label', `${light ? 'Potência óptica' : 'Tráfego'}, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
 			this.mark = svg('g');

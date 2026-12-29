@@ -1789,7 +1789,7 @@
 			if (this.walls) this.walls.visible = this.walls.userData.on && !this.bare.sides;
 			const moves = Object.entries(this.doors).map(([face, door]) => {
 				door.visible = !this.bare.doors;
-				return {door, from: door.rotation.y, to: this.opened && face === (this.side || 'front') ? -1.95 : 0};
+				return {door, from: door.rotation.y, to: this.opened && face === (this.side || 'front') ? this.wide ? -2.75 : -1.95 : 0};
 			}).filter(({from, to}) => from !== to);
 			cancelAnimationFrame(this.swinging);
 			const put = (k) => { for (const {door, from, to} of moves) door.rotation.y = from + (to - from) * k; this.shell.updateMatrixWorld(true); this.draw(); };
@@ -1898,15 +1898,18 @@
 			const turned = side !== (this.side || 'front');
 			this.side = side;
 			this.posed = true;
-			if (turned && this.shell) this.dress(smooth);
+			// Visto de lado, a porta abre mais para não ficar na frente do equipamento.
+			const wide = !!this.near && this.on.cover() > 0, swing = wide !== !!this.wide;
+			this.wide = wide;
+			if ((turned || swing) && this.shell) this.dress(smooth);
 			if (!this.far) return;
 			cancelAnimationFrame(this.turning);
 			const {T} = this, unit = this.units.get(this.near), back = side === 'back', cover = unit ? this.on.cover() : 0, from = this.controls.target.clone();
 			const start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(from)), slide = this.moved ?? 0;
 			const to = unit ? new T.Vector3(0, unit.high, back ? -unit.deep : 0) : this.center;
-			// Com os dados de uma peça ao lado, o equipamento fica no espaço que sobra, visto de lado.
+			// Com os dados de uma peça ao lado, o equipamento fica no espaço que sobra, com a frente virada para eles.
 			const free = (this.box.clientWidth - cover) / this.box.clientHeight;
-			const end = {theta: (back ? Math.PI : 0) + (!unit ? .32 : cover ? .42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (unit ? cover : this.names) / 2};
+			const end = {theta: (back ? Math.PI : 0) + (!unit ? .32 : cover ? -.42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (unit ? cover : this.names) / 2};
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				const mix = (a, b) => a + (b - a) * k;
