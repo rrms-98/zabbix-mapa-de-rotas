@@ -13,6 +13,46 @@
 		{type: 'power', n: 2, side: 'back', dc: 'PDC1000S12-DB', leds: [[-13.345, 1.374]], box: [-21.45, -12.4, -2.05, 1.9, -20.9]}
 	];
 
+	/* Huawei MA5800-X7: medidas da frente em unidades do desenho, tiradas das fotos (u para a direita, v para baixo), e a conta para centímetros. */
+	const OLT = (() => {
+		const X = (u) => (u - 709) * .03294, Y = (v) => (413.5 - v) * .0319;
+		// Lugar de cada slot: [u esquerda, u direita, v alto, v baixo].
+		const bay = (slot) => slot === 0 ? [66, 618, 24, 104] : slot > 9 ? [640 + (slot - 10) * 292, 930 + (slot - 10) * 292, 24, 104] : slot > 7 ? [66, 1222, 615 + (slot - 8) * 94, 707 + (slot - 8) * 94] : [66, 1222, 109 + (slot - 1) * 72, 179 + (slot - 1) * 72];
+		// Porta 0 na direita, como na serigrafia.
+		const pon = (slot, n) => { const v = bay(slot)[2]; return [150 + (15 - n) * 60, 210 + (15 - n) * 60, v + 16, v + 55]; };
+		const uplink = (slot, n) => { const v = bay(slot)[2]; return [455 + (3 - n) * 62, 517 + (3 - n) * 62, v + 26, v + 67]; };
+		return {X, Y, bay, pon, uplink, box: ([u0, u1, v0, v1], z) => [X(u0), X(u1), Y(v1), Y(v0), z]};
+	})();
+
+	/* As placas da OLT agora: o modelo com as peças de cada uma. "sign" muda quando uma placa ou um módulo entra ou sai. */
+	const oltCards = (data) => {
+		const {X, Y} = OLT, FACE = 21.2, ports = new Map((data?.ports || []).flatMap((port) => {
+			const at = `${port.port}`.match(/^(?:PON |ethernet)0\/(\d+)\/(\d+)$/i);
+			return at ? [[`${+at[1]}/${+at[2]}`, port]] : [];
+		}));
+		const cards = [], pieces = [];
+		for (const {slot, type, state, active} of data?.boards || []) {
+			if (!(slot >= 0 && slot < 12)) continue;
+			const own = [...ports.keys()].map((key) => key.split('/').map(Number)).filter(([at]) => at === slot).map(([, n]) => n);
+			const code = type.replace(/^H\d{3}/, '').replace(/-.*/, '') || 'Placa';
+			const kind = slot > 9 ? 'power' : slot > 7 ? 'control' : slot === 0 ? 'universal' : own.length || /^(GP|XG|XS|CG|CS|TW|FL)/.test(code) ? 'pon' : 'other';
+			const count = kind === 'pon' ? Math.max(...own, 0) < 8 && (own.length > 0 || /D$/.test(code)) ? 8 : 16 : kind === 'control' ? 4 : 0;
+			const card = {slot, type, code, kind, plugs: []}, [u0, u1, v0] = OLT.bay(slot), led = kind === 'power' ? [u1 - 62, v0 + 59] : kind === 'control' ? [1156, v0 + 46] : kind === 'universal' ? [530, v0 + 50] : [1135, v0 + 45];
+			for (let n = 0; n < count; n++) {
+				const port = ports.get(`${slot}/${n}`), up = ['ok', 'high'].includes(port?.state), lit = port?.onu ? port.onu.online > 0 : up;
+				const plug = card.plugs[n] = !port || !(port.module || up || port.onu?.total) ? 0 : lit ? 2 : 1, pon = kind === 'pon', spot = pon ? OLT.pon(slot, n) : OLT.uplink(slot, n);
+				const glow = pon ? [[X(spot[0] + 12), Y(v0 + 9), 'lamp', 'both']] : [[X(779), Y(v0 + 31 + n * 11), 'lamp', 'link'], [X(793), Y(v0 + 31 + n * 11), 'lamp', 'traffic']];
+				pieces.push({type: pon ? 'P' : 'E', id: `${pon ? 'P' : 'E'}${slot}/${n}`, n, title: `${pon ? 'PON ' : 'ethernet'}0/${slot}/${n}`, box: OLT.box(spot, FACE + (plug ? .35 : .13)), glow, flat: FACE + .02});
+			}
+			pieces.push({type: kind === 'power' ? 'power' : 'card', id: `slot${slot}`, n: slot, at: slot, title: `${kind === 'power' ? 'Fonte' : 'Placa'} ${slot} · ${code}`, about: [type, kind === 'control' && active !== null ? active ? 'controladora ativa' : 'controladora reserva' : ''].filter(Boolean).join(' · '),
+				state, box: OLT.box(OLT.bay(slot), FACE + .03), leds: [[X(led[0]), Y(led[1])]], flat: FACE + .02});
+			cards.push(card);
+		}
+		pieces.push({type: 'fan', id: 'fan1', n: 1, title: 'Ventilação', box: OLT.box([1250, 1382, 12, 815], FACE + .13), leds: [[X(1316), Y(363.5)]], flat: FACE + .13});
+		return {cards, pieces, sign: JSON.stringify(cards.map(({slot, type, plugs}) => [slot, type, plugs.join('')])),
+			note: cards.length ? 'As placas aparecem conforme o que o Zabbix lê em cada slot. A traseira está sem detalhes no desenho.' : 'O Zabbix ainda não informou as placas desta OLT. Elas aparecem sozinhas quando o host tiver os itens de placa.'};
+	};
+
 	const UPLINKS = [[14.135, 16.116], [16.713, 18.694], [19.287, 21.268]].map(([x0, x1], i) => ({type: 'C', first: 1 + i * 2, cols: 1, box: [x0, x1, -1.456, 1.097, 21.5]}));
 	// Medidas do próprio modelo: [x esquerda, x direita, y baixo, y alto, z]. As portas ímpares ficam embaixo.
 	// "cols": portas em pares, da esquerda para a direita. "side": em que face está. "leds": LEDs de estado da peça, [x, y].
@@ -114,6 +154,12 @@
 				{type: 'power', n: 2, leds: [[-11.48, -1.26]], box: [-14.87, -8.09, -2, 2.08, 21.3]}
 			]
 		},
+		// O chassi é fixo; as placas entram conforme o que o Zabbix lê em cada slot.
+		'MA5800-X7': {
+			label: 'Huawei SmartAX MA5800-X7', match: /MA5800-?X7\b/i, make: 'ma5800x7', tint: .5, tilt: .2, fill: 1.3, front: 21.2, screws: [9.86, -8.62], blocks: [], parts: [], plug: (data) => oltCards(data),
+			// O nome do sistema não diz o tamanho do chassi: as fontes nos slots 10 e 11 dizem.
+			fits: ({boards = []}) => boards.some(({slot, type}) => (slot === 10 || slot === 11) && /^H\d+PI/.test(type)) && boards.every(({slot}) => slot < 12)
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -138,10 +184,13 @@
 		// Datacom: gigabit-ethernet-1/1/5. Nele a placa é a 1.
 		G: {test: 'gigabit-ethernet-', name: 'gigabit-ethernet-', card: 1},
 		T: {test: 'ten-gigabit-ethernet-', name: 'ten-gigabit-ethernet-', card: 1},
+		// OLT: a placa muda, então o slot faz parte do nome da peça. PON 0/1/15 é a P1/15.
+		P: {test: 'PON ', slot: true},
+		E: {test: 'ethernet', slot: true},
 		// Só o número, como "Porta 5" ou "5".
 		N: {plain: /^(?:porta |port )?(\d+)$/i, name: 'Porta '}
 	};
-	const PARTS = {power: 'Fonte', fan: 'Ventilador'};
+	const PARTS = {power: 'Fonte', fan: 'Ventilador', card: 'Placa'};
 	const isPort = (type) => !!PORTS[type];
 
 	/* Peças do modelo, uma por porta, fonte ou ventilador. */
@@ -153,8 +202,21 @@
 				return {id: type + (first + i), type, n: first + i, shape, dark, top, mid: (y0 + y1) / 2, side: 'front', box: [x + w * .07, x + w * .93, top ? y1 - .06 - h : y0 + .06, top ? y1 - .06 : y0 + .06 + h, z]};
 			});
 		}),
-		...model.parts.map((part) => ({side: 'front', ...part, id: part.type + part.n}))
+		...model.parts.map((part) => ({side: 'front', ...part, id: part.type + part.n})),
+		...(model.pieces || []).map((piece) => ({side: 'front', ...piece}))
 	];
+
+	/* O modelo com as placas que este equipamento tem agora. Nos de porta fixa é sempre o mesmo. */
+	const fitted = new WeakMap();
+	const fit = (name, data) => {
+		const model = MODELS[name];
+		if (!model?.plug) return model;
+		if (!data) return {...model, ...model.plug(null)};
+		const known = fitted.get(data) || new Map();
+		fitted.set(data, known);
+		if (!known.has(name)) known.set(name, {...model, ...model.plug(data)});
+		return known.get(name);
+	};
 
 	/* Porta do Zabbix de uma peça: XGigabitEthernet0/0/5 é a peça X5 do equipamento 0 da pilha. */
 	const portOf = (port, model) => {
@@ -162,16 +224,16 @@
 		let other = null;
 		for (const text of [String(port.port ?? ''), String(port.label ?? '').split('(')[0]]) {
 			for (const type of new Set(all.map((slot) => slot.type).filter(isPort))) {
-				const {plain, test, card = 0} = PORTS[type];
+				const {plain, test, card = 0, slot} = PORTS[type];
 				if (plain) {
 					const number = text.trim().match(plain);
 					if (number) return {unit: 0, id: type + +number[1]};
 					continue;
 				}
-				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/${card}/(\\d+)\\s*$`, 'i'));
+				const found = text.match(new RegExp(`(?:^|\\s)(?:${test})(\\d+)/${slot ? '(\\d+/\\d+)' : card + '/(\\d+)'}\\s*$`, 'i'));
 				if (!found) continue;
 				// Há modelos com 40GE em dois tipos de porta: vale o que tem esse número. O número do meio é a placa: nos Huawei, 0 é o próprio equipamento.
-				const at = {unit: +found[1], id: type + +found[2]};
+				const at = {unit: +found[1], id: type + (slot ? found[2] : +found[2])};
 				if (drawn.has(at.id)) return at;
 				other ??= at;
 			}
@@ -226,7 +288,7 @@
 		|| (/tipo|type|mod[eo]|aliment/i.test(name) && (kind === 'dc' ? /^\s*(dc|cc|corrente cont[ií]nua)\b/i : /^\s*(ac|ca|corrente alternada)\b/i).test(value ?? '')))) ?? null;
 
 	const partHealth = (slot, items) => {
-		const now = health(items);
+		const now = slot?.state === 'down' ? 'down' : health(items);
 		return now === 'down' && slot?.spare && !items.some(({problems}) => problems.length) ? null : now;
 	};
 
@@ -1007,7 +1069,302 @@
 		for (const x of [-20.5, -7, 7.5, 21]) put(all, new T.CylinderGeometry(.24, .28, .06, 24), pinned, x, H / 2 + .02, FRONT - .55);
 		return all;
 	};
-	const MAKERS = {datacom, datacom4050};
+	/* Huawei MA5800-X7, modelada por fotos: chassi de 6 U, tampas com travas, placas com alavancas, fontes e gaveta de ventilação.
+	   Só as placas de "cards" são montadas; os outros slots ficam com a tampa. O que se repete vira uma malha só, para o desenho ficar leve. */
+	const ma5800x7 = (T, {cards = []}) => {
+		const {X, Y} = OLT, DEPTH = 26.9, all = new T.Group(), front = new T.Group();
+		const {std, round, path, circle, put, block, sheet, nickel, zinc, gold, plastic, hollow, rough} = datacomKit(T, 44.6, 26.4, 20);
+		const paint = std('#3b3943', .55, .35, {bumpMap: rough(.35), bumpScale: .4}), steel = std('#8f9296', .42, .8), clip = std('#c9cdd0', .5), shade = std('#8f9498', .5, .5), dark = std('#2b2c30', .6, .3), night = new T.MeshBasicMaterial({color: '#060607', side: T.BackSide});
+		const ink = '#26272b', piles = new Map();
+		// Junta as formas do mesmo material numa malha só.
+		const add = (material, ...shapes) => piles.set(material, [...piles.get(material) || [], ...shapes]);
+		const fuse = (shapes) => {
+			const flat = shapes.map((one) => one.index ? one.toNonIndexed() : one), whole = new T.BufferGeometry();
+			for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+				const list = new Float32Array(flat.reduce((sum, one) => sum + one.attributes[name].array.length, 0));
+				let at = 0;
+				for (const one of flat) { list.set(one.attributes[name].array, at); at += one.attributes[name].array.length; }
+				whole.setAttribute(name, new T.BufferAttribute(list, size));
+			}
+			return whole;
+		};
+		const cube = (x0, x1, y0, y1, z0, z1) => new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+		const cut = (shape, holes, z0, z1, bevel = 0) => { shape.holes.push(...holes); return new T.ExtrudeGeometry(shape, {depth: z1 - z0 - bevel * 2, curveSegments: 6, bevelEnabled: bevel > 0, bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel, bevelSegments: 2}).translate(0, 0, z0 + bevel); };
+		const rod = (x, y, r, z0, z1, sides = 28, r1 = r) => new T.CylinderGeometry(r1, r, z1 - z0, sides).rotateX(Math.PI / 2).translate(x, y, (z0 + z1) / 2);
+		const repeat = (material, shapes, spots) => {
+			if (!spots.length) return;
+			const mesh = new T.InstancedMesh(fuse(shapes), material, spots.length), at = new T.Matrix4();
+			spots.forEach(([x, y], i) => mesh.setMatrixAt(i, at.makeTranslation(x, y, 0)));
+			front.add(mesh);
+		};
+
+		/* Pintura de uma chapa, nas unidades do painel. */
+		const canvas = ([u0, u1, v0, v1], S = 56) => {
+			const p = painter(T, X(u1) - X(u0), Y(v0) - Y(v1), S), cx = X((u0 + u1) / 2), cy = Y((v0 + v1) / 2), at = (u, v) => [X(u) - cx, Y(v) - cy];
+			const q = {
+				rect: (a, b, c, d, color, line) => { const [x0, y1] = at(a, c), [x1, y0] = at(b, d); p.rect(x0, x1, y0, y1, color, line); },
+				path: (points, color, line) => p.path(points.map(([u, v]) => at(u, v)), color, line),
+				dot: (u, v, r, color) => p.dot(...at(u, v), r * .0325, color),
+				text: (words, u, v, size, color = ink, align = 'center', bold = false) => p.text(words, ...at(u, v), size * .034, color, align, bold),
+				// Texto deitado, como na serigrafia das placas.
+				down: (words, u, v, size, color = ink, bold = false) => {
+					const [x, y] = at(u, v), {c} = p;
+					c.save();
+					c.translate((x + (X(u1) - X(u0)) / 2) * S, ((Y(v0) - Y(v1)) / 2 - y) * S);
+					c.rotate(Math.PI / 2);
+					c.font = `${bold ? 'bold ' : ''}${size * .034 * S}px Arial, sans-serif`;
+					c.textAlign = 'center';
+					c.textBaseline = 'middle';
+					c.fillStyle = color;
+					c.fillText(words, 0, 0);
+					c.restore();
+				},
+				fan: (u, v, size, color) => { for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2, turn = (x, y) => [u + size * (x * Math.cos(a) - y * Math.sin(a)), v + size * (x * Math.sin(a) + y * Math.cos(a))]; q.path([[.6, -1.2], [1.8, -3.6], [1, -6.6], [-2.6, -9.4], [2.4, -9.6], [6, -7], [6.6, -3.4], [4.6, -1.2]].map((one) => turn(...one)), color); } q.dot(u, v, 1.6 * size, color); },
+				tag: (u, v, words, w = 62, h = 18) => {
+					q.rect(u, u + w, v, v + h, '#fcfcfa', '#b7b6b1');
+					q.text(words, u + 4, v + 6, 7, ink, 'left');
+					for (const [k, wide] of [[11, w - 26], [14.5, w - 32]]) q.rect(u + 4, u + 4 + wide, v + k, v + k + 1, '#85868a');
+					for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) if ((i * 7 + j * 5 + i * j) % 3) q.rect(u + w - 16 + i * 2.5, u + w - 13.5 + i * 2.5, v + h / 2 - 6 + j * 2.5, v + h / 2 - 3.5 + j * 2.5, ink);
+				},
+				map: p.map
+			};
+			return q;
+		};
+		// Chapa pintada com os furos das portas e a dobra em volta.
+		const plate = (area, color, draw, holes = [], z = 0, more = {}) => {
+			const [u0, u1, v0, v1] = area, w = X(u1) - X(u0), h = Y(v0) - Y(v1), square = (Kind, [a, b, c, d]) => path(Kind, [[X(a), Y(d)], [X(b), Y(d)], [X(b), Y(c)], [X(a), Y(c)]]);
+			const shape = square(T.Shape, area), q = canvas(area);
+			shape.holes.push(...holes.map((one) => square(T.Path, one)));
+			const face = new T.ShapeGeometry(shape), {position, uv} = face.attributes;
+			for (let i = 0; i < position.count; i++) uv.setXY(i, (position.getX(i) - X(u0)) / w, (position.getY(i) - Y(v1)) / h);
+			q.rect(u0, u1, v0, v1, color);
+			q.rect(u0, u1, v0, v0 + 1.6, 'rgba(255, 255, 255, .6)');
+			q.rect(u0, u1, v1 - 2.4, v1, 'rgba(0, 0, 0, .28)');
+			draw(q);
+			put(front, face, std('#fff', .46, .3, {map: q.map(), ...more}), 0, 0, z);
+			add(shade, cube(X(u0), X(u1), Y(v0) - .05, Y(v0), -1, z - .005), cube(X(u0), X(u1), Y(v1), Y(v1) + .05, -1, z - .005));
+		};
+
+		/* ----- travas brancas das tampas e alavancas das placas ----- */
+		const latch = (u, v0, v1, d) => {
+			const x = X(u), y = Y((v0 + v1) / 2), side = [[0, 0], [0, 1.25], [.35, 1.6], [1.15, 1.6], [1.42, 1.35], [1.42, 1.02], [.52, 1.02], [.42, .85], [.42, 0]];
+			add(clip, new T.ExtrudeGeometry(path(T.Shape, side.map(([a, z]) => [d * a, z])), {depth: .84, bevelEnabled: true, bevelSize: .03, bevelOffset: -.03, bevelThickness: .03, bevelSegments: 2}).rotateX(Math.PI / 2).translate(x, y + .44, 0),
+				cut(round(T.Shape, Math.min(x + d * .9, x + d * 1.75), Math.max(x + d * .9, x + d * 1.75), y - .56, y + .38, .16), [], 0, .4, .04), ...[.28, .62, .96].map((a) => cube(x + d * a - .025 + .1 * d, x + d * a + .025 + .1 * d, y - .22, y + .22, 1.6, 1.625)));
+		};
+		const lever = (u, [, , v0, v1], length, words, d, thick) => {
+			const at = (a, v) => [X(u + d * a), Y(v)], base = v1 - thick - 1, s = new T.Shape(), curve = (a, b, c, e) => s.quadraticCurveTo(...at(a, b), ...at(c, e));
+			s.moveTo(...at(0, base - 15)); s.lineTo(...at(22, base - 15)); curve(27, base - 14, 33, base - 7); curve(39, base, 47, base); s.lineTo(...at(length, base));
+			s.lineTo(...at(length, base + thick)); s.lineTo(...at(40, base + thick)); curve(24, base + thick, 14, base + 4); s.lineTo(...at(0, base - 2));
+			const [a, b] = [X(u), X(u + d * 25)].sort((m, n) => m - n), [c, e] = [X(u + d * 17), X(u + d * 42)].sort((m, n) => m - n), low = Y(base - 3), top = Y(v0 + 7);
+			add(steel, cut(s, [], .72, 1.62, .04), cut(round(T.Shape, a, b, low, top, .06), [], .3, 1.72, .04), ...length > 200 ? [cube(...[X(u + d * 60), X(u + d * (length - 8))].sort((m, n) => m - n), Y(base + 2), Y(base), .1, .74)] : []);
+			add(dark, cube(c, e, Y(base - 14), Y(v0 + 10), 0, 1.1), cube(a, b, low, top, 0, .3));
+			const tag = painter(T, .5, top - low - .12, 150);
+			tag.rect(-1, 1, -3, 3, '#fbfbf9');
+			tag.c.translate(tag.c.canvas.width / 2, tag.c.canvas.height / 2);
+			tag.c.rotate(Math.PI / 2);
+			tag.c.font = `bold ${Math.min(48, tag.c.canvas.height / words.length * 1.45)}px Arial, sans-serif`;
+			tag.c.textAlign = 'center';
+			tag.c.textBaseline = 'middle';
+			tag.c.fillStyle = ink;
+			tag.c.fillText(words, 0, 0);
+			put(front, new T.PlaneGeometry(.5, top - low - .12), std('#fff', .6, 0, {map: tag.map()}), (a + b) / 2, (low + top) / 2, 1.73);
+		};
+
+		/* ----- slots ----- */
+		const PLATE = '#d3d1c9', BLANK = '#d4d8cc', gone = {pon: [], uplink: [], jack: [], usb: []}, plugs = {pon: [[], []], uplink: [[], []]}, middle = ([a, b, c, d]) => [X((a + b) / 2), Y((c + d) / 2)];
+		for (let slot = 0; slot < 12; slot++) {
+			const area = OLT.bay(slot), [u, end, v, low] = area, card = cards.find((one) => one.slot === slot);
+			if (!card) {
+				plate(area, BLANK, (q) => {
+					if (slot < 1 || slot > 7) return;
+					q.tag(u + 46, v + 4, 'SLOT ' + slot, 52, 18);
+					const x = end - 228, y = (v + low) / 2;
+					q.path([[x, y - 3], [x + 17, y - 3], [x + 17, y - 9], [x + 30, y], [x + 17, y + 9], [x + 17, y + 3], [x, y + 3]], '#1f2023');
+					q.fan(x + 62, y, 1.45, '#1f2023');
+				});
+				latch(u + 1, v, low, 1);
+				latch(end - 1, v, low, -1);
+				continue;
+			}
+			const {kind, code, type} = card, lamp = (q, a, b, words) => { q.dot(a, b, 4.4, '#8d8c88'); if (words) q.down(words, a, b - 24, 7); };
+			if (kind === 'pon') {
+				const count = card.plugs.length, spots = card.plugs.map((none, n) => OLT.pon(slot, n)), hole = [spots[count - 1][0], spots[0][1], v + 16, v + 55];
+				plate(area, PLATE, (q) => {
+					q.rect(hole[0] - 4, hole[1] + 4, v + 14, v + 57.5, '#55565a');
+					q.tag(u + 30, v + 4, type, 50, 18);
+					spots.forEach(([a], n) => { q.rect(a + 5, a + 19, v + 5, v + 12.5, '#3a3b3f'); for (const k of [24, 34]) q.rect(a + k, a + k + 7, v + 5.5, v + 12, k > 30 ? '#8b8a86' : ink); q.down(String(n), a + 49, v + 8.5, 9.5, '#17181b', true); });
+					q.down('PON', 1120, v + 14, 7);
+					lamp(q, 1135, v + 45, 'RUN/ALM');
+				}, [hole]);
+				spots.forEach((spot, n) => { gone.pon.push(middle(spot)); if (card.plugs[n]) plugs.pon[card.plugs[n] - 1].push(middle(spot)); });
+				lever(u, area, 148, code, 1, 10);
+				lever(end, area, 122, code, -1, 10);
+			}
+			else if (kind === 'control') {
+				const spots = card.plugs.map((none, n) => OLT.uplink(slot, n)), jacks = [0, 1, 2].map((i) => [940 + i * 55, 988 + i * 55, v + 25, v + 67]), usb = [842, 890, v + 48, v + 68];
+				plate(area, PLATE, (q) => {
+					q.tag(u + 48, v + 6, type, 78, 20);
+					q.rect(452, 706, v + 24, v + 69, '#4f4f52');
+					spots.forEach(([a], n) => { q.down('TX', a + 8, v + 14, 7); q.down(String(n), a + 31, v + 14, 9, ink, true); q.down('RX', a + 54, v + 14, 7); });
+					q.rect(475, 683, v + 75, v + 76, ink);
+					q.rect(555, 603, v + 71, v + 81, PLATE);
+					q.text('GE/10GE', 579, v + 76, 7.5);
+					for (let n = 0; n < 4; n++) { q.rect(774, 784, v + 28 + n * 11, v + 34 + n * 11, '#6a6b6e'); q.rect(788, 798, v + 28 + n * 11, v + 34 + n * 11, '#6a6b6e'); q.text(String(n), 768, v + 31 + n * 11, 7); }
+					q.down('LINK/ACT', 812, v + 47, 7);
+					q.down('USB', 918, v + 43, 7.5);
+					['ESC', 'ETH', 'CON'].forEach((words, i) => q.text(words, 964 + i * 55, v + 18, 9));
+					q.down('RESET', 1115, v + 32, 7);
+					q.dot(1115, v + 58, 4, '#060708');
+					lamp(q, 1138, v + 46, 'ACT');
+					lamp(q, 1156, v + 46, 'RUN/ALM');
+				}, [[455, 703, v + 26, v + 67], usb, ...jacks]);
+				spots.forEach((spot, n) => { gone.uplink.push(middle(spot)); if (card.plugs[n]) plugs.uplink[card.plugs[n] - 1].push(middle(spot)); });
+				gone.jack.push(...jacks.map(middle));
+				gone.usb.push(middle(usb));
+				lever(u, area, 305, code, 1, 14);
+				lever(end, area, 292, code, -1, 14);
+			}
+			else if (kind === 'universal') {
+				const jacks = [56, 104, 160, 216, 264, 312, 360].map((k) => [u + k, u + k + 48, v + 22, v + 64]).filter((none, i) => i !== 1 && i !== 4 && i !== 5);
+				plate(area, PLATE, (q) => { q.tag(u + 390, v + 6, type, 62, 18); lamp(q, 530, v + 50, 'RUN/ALM'); }, jacks);
+				gone.jack.push(...jacks.map(middle));
+				lever(u, area, 140, code, 1, 10);
+				lever(end, area, 56, code, -1, 10);
+			}
+			else if (kind === 'power') {
+				const dc = /^PIL/.test(code), cover = [u + 70, u + 206, v, v + 84], knob = X(end - 30), y = Y(v + 48);
+				plate(area, PLATE, (q) => {
+					q.rect(u + 46, u + 61, v + 20, v + 60, '#fbfbf9', '#a7a7a4');
+					q.down(code, u + 53.5, v + 40, 10, ink, true);
+					q.tag(end - 76, v + 5, type, 70, 19);
+					q.down('PWR', end - 62, v + 40, 7.5);
+					lamp(q, end - 62, v + 59);
+				});
+				add(plastic, rod(X(u + 24), Y(v + 41), .47, 0, .85), rod(X(u + 24), Y(v + 41), .36, .85, .95));
+				add(dark, cube(X(u + 24) - .3, X(u + 24) + .3, Y(v + 41) - .04, Y(v + 41) + .04, .95, .97), cube(X(u + 24) - .04, X(u + 24) + .04, Y(v + 41) - .3, Y(v + 41) + .3, .95, .97));
+				add(zinc, rod(knob, y, .48, 0, .95), rod(knob, y, .48, .95, 1.03, 28, .4), ...Array.from({length: 24}, (none, i) => { const a = i * Math.PI / 12; return cube(-.02, .02, -.02, .02, .1, .9).translate(knob + .49 * Math.cos(a), y + .49 * Math.sin(a), 0); }));
+				// Capa preta dos bornes, com os dois cabos entrando por cima.
+				const [x0, x1, y0, y1] = OLT.box(cover, 0);
+				add(plastic, cut(round(T.Shape, x0, x1, y0, y1, .1), [], 0, 2.1, .06), cube(x0 - .08, x0 + .1, y0 - .06, y1 - .5, 0, 1.7), cube(x1 - .1, x1 + .08, y0 - .06, y1 - .5, 0, 1.7));
+				const q = canvas(cover, 90), mid = u + 138;
+				q.rect(...cover, '#1a1b1e');
+				for (const k of [12, 73]) q.rect(u + 73, u + 203, v + k, v + k + 1, '#4d4e52');
+				for (const k of [92, 116, 160, 184]) q.rect(u + k, u + k + 1, v + 12, v + 73, '#34353a');
+				if (dc) { q.down('RTN(+)', u + 98, v + 43, 14, '#f1f2f2'); q.down('NEG(-)', u + 178, v + 43, 14, '#f1f2f2'); }
+				else q.text(code, mid, v + 58, 12, '#f1f2f2');
+				put(front, new T.PlaneGeometry(x1 - x0 - .14, y1 - y0 - .14), std('#fff', .3, .1, {map: q.map()}), (x0 + x1) / 2, (y0 + y1) / 2, 2.105);
+				add(zinc, rod(X(mid), Y(v + 28), .25, 2.1, 2.2));
+				add(dark, cube(X(mid) - .15, X(mid) + .15, Y(v + 28) - .025, Y(v + 28) + .025, 2.2, 2.21), cube(X(mid) - .025, X(mid) + .025, Y(v + 28) - .15, Y(v + 28) + .15, 2.2, 2.21));
+			}
+			else {
+				// Placa que o desenho não conhece: a chapa, as alavancas e o nome.
+				plate(area, PLATE, (q) => { q.tag(u + 46, v + 6, type, 70, 20); q.text(code, (u + end) / 2, (v + low) / 2, 16, '#4a4b50', 'center', true); lamp(q, 1135, v + 45, 'RUN/ALM'); });
+				lever(u, area, 148, code, 1, 10);
+				lever(end, area, 122, code, -1, 10);
+			}
+		}
+
+		/* ----- gaiolas, módulos e conectores: uma malha por tipo de peça ----- */
+		const mouth = (w, h) => cut(path(T.Shape, [[-w, -h], [w, -h], [w, h], [-w, h]]), [path(T.Path, [[-w + .07, -h + .07], [w - .07, -h + .07], [w - .07, h - .07], [-w + .07, h - .07]])], -.6, .11);
+		const cap = (material, w, h, spots) => repeat(material, [cut(round(T.Shape, -w, w, -h, h, .12), [], .3, 1.15, .07), cut(round(T.Shape, -w * .6, w * .6, -h * .55, h * .55, .1), [], 1.15, 1.4, .05)], spots);
+		for (const [name, w, h] of [['pon', .985, .62], ['uplink', 1.02, .65]]) {
+			const some = [...plugs[name][0], ...plugs[name][1]], lift = -.06;
+			repeat(nickel, [mouth(w, h), ...[-.36, -.12, .12, .36].map((y) => cube(w - .3, w - .12, y - .05, y + .05, -.5, .04))], gone[name]);
+			repeat(hollow, [cube(-w + .06, w - .06, -h + .06, h - .06, -4, -.05)], gone[name]);
+			repeat(nickel, [cut(path(T.Shape, [[-w + .12, -h + .1], [w - .12, -h + .1], [w - .12, h - .1], [-w + .12, h - .1]]), [], -3, .33, .03)], some);
+			repeat(dark, [cube(-.56, .56, -h + .16 + lift, h - .2 + lift, .3, .345)], some);
+			// Alça do módulo: azul na PON, preta no uplink.
+			repeat(name === 'pon' ? std('#2c5fb3', .4, .1) : plastic, [cut(round(T.Shape, -w + .24, w - .24, h - .24, h - .1, .04), [], .2, .85, .03)], some);
+			cap(plastic, .46, .4, plugs[name][0].map(([x, y]) => [x, y + lift]));
+		}
+		// Com sinal: a fibra no lugar da tampa. SC verde na PON, LC azul duplo no uplink.
+		const lit = plugs.pon[1].map(([x, y]) => [x, y - .06]), pairs = plugs.uplink[1].flatMap(([x, y]) => [[x - .33, y - .06], [x + .33, y - .06]]), sleeve = std('#e8cf3f', .5);
+		repeat(std('#2f9a5b', .42), [cut(round(T.Shape, -.45, .45, -.4, .4, .08), [], .3, 1.35, .05), ...[-1, 1].flatMap((side) => [0, 1, 2].map((i) => cube(side * .45 - .02, side * .45 + .02, -.28, .28, .6 + i * .22, .7 + i * .22)))], lit);
+		repeat(std('#1c6a3b', .55), [rod(0, 0, .26, 1.35, 1.95, 20, .17)], lit);
+		repeat(sleeve, [rod(0, 0, .1, 1.95, 2.3, 14)], [...lit, ...pairs]);
+		repeat(std('#2f6fb8', .42), [cut(round(T.Shape, -.28, .28, -.4, .4, .06), [], .3, 1.3, .04), rod(0, 0, .19, 1.3, 1.95, 18, .13)], pairs);
+
+		const shell = [[-.8, -.67], [.8, -.67], [.8, .67], [-.8, .67]], eyelet = outline({shape: 'rj45'}, 1.2, .98, true);
+		repeat(nickel, [cut(path(T.Shape, shell), [path(T.Path, [[-.7, -.58], [.7, -.58], [.7, .58], [-.7, .58]])], -1.4, .09)], gone.jack);
+		repeat(plastic, [cut(path(T.Shape, [[-.71, -.59], [.71, -.59], [.71, .59], [-.71, .59]]), [path(T.Path, eyelet)], -.35, .05)], gone.jack);
+		repeat(hollow, [cube(-.64, .64, -.54, .54, -1.4, -.2)], gone.jack);
+		repeat(gold, Array.from({length: 8}, (none, i) => cube(-.41 + i * .11, -.37 + i * .11, -.36, -.32, -1, -.1).rotateX(-.12)), gone.jack);
+		repeat(std('#8a9a2a', .35), [cube(-.68, -.5, .42, .56, .03, .07)], gone.jack);
+		repeat(std('#a5762a', .35), [cube(.5, .68, .42, .56, .03, .07)], gone.jack);
+		repeat(nickel, [mouth(.78, .31)], gone.usb);
+		repeat(hollow, [cube(-.72, .72, -.25, .25, -1.5, -.05)], gone.usb);
+		repeat(std('#ecece8', .5), [cube(-.52, .52, -.16, -.03, -1.3, .02)], gone.usb);
+
+		/* ----- trilhos com o nome dos slots e gaveta de ventilação ----- */
+		for (const [a, b, right] of [[38, 65, false], [1223, 1249, true]]) {
+			const area = [a, b, 21, 806], q = canvas(area, 60);
+			q.rect(...area, '#aeadab');
+			for (const [words, v, h] of [[right ? '10 | 11' : '0', 24, 80], ...[1, 2, 3, 4, 5, 6, 7].map((n) => ['LC ' + n, 109 + (n - 1) * 72, 70]), ...[8, 9].map((n) => ['MPU ' + n, 615 + (n - 8) * 94, 92])]) {
+				const mid = v + h / 2, long = Math.max(24, words.length * 8 + 8);
+				q.rect(a + 5, b - 5, mid - long / 2, mid + long / 2, '#f0efea', '#3a393e');
+				q.down(words, (a + b) / 2, mid, words.length > 6 ? 9.5 : 11, '#1d1d21', true);
+			}
+			put(front, new T.PlaneGeometry(X(b) - X(a), Y(21) - Y(806)), std('#fff', .4, .55, {map: q.map()}), X((a + b) / 2), Y(413.5), .06);
+			add(shade, cube(X(a), X(b), Y(806), Y(21), -.8, .05));
+		}
+		const tray = [1250, 1382, 12, 815], mid = 1316;
+		add(shade, cube(X(619), X(638), Y(105), Y(22), -.5, .12), cube(X(66), X(1222), Y(108.4), Y(104.6), -.6, .05), cube(X(38), X(1249), Y(817), Y(803.5), -1, .02));
+		plate(tray, '#302e39', (q) => {
+			q.fan(mid, 325, 2.4, '#a9a8b0');
+			q.dot(mid, 363.5, 4.6, '#6f6e76');
+			q.text('STATUS', mid, 390, 14, '#b4b3bb');
+			q.rect(mid - 25, mid + 25, 647, 672, '#f3efe2');
+			for (const u of [mid - 22, mid + 3]) { q.path([[u, 668], [u + 9.5, 651], [u + 19, 668]], '#f0a51f', ink); q.rect(u + 8.7, u + 10.3, 656, 663, ink); q.dot(u + 9.5, 665.4, .9, ink); }
+			q.rect(mid - 17, mid + 17, 725, 759, '#f5c518');
+			q.path([[mid - 13, 753], [mid, 729], [mid + 13, 753]], '#17171a');
+			q.path([[mid - 6, 750], [mid - 1, 741], [mid + 5, 742], [mid + 3, 750]], '#f5c518');
+			q.rect(1255, 1277, 719, 761, '#fcfcfa');
+			for (let i = 0; i < 9; i++) q.rect(1258 + i * 1.9, 1259 + i * 1.9, 740, 757, '#5c5d61');
+			// Flor da marca e o nome.
+			for (const a of [-80, -54, -27, 0, 27, 54, 80]) { const k = a * Math.PI / 180, turn = (x, y) => [mid - 40 + x * Math.cos(k) - y * Math.sin(k), 791 + x * Math.sin(k) + y * Math.cos(k)]; q.path([[0, 0], [-2.2, -5], [-1.8, -9], [0, -11.5], [1.8, -9], [2.2, -5]].map((one) => turn(...one)), '#dcdce0'); }
+			q.text('HUAWEI', mid - 25, 785, 16.5, '#dcdce0', 'left', true);
+		}, [], .1);
+		// Punho de metal com a janela verde.
+		const grip = [[1288, 20], [1376, 20], [1368, 78], [1362, 82], [1296, 82], [1290, 78]].map(([u, v]) => [X(u), Y(v)]);
+		add(steel, cut(path(T.Shape, grip), [path(T.Path, [[1299, 40], [1355, 40], [1355, 67], [1299, 67]].map(([u, v]) => [X(u), Y(v)]))], 1.35, 1.6, .04), cube(X(1290), X(1374), Y(26), Y(20), .1, 1.4));
+		add(dark, cube(X(1297), X(1357), Y(69), Y(38), 1.2, 1.38));
+		put(front, new T.PlaneGeometry(X(1351) - X(1303), Y(44) - Y(63)), std('#a9bf3a', .25, .1), X(1327), Y(53.5), 1.4);
+		add(zinc, rod(X(mid), Y(698), .5, .1, .3), rod(X(mid), Y(698), .33, .3, .42));
+		add(plastic, rod(X(mid), Y(698), .19, .42, .43));
+		front.position.z = FRONT;
+
+		/* ----- orelhas e gabinete ----- */
+		for (const [a, b] of [[-24.13, -22.2], [22.2, 24.13]]) {
+			const x = (a + b) / 2 + Math.sign(a) * .35;
+			add(paint, cut(round(T.Shape, a, b, -13.15, 13.15, .3), [9.86, -8.62].map((y) => round(T.Path, x - .55, x + .55, y - .3, y + .3, .29)), -.36, -.06, .03));
+		}
+		add(zinc, rod(X(1386) + .95, 0, .42, -.06, .5), rod(X(1386) + .95, 0, .24, .5, .62, 6));
+		const low = Y(819), top = Y(8);
+		sheet(all, round(T.Shape, -22.3, 22.3, low, top, .12), [round(T.Path, -22.15, 22.15, low + .14, top - .14, .05)], DEPTH, paint, FRONT + .1, .03);
+		put(all, new T.BoxGeometry(44.2, top - low - .3, DEPTH - .3), night, 0, 0, FRONT - DEPTH / 2 - .1);
+		for (const [material, shapes] of piles) put(front, fuse(shapes), material);
+		all.add(front);
+		const back = put(all, new T.PlaneGeometry(44.5, top - low - .1), paint, 0, 0, FRONT - DEPTH + .1);
+		back.rotation.y = Math.PI;
+		// Laterais perfuradas; na direita aparecem os ventiladores.
+		for (const side of [-1, 1]) {
+			const p = painter(T, DEPTH, top - low, 38), mesh = '#0b0b0e';
+			if (side > 0) for (const [x, y] of [[-6, 8], [-6, 0], [-6, -8], [2.6, 8], [2.6, 0], [2.6, -8]]) { p.dot(x, y, 3.5, 'rgba(190, 192, 200, .5)'); p.dot(x, y, 1.3, 'rgba(20, 20, 24, .8)'); }
+			for (let j = 0, y = -11.6; y < 11.7; y += .4, j++) for (let x = -11 + (j % 2 ? .23 : 0); x < 9.4; x += .46) p.dot(x, y, .16, mesh);
+			for (const [x, y] of [[-12.4, 11], [-12.4, 0], [-12.4, -11], [11, 11], [11, -11], [0, 12.4], [0, -12.4]]) p.dot(x, y, .16, '#9a99a2');
+			const wall = put(all, new T.PlaneGeometry(DEPTH, top - low), std('#fff', .7, .2, {map: p.map(), transparent: true}), side * 22.312, 0, FRONT - DEPTH / 2 + .1);
+			wall.rotation.y = side * Math.PI / 2;
+		}
+		const lid = painter(T, 12, 5, 70);
+		lid.rect(-6, 0, -2.4, 2.4, '#f4f4f1');
+		for (let i = 0; i < 9; i++) lid.rect(-5.6, -1 - (i * 5 % 7) * .5, 1.8 - i * .42, 1.9 - i * .42, '#77787c');
+		lid.rect(1.5, 6, .4, 2.4, '#f4f4f1');
+		lid.rect(1.5, 6, 1.6, 2.4, '#ef8a1d');
+		for (let i = 0; i < 3; i++) lid.rect(1.8, 5.5 - i * .6, .65 + i * .28, .72 + i * .28, '#55565a');
+		put(all, new T.PlaneGeometry(12, 5), std('#fff', .6, 0, {map: lid.map(), transparent: true}), 9, top + .012, FRONT - 6).rotation.x = -Math.PI / 2;
+		return all;
+	};
+	const MAKERS = {datacom, datacom4050, ma5800x7};
 
 	/* Estúdio para os modelos com metal: reflexos de luz suave e sombra no chão. */
 	const studio = (T, renderer, scene, bounds) => {
@@ -1043,7 +1400,8 @@
 
 	/* LEDs de uma porta: [x, y, forma, função]. Nas ópticas são as setas entre a porta de cima e a de baixo:
 	   ▲ é da de cima e ▼ é da de baixo. Nas de 25G, 40G e 100G há uma seta só por porta. "dark": porta sem LED no desenho. */
-	const lampsOf = ({type, shape, dark, top, mid, box: [x0, x1, y0, y1]}, {arrows = [-.43, -.16, .19, .47]}) => {
+	const lampsOf = ({type, shape, dark, top, mid, glow, box: [x0, x1, y0, y1]}, {arrows = [-.43, -.16, .19, .47]}) => {
+		if (glow) return glow;
 		const x = (x0 + x1) / 2, form = top ? 'up' : 'low';
 		if (dark || !isPort(type) || type === 'M') return [];
 		if (shape === 'rj45') {
@@ -1080,7 +1438,7 @@
 		}
 	});
 	const create = async ({T, GLTFLoader}, model, name, models, progress) => {
-		let device = model.make ? MAKERS[model.make](T) : model.size ? build(T, model) : (await new GLTFLoader().loadAsync(full(models + (model.file || name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+		let device = model.make ? MAKERS[model.make](T, model) : model.size ? build(T, model) : (await new GLTFLoader().loadAsync(full(models + (model.file || name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
 		if (model.print) adapt(T, device, model);
 		if (CHASSIS[name]) device = chassis(T, device, CHASSIS[name]);
 		// As luzes e a câmera que vêm no arquivo são da página da Huawei.
@@ -1157,7 +1515,7 @@
 			const points = (k) => outline(slot, w, h, isTop(slot)).map(([x, y]) => new T.Vector2(x + Math.sign(x) * k, y + Math.sign(y) * k));
 			// Atrás a cor fica no painel e aparece por cima das alças, que saem dele.
 			const plane = new T.ShapeGeometry(new T.Shape(points(0))), mesh = new T.Mesh(plane, new T.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false, depthTest: slot.side !== 'back', polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4}));
-			const {face, rim} = isPort(slot.type) && slot.side !== 'back' ? this.faceOf(slot) : {face: z, rim: z};
+			const {face, rim} = isPort(slot.type) && !slot.flat && slot.side !== 'back' ? this.faceOf(slot) : {face: z, rim: z};
 			mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, face);
 			if (slot.side === 'back') mesh.rotation.y = Math.PI;
 			mesh.userData.id = slot.id;
@@ -1171,6 +1529,24 @@
 			mesh.add(frame);
 			this.scene.add(mesh);
 			this.slots.set(slot.id, {...slot, mesh, frame, lamps: this.addLamps(slot), lights: this.addLights(slot)});
+		}
+
+		/* Uma placa entrou ou saiu: refaz o equipamento no lugar, sem mexer na câmera. */
+		refit(model) {
+			const {T, device} = this, parent = device.parent;
+			for (const {mesh, lamps, lights} of this.slots.values()) {
+				release(mesh);
+				for (const node of [mesh, ...lamps.map(({lamp}) => lamp), ...lights.map(({light}) => light)]) node.removeFromParent();
+			}
+			this.slots.clear();
+			device.removeFromParent();
+			release(device);
+			this.model = model;
+			this.device = MAKERS[model.make](T, model);
+			parent.add(this.device);
+			for (const slot of slots(model)) this.addSlot(slot);
+			this.over = null;
+			this.draw();
 		}
 
 		/* Onde a cor de uma porta encosta: a face dela e o ponto mais alto da borda. Solta à frente, sairia do lugar vista de lado. */
@@ -1201,8 +1577,9 @@
 				const lamp = new T.Group(), color = job !== 'traffic' ? 'green' : this.model.size ? 'yellow' : 'orange';
 				const glow = new T.Mesh(kit.halo, kit[color + 'Glow']);
 				// Cada LED mede a sua profundidade, que varia um pouco. A borda do furo é igual nas portas do mesmo tipo.
-				const z = this.surface(x, y) ?? slot.box[4], key = [slot.type, form, job, y].join(), rims = this.rims ??= new Map();
-				if (!rims.has(key)) rims.set(key, Math.max(0, (this.surface(x, y + .2) ?? z) - z));
+				const z = slot.flat ?? this.surface(x, y) ?? slot.box[4], key = [slot.type, form, job, y].join(), rims = this.rims ??= new Map();
+				if (slot.flat) rims.set(key, 0);
+				else if (!rims.has(key)) rims.set(key, Math.max(0, (this.surface(x, y + .2) ?? z) - z));
 				// Seta vazada: ela fica no fundo do furo e o brilho, na borda.
 				glow.position.z = rims.get(key) + .006;
 				lamp.add(new T.Mesh(kit[form], kit[color]), glow);
@@ -1217,7 +1594,7 @@
 		addLights(slot) {
 			const {T} = this, kit = this.kit, back = slot.side === 'back';
 			return (slot.leds || []).flatMap(([x, y]) => {
-				const z = this.surface(x, y, back);
+				const z = slot.flat ?? this.surface(x, y, back);
 				return z !== undefined ? ['green', 'red', 'gray'].map((color) => {
 					const light = new T.Group(), own = kit[color + 'Glow'];
 					light.add(new T.Mesh(kit.dot, kit[color]));
@@ -1503,7 +1880,7 @@
 			this.T = T;
 			this.scene = new T.Scene();
 			const made = await Promise.all(this.items.map(async (item, i) => {
-				const model = MODELS[item.model], done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
+				const model = item.kit, done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
 				const device = model ? await create(kit, model, item.model, this.models, done) : item.piece ? accessory(T, item.piece) : this.plain(item);
 				done(1);
 				return device;
@@ -1526,7 +1903,7 @@
 
 		/* Põe um equipamento ou uma peça na conta do rack. O lugar é dado depois, em arrange(). */
 		include(item, device) {
-			const {T} = this, {piece} = item, model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), group = new T.Group();
+			const {T} = this, {piece} = item, model = item.kit || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), group = new T.Group();
 			// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
 			Object.assign(unit, {T, device, ring: .28, scene: group, draw: () => this.draw(), quiet: !!piece && !piece.name});
 			group.add(device);
@@ -1535,7 +1912,7 @@
 			this.units.set(item.key, unit);
 			this.scene.add(group);
 			// O organizador de cabos tem argolas à frente do trilho: a frente da peça é sempre o zero.
-			const face = piece ? 0 : Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
+			const face = piece ? 0 : model.front ?? Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
 			const one = {key: item.key, hostid: item.hostid, u: item.u, piece, unit, group, bounds, front, wide: size.x, size: piece ? piece.size : Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
 			const block = this.blocks.get(one.hostid) || {hostid: one.hostid, u: one.u, size: 0, units: []};
 			this.placed.push(one);
@@ -1695,7 +2072,7 @@
 			hit.add(edge);
 			this.shell.add(hit);
 			hit.updateMatrixWorld(true);
-			Object.assign(one.unit, {hit, edge, high: y + high / 2, deep: one.depth});
+			Object.assign(one.unit, {hit, edge, high: y + high / 2, deep: one.depth, tall: high});
 			this.mount(one, y);
 		}
 
@@ -1707,7 +2084,7 @@
 			const plate = (side, x0, x1, ...rest) => block(tray, steel, Math.min(side * x0, side * x1), Math.max(side * x0, side * x1), ...rest);
 			if (narrow) block(tray, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
 			// Os furos de cima e de baixo de cada trilho. A bandeja sem monitoramento só tem aba embaixo.
-			const holes = one.piece?.type === 'shelf' ? [y + .64] : [y + .64, top - .64], z = own ? .06 : -.06;
+			const holes = one.piece?.type === 'shelf' ? [y + .64] : one.unit.model.screws?.map((at) => y + .04 - one.bounds.min.y + at) || [y + .64, top - .64], z = own ? .06 : -.06;
 			for (const side of [-1, 1]) {
 				if (!own) {
 					// A aba para antes do número do U, que continua à vista.
@@ -1938,7 +2315,7 @@
 			const to = unit ? new T.Vector3(0, unit.high, back ? -unit.deep : 0) : this.center;
 			// Com os dados de uma peça ao lado, o equipamento fica no espaço que sobra, com a frente virada para eles.
 			const free = (this.box.clientWidth - cover) / this.box.clientHeight;
-			const end = {theta: (back ? Math.PI : 0) + (!unit ? -.2 : cover ? -.42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (cover + (unit ? 0 : this.names)) / 2};
+			const end = {theta: (back ? Math.PI : 0) + (!unit ? -.2 : cover ? -.42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), Math.max(14, unit.tall * .66) / this.half) : this.far, slide: (cover + (unit ? 0 : this.names)) / 2};
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				const mix = (a, b) => a + (b - a) * k;
@@ -1986,7 +2363,7 @@
 		}
 	}
 
-	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
+	const guess = (data) => Object.keys(MODELS).find((name) => MODELS[name].match.test(data.about || '')) || Object.keys(MODELS).find((name) => MODELS[name].fits?.(data)) || null;
 
 	/* O que mais importa do equipamento: CPU, memória, temperatura e tempo ligado. Os nomes mudam de um template para outro.
 	   Com várias placas vale a pior. "level" é a cor: alerta aberto no item, uso alto ou temperatura no limite. */
@@ -2027,5 +2404,5 @@
 		return result;
 	};
 
-	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, fit, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

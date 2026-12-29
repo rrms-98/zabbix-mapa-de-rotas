@@ -292,6 +292,11 @@
 
 	/* Nome da porta: o vínculo pode guardar só o índice SNMP, que não é o número da porta. */
 	const isIndex = (port) => /^[\d.]+$|octets/i.test(port);
+	// ONUs de uma PON: as no ar sobre o total e, das que caíram, o motivo.
+	const onuCells = ({online, total, los, power}) => [['No ar', total === undefined ? online : `${online ?? 0} de ${total}`], ['Sem sinal', los], ['Sem energia', power]].filter(([, value]) => value !== undefined).map(([title, value]) => [title, String(value)]);
+
+	const ponReads = ({reads}) => reads.map((one) => ({...one, name: one.name.replace(/^PON \S+: (.)/, (all, first) => first.toUpperCase())}));
+
 	const portLabel = (label) => label.replace(/\s*\(\s*\)$/, '').replace(/(\S)\(/, '$1 (').replace(/^interface\s+/i, '');
 	const portName = (end, status) => {
 		const port = String(end.port ?? '');
@@ -3131,25 +3136,26 @@
 
 		/* Lê o que o Zabbix informou de um equipamento: a situação de cada peça do desenho. "get" devolve {data, model, unit} de agora. */
 		deviceReader(hostid, get) {
-			const {MODELS, isPort} = BbDevice;
+			const {isPort} = BbDevice, shape = () => BbDevice.fit(get().model, get().data);
 			const ports = () => {
-				const {data, model, unit} = get(), found = new Map(), drawn = new Set(BbDevice.slots(MODELS[model]).map(({id}) => id));
+				const {data, unit} = get(), model = shape(), found = new Map(), drawn = new Set(BbDevice.slots(model).map(({id}) => id));
 				for (const port of data.ports) {
-					const at = BbDevice.portOf(port, MODELS[model]);
+					const at = BbDevice.portOf(port, model);
 					if (at && at.unit === unit && drawn.has(at.id)) found.set(at.id, port);
 				}
 				return found;
 			};
-			const units = () => [...new Set(get().data.ports.map((port) => BbDevice.portOf(port, MODELS[get().model])).filter(Boolean).map((at) => at.unit))].sort((a, b) => a - b);
+			const units = () => [...new Set(get().data.ports.map((port) => BbDevice.portOf(port, shape())).filter(Boolean).map((at) => at.unit))].sort((a, b) => a - b);
 			// Rotas e serviços ligados a esta porta.
 			const uses = (port) => [...this.objects.values()].filter(({links}) => links?.some((link) => ['a', 'b'].some((one) => String(link[one]?.hostid) === String(hostid)
 				&& link[one].keys && Object.values(link[one].keys).length && (link[one].port === port.port || portName(link[one]) === portName(port, port)))));
-			const count = (kind) => MODELS[get().model].parts.filter((part) => part.type === kind).length;
-			const itemsOf = (slot) => BbDevice.partItems(get().data.parts, slot.type, slot.n, count(slot.type));
+			const count = (kind) => BbDevice.slots(shape()).filter(({type}) => type === kind).length;
+			// Placa de um slot: o servidor já diz de que slot é cada item.
+			const itemsOf = (slot) => slot.at !== undefined ? {items: get().data.parts.filter((part) => part.slot === slot.at), shared: []} : BbDevice.partItems(get().data.parts, slot.type, slot.n, count(slot.type));
 
 			const states = () => {
 				const all = new Map(), found = ports();
-				for (const slot of BbDevice.slots(MODELS[get().model])) {
+				for (const slot of BbDevice.slots(shape())) {
 					if (!isPort(slot.type)) {
 						const {items} = itemsOf(slot);
 						// Entrada de reserva sem energia tem dado: o LED dela fica apagado, não cinza.
@@ -3164,11 +3170,11 @@
 			};
 			// Uso das portas que têm tráfego agora, para os LEDs. Sem a velocidade não há uso: conta como pouco.
 			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
-			const titleOf = (slot, port) => port ? portName(port, port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${get().unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${BbDevice.PARTS[slot.type]} ${slot.n}`;
+			const titleOf = (slot, port) => port ? portName(port, port) : slot.title ? slot.title : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${get().unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${BbDevice.PARTS[slot.type]} ${slot.n}`;
 			// Descrição da porta, que vem entre parênteses no nome do item.
 			const note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
 			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
-			return {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old};
+			return {shape, ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old};
 		}
 
 		/* Resumo do rack, no espaço ao lado do desenho: totais, tráfego somado, sensores do local, equipamentos e alertas.
@@ -3424,8 +3430,9 @@
 			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 196 : 110, ranges: false, rich: true});
 			const drawPart = () => {
 				if (!part) return;
-				const item = items.find(({key}) => key === part.key), data = facts.get(item.hostid), slot = BbDevice.slots(MODELS[item.model]).find(({id}) => id === part.id);
-				if (!data) { zoom(view.near); return; }
+				const item = items.find(({key}) => key === part.key), data = facts.get(item.hostid), slot = BbDevice.slots(item.kit).find(({id}) => id === part.id);
+				// A placa saiu: não há mais o que mostrar dela.
+				if (!data || !slot) { zoom(view.near); return; }
 				const {ports, uses, itemsOf, titleOf, note, old} = reader(item), focus = aside.contains(document.activeElement) && document.activeElement, scroll = aside.scrollTop;
 				const alerts = (ids) => {
 					const found = data.alerts.filter(({items}) => items.some(({itemid}) => ids.includes(itemid)));
@@ -3435,6 +3442,7 @@
 					el('div', {}, el('strong', {}, title), now && el('span', {class: 'bb-part-state', style: '--chip: ' + now.color}, now.label), el('span', {class: 'bb-muted'}, [text, item.name].filter(Boolean).join(' · '))),
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar os dados', 'aria-label': 'Fechar os dados', onclick: () => setPart(null)}, icon('stop')));
 				const block = (title, ...content) => el('section', {}, title && el('div', {class: 'bb-over-top'}, el('h5', {}, title)), ...content);
+				const table = (list) => el('dl', {class: 'bb-device-items'}, list.map((one) => el('div', {}, el('dt', {}, one.name), el('dd', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)))));
 				const portPart = () => {
 					const port = ports().get(slot.id);
 					if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
@@ -3453,18 +3461,20 @@
 					const power = (kind, role, value, usual) => { const chart = chartOf(kind); chart.show('light', {[role]: ids[kind]}, {[role]: value}, usual); return el('div', {class: 'bb-flow'}, chart.top, chart.body); };
 					const use = port.util !== undefined ? meter('Uso da porta', {value: port.util.toLocaleString('pt-BR') + ' %', share: port.util, level: port.util >= 80 ? 'high' : 'ok'}) : port.speed && meter('Velocidade', {value: port.speed});
 					const wire = this.wireRow(item.hostid, port, goPeer);
-					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)),
+					return [head(titleOf(slot, port), now, note(port)), alerts([...Object.values(ids), ...(port.reads || []).map(({itemid}) => itemid)]),
+						port.onu && block('ONUs', el('div', {class: 'bb-part-onus'}, onuCells(port.onu).map(([title, value]) => el('div', {}, el('strong', {}, value), el('span', {class: 'bb-muted'}, title))))),
 						(flow || use) && el('section', {class: 'bb-flow'}, el('div', {class: 'bb-over-top'}, el('h5', {}, 'Tráfego'), flow && ranges),
 							el('div', {class: 'bb-part-now'}, traffic && traffic.top, use && el('div', {class: 'bb-part-use'}, use, port.util !== undefined && port.speed && el('small', {class: 'bb-muted'}, 'de ' + port.speed))), traffic && traffic.body),
 						light && el('section', {}, el('div', {class: 'bb-over-top'}, el('h5', {}, 'Potência óptica'), !flow && ranges), el('div', {class: 'bb-part-pair'}, ids.rx && power('rx', 'in', port.rx, normal), ids.tx && power('tx', 'out', port.tx, null))),
+						port.reads?.length > 0 && block('Módulo óptico', table(ponReads(port))),
 						(wire || used.length > 0) && block('Ligação', wire, used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); })))),
 						shown.length > 0 && el('div', {class: 'bb-links'}, flow && el('a', {href: link([ids.in, ids.out]), target: '_blank'}, 'Tráfego no Zabbix'), light && el('a', {href: link([ids.rx, ids.tx]), target: '_blank'}, 'Potência no Zabbix'))];
 				};
 				const piecePart = () => {
-					const {items: own, shared} = itemsOf(slot), health = BbDevice.partHealth(slot, own), table = (list) => el('dl', {class: 'bb-device-items'}, list.map((one) => el('div', {}, el('dt', {}, one.name), el('dd', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)))));
-					return [head(titleOf(slot), health && {color: STATES[health].color, label: health === 'ok' ? 'Normal' : 'Com problema'}), alerts(own.map(({itemid}) => itemid)),
+					const {items: own, shared} = itemsOf(slot), health = BbDevice.partHealth(slot, own);
+					return [head(titleOf(slot), health && {color: STATES[health].color, label: health === 'ok' ? 'Normal' : 'Com problema'}, slot.about), alerts(own.map(({itemid}) => itemid)),
 						slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
-						own.length ? block('Leituras', table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
+						own.length ? block('Leituras', table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : slot.type === 'card' ? 'desta placa' : 'desta fonte'}.`),
 						shared.length > 0 && block('Sem número no nome do item', table(shared))];
 				};
 				aside.replaceChildren(...(BbDevice.isPort(slot.type) ? portPart() : piecePart()).filter(Boolean));
@@ -3657,7 +3667,7 @@
 			};
 			const modelOf = (hostid) => {
 				const data = facts.get(hostid);
-				return [data && BbDevice.guess(data.about), data?.model, this.devices[hostid]].find((name) => name in MODELS) || null;
+				return [data && BbDevice.guess(data), data?.model, this.devices[hostid]].find((name) => name in MODELS) || null;
 			};
 			const reader = ({hostid, model, unit}) => this.deviceReader(hostid, () => ({data: facts.get(hostid), model, unit}));
 			const paint = () => {
@@ -3677,8 +3687,11 @@
 					if (item.piece) continue;
 					const data = facts.get(item.hostid), color = STATES[stateNow(item.hostid).state].color;
 					if (!data || !item.model) { view.show(item.key, {states: new Map(), color}); continue; }
+					const kit = BbDevice.fit(item.model, data);
+					if (kit.sign !== item.kit.sign) view.units.get(item.key).refit(kit);
+					item.kit = kit;
 					const {states, traffic, itemsOf} = reader(item), supply = (slot) => data.supply?.[`${item.unit}:${slot.id}`] || BbDevice.supplyOf(itemsOf(slot).items);
-					view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(MODELS[item.model]).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
+					view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(item.kit).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
 				}
 				view.draw();
 				drawPart();
@@ -3705,7 +3718,7 @@
 				// Pilha: cada unidade é um equipamento no rack.
 				items = list.flatMap((host) => {
 					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
-					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
+					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, kit: BbDevice.fit(model, facts.get(host.hostid)), name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
 				}).concat(pieceItems(piecesNow()));
 				const pick = (key, e) => {
 					if (sorting && key !== 'door') { if (key) sorting.focus(items.find((item) => item.key === key).hostid); return; }
@@ -3733,7 +3746,7 @@
 						}
 						else if (still) hint.textContent = [still.piece.name, BbDevice.PIECES[still.piece.type].name].filter(Boolean).join(' · ');
 						else {
-							const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(MODELS[item.model]).find((one) => one.id === id), port = ports().get(id);
+							const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(item.kit).find((one) => one.id === id), port = ports().get(id);
 							hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
 						}
 						hint.style.left = Math.max(4, Math.min(e.clientX - area.left + 12, area.width - hint.offsetWidth - 4)) + 'px';
@@ -3782,7 +3795,7 @@
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => gear && gear.close());
 			if (gear) node.addEventListener('pointerdown', gear.outside);
 
-			const {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old} = this.deviceReader(hostid, () => ({data, model, unit}));
+			const {shape, ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old} = this.deviceReader(hostid, () => ({data, model, unit}));
 			const label = (port) => portName(port, port);
 			// Interfaces VLAN (Vlanif102, Vlan 10): não têm lugar no desenho, só na lista.
 			const vlans = () => data.ports.map((port) => ({id: 'vlan:' + port.port, port, n: label(port).match(/^(?:l3[-_ ]?)?vlan(?:-?if|-?interface)?[ ._-]*(\d+)/i)?.[1]}))
@@ -3802,7 +3815,7 @@
 			// Da lista para o desenho, já na face em que a peça está.
 			const find = () => {
 				tab = 'view';
-				side = BbDevice.slots(MODELS[model]).find(({id}) => id === chosen)?.side || 'front';
+				side = BbDevice.slots(shape()).find(({id}) => id === chosen)?.side || 'front';
 				faces.set(side);
 				draw();
 				view?.ready && view.face(side);
@@ -3822,7 +3835,9 @@
 					el('div', {class: 'bb-device-cells'},
 						[['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value).map(([title, value]) => cell(title, value)),
 						port.util !== undefined ? cell('Uso', use(port), port.speed && 'de ' + port.speed) : port.speed && cell('Velocidade', port.speed)),
-					brief(port.problems, Object.values(port.itemids)),
+					port.onu && el('div', {class: 'bb-device-cells'}, onuCells(port.onu).map(([title, value]) => cell('ONUs ' + title.toLowerCase(), value))),
+					brief(port.problems, [...Object.values(port.itemids), ...(port.reads || []).map(({itemid}) => itemid)]),
+					port.reads?.length > 0 && table(ponReads(port)),
 					this.wireRow(hostid, port, (host, peer) => this.openDevice(host.hostid, host.name, null, peer)),
 					used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
 					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
@@ -3846,14 +3861,14 @@
 			};
 			const partInfo = (slot) => {
 				const {items, shared} = itemsOf(slot), now = BbDevice.partHealth(slot, items);
-				return [head(titleOf(slot), now && (now === 'ok' ? 'Normal' : 'Com problema'), now && STATES[now].color),
+				return [head(titleOf(slot), now && (now === 'ok' ? 'Normal' : 'Com problema'), now && STATES[now].color, slot.about),
 					slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
 					supplyInfo(slot, items),
-					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
+					items.length ? table(items) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : slot.type === 'card' ? 'desta placa' : 'desta fonte'}.`),
 					shared.length > 0 && [el('h5', {}, 'Sem número no nome do item'), table(shared)]];
 			};
 			const isUp = (port) => ['ok', 'high'].includes(port.state);
-			const listed = () => { const found = ports(); return BbDevice.slots(MODELS[model]).filter(({id}) => found.has(id)).map(({id}) => [id, found.get(id)]); };
+			const listed = () => { const found = ports(); return BbDevice.slots(shape()).filter(({id}) => found.has(id)).map(({id}) => [id, found.get(id)]); };
 
 			/* Alertas: os abertos com tudo o que o Zabbix sabe deles, e os resolvidos há pouco. */
 			const alertKey = (one) => one.eventid || 't' + one.triggerid;
@@ -3865,7 +3880,7 @@
 				if (found) return {id: found[0], name: label(found[1]), note: note(found[1])};
 				const port = data.ports.find(has);
 				if (port) return {name: label(port), note: note(port)};
-				const slot = model && BbDevice.slots(MODELS[model]).find((one) => !isPort(one.type) && itemsOf(one).items.some(({itemid}) => ids.has(itemid)));
+				const slot = model && BbDevice.slots(shape()).find((one) => !isPort(one.type) && itemsOf(one).items.some(({itemid}) => ids.has(itemid)));
 				return slot ? {id: slot.id, name: titleOf(slot)} : {name: 'Equipamento'};
 			};
 			const goAlerts = (one) => {
@@ -3931,11 +3946,11 @@
 			const partTable = () => {
 				const groups = new Map(), twin = new Map(Object.keys(PARTS).flatMap((kind) => [...BbDevice.twins(data.parts, kind, count(kind))]));
 				for (const part of data.parts.filter(({kind}) => kind !== 'health')) {
-					const [, own, reading] = part.name.match(/^(.+?):\s+(.+)$/) || [null, part.name, ''], name = twin.has(part) ? `${PARTS[part.kind]} ${twin.get(part)}` : own;
+					const [, own, reading] = part.name.match(/^(.+?):\s+(.+)$/) || [null, part.name, ''], card = part.slot !== undefined && BbDevice.slots(shape()).find(({at}) => at === part.slot), name = card ? card.title : twin.has(part) ? `${PARTS[part.kind]} ${twin.get(part)}` : own;
 					groups.set(name, [...groups.get(name) || [], {...part, reading}]);
 				}
 				return grid(['Peça', 'Situação', 'Leituras'], [...groups].filter(([, items]) => items.some(({value, problems}) => value !== null || problems.length)).map(([name, items]) => {
-					const now = BbDevice.partHealth(BbDevice.slots(MODELS[model]).find((slot) => !isPort(slot.type) && itemsOf(slot).items.some(({itemid}) => itemid === items[0].itemid)), items);
+					const now = BbDevice.partHealth(BbDevice.slots(shape()).find((slot) => !isPort(slot.type) && itemsOf(slot).items.some(({itemid}) => itemid === items[0].itemid)), items);
 					return el('tr', {}, el('td', {}, name), el('td', {}, now ? mark(now, now === 'ok' ? 'Normal' : 'Com problema') : el('span', {class: 'bb-muted'}, '–')),
 						el('td', {}, el('div', {class: 'bb-device-reads'}, items.filter(({value}) => value !== null).map((item) => el('span', {}, item.reading && el('span', {class: 'bb-muted'}, item.reading + ' '), item.value + old(item.age))))));
 				}), 'Este host não tem itens de fonte nem de ventilador no Zabbix.');
@@ -3943,10 +3958,10 @@
 			const sumUp = () => {
 				const found = listed(), up = found.filter(([, port]) => isUp(port)), list = data.alerts;
 				const pieces = (kind, title) => {
-					const all = BbDevice.slots(MODELS[model]).filter(({type}) => type === kind).map((slot) => BbDevice.partHealth(slot, itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
+					const all = BbDevice.slots(shape()).filter(({type}) => type === kind).map((slot) => BbDevice.partHealth(slot, itemsOf(slot).items)).filter(Boolean), bad = all.filter((one) => one !== 'ok').length;
 					return [title, all.length ? `${all.length - bad} de ${all.length}` : 'Sem dado', all.length ? bad ? 'down' : 'ok' : null, 'parts'];
 				};
-				const has = (kind) => MODELS[model].parts.some(({type}) => type === kind);
+				const has = (kind) => BbDevice.slots(shape()).some(({type}) => type === kind);
 				const parts = [has('power') && pieces('power', 'Fontes normais'), has('fan') && pieces('fan', 'Ventiladores normais')].filter(Boolean);
 				const vitals = BbDevice.vitals(data.parts).map((one) => ({...one, to: 'health', key: one.level}));
 				// CPU, memória e temperatura vêm primeiro. Fonte e ventilador só sobem até aqui com problema, ou quando faltam esses dados.
@@ -3960,7 +3975,7 @@
 			};
 			const summary = () => {
 				const found = listed(), up = found.filter(([, port]) => isUp(port)), sensors = data.parts.filter(({kind}) => kind === 'health'), nets = vlans();
-				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, ...nets.length && {vlans: `VLANs (${nets.length})`}, parts: 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, alerts: `Alertas (${data.alerts.length})`};
+				const options = {view: 'Equipamento', up: `No ar (${up.length})`, all: `Todas as portas (${found.length})`, ...nets.length && {vlans: `VLANs (${nets.length})`}, parts: shape().plug ? 'Placas, fontes e ventilação' : 'Fontes e ventiladores', ...sensors.length && {health: `Sensores (${sensors.length})`}, alerts: `Alertas (${data.alerts.length})`};
 				if (!options[tab]) tab = 'view';
 				const focus = tabs.contains(document.activeElement);
 				tabs.replaceChildren(BbUi.choices({kind: 'line', label: 'Informações', value: tab, options, onchange: (value) => { tab = value; pick(null); }}));
@@ -3969,7 +3984,7 @@
 					['up', 'all'].includes(tab) && !found.length ? el('p', {class: 'bb-muted'}, 'Nenhuma porta deste modelo nos itens do Zabbix.')
 						: tab === 'up' ? portTable(up) : tab === 'all' ? portTable(found) : tab === 'vlans' ? vlanTable(nets) : tab === 'parts' ? partTable() : tab === 'health' ? table(sensors)
 						: [alertTable(), resolvedTable()],
-					['up', 'all', 'parts'].includes(tab) && MODELS[model].note && el('p', {class: 'bb-muted'}, MODELS[model].note)
+					['up', 'all', 'parts'].includes(tab) && shape().note && el('p', {class: 'bb-muted'}, shape().note)
 				];
 			};
 			const modelForm = () => [
@@ -3994,7 +4009,7 @@
 				}
 				const all = units();
 				if (!all.includes(unit)) unit = all[0] ?? 0;
-				const slot = chosen && BbDevice.slots(MODELS[model]).find(({id}) => id === chosen), vlan = chosen && vlans().find(({id}) => id === chosen);
+				const slot = chosen && BbDevice.slots(shape()).find(({id}) => id === chosen), vlan = chosen && vlans().find(({id}) => id === chosen);
 				// As abas ficam também com uma peça aberta: assim a janela não muda de altura.
 				const page = summary();
 				// A primeira aba é só o desenho; a peça clicada abre uma faixa embaixo dele. Nas outras, a lista usa a janela toda.
@@ -4009,8 +4024,9 @@
 				select.addEventListener('change', () => setModel(select.value, true));
 				if (!this.root.querySelector('.bb-menu-pop')) extra.replaceChildren(...[edit && !known ? BbUi.menu(select, {label: 'Modelo do equipamento'}) : el('span', {class: 'bb-muted'}, MODELS[model].label),
 					all.length > 1 && BbUi.choices({kind: 'segments', label: 'Equipamento da pilha', value: String(unit), options: Object.fromEntries(all.map((one) => [one, 'Unidade ' + one])), onchange: (value) => { unit = +value; pick(null); }}), time].filter(Boolean));
-				if (!view?.ready) return;
-				view.supply(new Set(BbDevice.slots(MODELS[model]).filter((one) => one.type === 'power' && (picked(one) || BbDevice.supplyOf(itemsOf(one).items)) === 'dc').map(({id}) => id)));
+				if (!view?.ready || view.name !== model) return;
+				if (view.model.sign !== shape().sign) view.refit(shape());
+				view.supply(new Set(BbDevice.slots(shape()).filter((one) => one.type === 'power' && (picked(one) || BbDevice.supplyOf(itemsOf(one).items)) === 'dc').map(({id}) => id)));
 				view.paint(states(), chosen, traffic());
 			};
 			const pick = (id) => {
@@ -4026,8 +4042,10 @@
 				if (!model) return;
 				state.hidden = legend.hidden = false;
 				state.textContent = 'Carregando o 3D…';
-				const mine = view = new BbDevice.View(box, MODELS[model], model, this.config.device, {pick, blink: () => this.anim.enabled, hover: (id, e) => {
-					const slot = id && BbDevice.slots(MODELS[model]).find((one) => one.id === id), port = slot && data ? ports().get(id) : null;
+				// As placas vêm do Zabbix: sem os dados ainda não há o que montar.
+				if (MODELS[model].plug && !data) { view = null; return; }
+				const mine = view = new BbDevice.View(box, shape(), model, this.config.device, {pick, blink: () => this.anim.enabled, hover: (id, e) => {
+					const slot = id && BbDevice.slots(shape()).find((one) => one.id === id), port = slot && data ? ports().get(id) : null;
 					hint.hidden = !slot;
 					if (!slot) return;
 					const area = stage.getBoundingClientRect();
@@ -4062,7 +4080,7 @@
 			// Veio do outro lado da ligação: já abre com a porta escolhida.
 			const reach = () => {
 				if (!goal || !model) return false;
-				const slots = BbDevice.slots(MODELS[model]), before = unit;
+				const slots = BbDevice.slots(shape()), before = unit;
 				for (const one of units()) {
 					unit = one;
 					const [id] = [...ports()].find(([, port]) => samePort(port, goal)) || [];
@@ -4089,9 +4107,10 @@
 					data = fresh;
 					// O que o Zabbix informa vale mais do que uma escolha antiga.
 					if (first) {
-						known = BbDevice.guess(data.about);
+						known = BbDevice.guess(data);
 						const found = known || (data.model in MODELS ? data.model : null);
 						if (found && found !== model) { setModel(found, found !== data.model); reach() && draw(); return; }
+						if (model && !view) show();
 					}
 					reach();
 					draw();

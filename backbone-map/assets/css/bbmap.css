@@ -733,6 +733,8 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-part-use { flex: 0 0 auto; width: 170px; padding-top: 2px; }
 .bb-part-use .bb-over-meter b { font-size: 18px; line-height: 24px; }
 .bb-part-use small { display: block; margin-top: 6px; }
+.bb-part-onus { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+.bb-part-onus strong { display: block; font-size: 30px; line-height: 38px; font-weight: 300; }
 .bb-part-pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 26px 48px; }
 #bbmap .bb-part-pair .bb-flow-tiles { margin-bottom: 10px; }
 #bbmap .bb-part-pair .bb-flow-tiles b { font-size: 30px; line-height: 38px; }

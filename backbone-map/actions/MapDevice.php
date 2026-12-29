@@ -15,6 +15,8 @@ class MapDevice extends Base {
 	private const STALE_STATUS = 86400;
 	private const HIGH_UTILIZATION = 80;
 	private const MAX_PARTS = 200;
+	private const CARD_GONE = 180;
+	private const MODULE_GONE = 900;
 	private const MAX_ALERTS = 100;
 	private const HISTORY_DAYS = 7;
 	private const MAX_EVENTS = 500;
@@ -61,8 +63,21 @@ class MapDevice extends Base {
 		$parts = [];
 		$texts = [];
 		$optical = [];
+		$cards = [];
+		$pons = [];
 
 		foreach ($items as $itemid => $item) {
+			// OLT Huawei: o que é de uma placa ou de uma PON, separado pelo slot e pela porta.
+			if (preg_match('/^huawei\.board\.(status|mode|cpu|mem\.pused|flash\.pused|temp|power|power\.input)\[0\.(\d+)\]$/', $item['key_'], $match)) {
+				$cards[(int) $match[2]][$match[1]] = $itemid;
+				continue;
+			}
+			if (preg_match('/^huawei\.pon\.(onu\.\w+|laser|sfp\.(?:temp|class|bias|voltage))\[/', $item['key_'], $match)
+					&& preg_match('~\b(\d+/\d+/\d+)\b~', $item['name'], $place)) {
+				$pons['PON '.$place[1]][$match[1]] = $itemid;
+				continue;
+			}
+
 			$numeric = in_array($item['value_type'], [ITEM_VALUE_TYPE_FLOAT, ITEM_VALUE_TYPE_UINT64]);
 			$role = $numeric ? MapPorts::role($item) : null;
 			$port = $role !== null ? MapPorts::portName($item) : null;
@@ -110,6 +125,9 @@ class MapDevice extends Base {
 		$triggers = $this->loadTriggers($hostid);
 		$problems = self::problemsByItem($triggers);
 		$used = $parts + $texts + array_intersect_key($problems, $items);
+		foreach (array_merge($cards, array_values($pons)) as $itemids) {
+			$used += array_fill_keys($itemids, true);
+		}
 		foreach ($ports as $port) {
 			$used += array_fill_keys($port['items'], true);
 		}
@@ -119,22 +137,36 @@ class MapDevice extends Base {
 			: [];
 		$values = array_filter($values, static fn(array $value): bool => $value['lastclock'] > 0);
 
+		$clocks = array_column(array_intersect_key($values, $optical), 'lastclock');
+		$seen = $clocks ? max($clocks) - self::MODULE_GONE : 0;
 		$result = [];
 		foreach ($ports as $name => $port) {
-			$result[] = ['port' => (string) $name, 'label' => $port['label'], 'physical' => MapPorts::physical($port['label'])] + self::portState($port['items'], $items, $values, $problems);
+			$state = ['port' => (string) $name, 'label' => $port['label'], 'physical' => MapPorts::physical($port['label'])] + self::portState($port['items'], $items, $values, $problems);
+
+			// Módulo óptico no lugar: a potência dele continua sendo lida junto com a dos outros.
+			$state['module'] = (bool) array_filter(array_intersect_key($port['items'], ['rx' => 1, 'tx' => 1]),
+				static fn($itemid): bool => ($values[$itemid]['lastclock'] ?? 0) > $seen
+			);
+
+			if (isset($pons[$name])) {
+				$state = self::ponState($pons[$name], $items, $values, $problems) + $state;
+				$state['problems'] = array_values(array_column(array_merge($state['problems'], $state['more']), null, 'name'));
+				unset($state['more']);
+			}
+
+			$result[] = $state;
 		}
+
+		$boards = self::boards($cards, $items, $values);
 
 		$list = [];
 		foreach ($parts as $itemid => $kind) {
-			$value = $values[$itemid] ?? null;
-			$list[] = [
-				'itemid' => (string) $itemid,
-				'kind' => $kind,
-				'name' => $items[$itemid]['name'],
-				'value' => $value ? self::text($items[$itemid], $value['lastvalue']) : null,
-				'age' => $value ? time() - $value['lastclock'] : null,
-				'problems' => array_values($problems[$itemid] ?? [])
-			];
+			$list[] = self::reading($itemid, $items, $values, $problems) + ['kind' => $kind];
+		}
+		foreach (array_intersect_key($cards, $boards) as $slot => $itemids) {
+			foreach ($itemids as $itemid) {
+				$list[] = self::reading($itemid, $items, $values, $problems) + ['kind' => 'card', 'slot' => $slot];
+			}
 		}
 		usort($list, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 
@@ -153,14 +185,95 @@ class MapDevice extends Base {
 			'about' => implode("\n", $about),
 			'ports' => $result,
 			'parts' => $list,
+			'boards' => array_values($boards),
 			'alerts' => $this->loadAlerts($triggers, $items, $values),
 			'time' => date('H:i:s')
 		] + ($this->getInput('history', 0) ? ['history' => $this->loadHistory($hostid)] : []));
 	}
 
+	/**
+	 * Placas que estão na OLT agora. O Zabbix guarda por dias os itens de uma placa retirada: ela é a que parou de ser lida
+	 * enquanto as outras continuam. Com a OLT toda sem resposta nenhuma sai.
+	 */
+	private static function boards(array $cards, array $items, array $values): array {
+		$clocks = [];
+
+		foreach ($cards as $slot => $itemids) {
+			if (isset($itemids['status'], $values[$itemids['status']])) {
+				$clocks[$slot] = (int) $values[$itemids['status']]['lastclock'];
+			}
+		}
+
+		$result = [];
+
+		foreach ($clocks as $slot => $clock) {
+			$itemids = $cards[$slot];
+			$status = (int) $values[$itemids['status']]['lastvalue'];
+
+			// 1: vazio.
+			if ($status === 1 || max($clocks) - $clock > self::CARD_GONE) {
+				continue;
+			}
+
+			$result[$slot] = [
+				'slot' => $slot,
+				'type' => preg_match('/\(([^\s)]+)/', $items[$itemids['status']]['name'], $match) ? $match[1] : '',
+				// 5, 6, 10 e 14: descoberta, configuração, carga de software e economia de energia. Não é defeito.
+				'state' => $status === 2 ? 'ok' : (in_array($status, [5, 6, 10, 14], true) ? 'wait' : 'down'),
+				'active' => isset($itemids['mode'], $values[$itemids['mode']]) ? (int) $values[$itemids['mode']]['lastvalue'] === 1 : null
+			];
+		}
+
+		ksort($result);
+
+		return $result;
+	}
+
+	/** ONUs e módulo óptico de uma PON. */
+	private static function ponState(array $itemids, array $items, array $values, array $problems): array {
+		$result = ['onu' => [], 'reads' => [], 'more' => []];
+
+		foreach ($itemids as $name => $itemid) {
+			$result['more'] = array_merge($result['more'], array_values($problems[$itemid] ?? []));
+
+			if (!isset($values[$itemid])) {
+				continue;
+			}
+			if (str_starts_with($name, 'onu.')) {
+				$result['onu'][substr($name, 4)] = (int) $values[$itemid]['lastvalue'];
+			}
+			else {
+				$result['reads'][] = self::reading($itemid, $items, $values, []);
+			}
+		}
+
+		return ['onu' => $result['onu'] ?: null] + $result;
+	}
+
+	private static function reading($itemid, array $items, array $values, array $problems): array {
+		$value = $values[$itemid] ?? null;
+
+		return [
+			'itemid' => (string) $itemid,
+			'name' => $items[$itemid]['name'],
+			'value' => $value ? self::text($items[$itemid], $value['lastvalue']) : null,
+			'age' => $value ? time() - $value['lastclock'] : null,
+			'problems' => array_values($problems[$itemid] ?? [])
+		];
+	}
+
 	/** Fonte, ventilador ou dado geral de saúde. */
 	private static function partKind(array $item): ?string {
 		$text = mb_strtolower($item['key_'].' '.$item['name']);
+
+		// O chassi e as entradas de energia dele não são uma fonte.
+		if (preg_match('/^huawei\.(frame\.(status|power)|supply\.state|onu\.\w+$)/', $item['key_'])) {
+			return 'health';
+		}
+		// Leituras em bruto, e o que já aparece na placa ou na porta.
+		if (preg_match('/^huawei\.(board|uplink)\.|^huawei\..+\.walk$/', $item['key_'])) {
+			return null;
+		}
 
 		if (preg_match('/(optical|óptic|transceiver|rx ?power|tx ?power|interface|net\.if)/u', $text)) {
 			return null;
@@ -172,7 +285,7 @@ class MapDevice extends Base {
 			return 'power';
 		}
 
-		return preg_match('/(temperat|\bcpu\b|memory util|memória|uptime|tempo ligado)/u', $text) ? 'health' : null;
+		return preg_match('/(temperat|\bcpu\b|memory util|mem[oó]ria|uptime|tempo ligado)/u', $text) ? 'health' : null;
 	}
 
 	/** Triggers em alerta, da mais grave para a menos grave. */

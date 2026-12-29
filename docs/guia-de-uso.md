@@ -86,6 +86,7 @@ Clique em um local do mapa para abrir o rack, ou no nome do host no painel da ro
   - **+ Peça sem monitoramento**, dentro de **Organizar**, põe no rack DIO, patch panel, organizador de cabos, bandeja, régua de tomadas, nobreak ou tampa cega, com altura de 1 a 10 U. São só desenho: não têm alertas nem portas. O nome é opcional e, quando existe, aparece ao lado do rack.
   - O U 1 é o de baixo. Equipamento sem U informado fica em posição automática, de cima para baixo. O U também pode ser informado em **Editar local**.
   - Equipamento sem desenho 3D aparece como uma caixa cinza.
+- Na OLT Huawei MA5800-X7 o desenho se monta sozinho com as placas que o Zabbix lê. Ao colocar uma placa, ela aparece no slot assim que o Zabbix a descobrir; ao retirar, o slot volta a ter a tampa em alguns minutos. Clique numa placa para ver CPU, memória e temperatura, ou numa PON para ver as ONUs e o módulo óptico.
 - Arraste para girar e use **Frente** e **Traseira** para trocar a face.
 - Clique em uma porta, fonte ou ventilador para ver os dados.
 - As abas trazem as portas, VLANs, fontes, ventiladores, sensores e alertas.

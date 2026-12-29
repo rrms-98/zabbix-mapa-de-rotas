@@ -136,6 +136,11 @@ class MapPorts extends Base {
 			}
 		}
 
+		// OLT Huawei: a PON não é uma interface comum. As contagens de ONU da mesma PON não são da porta.
+		if (preg_match('/^huawei\.pon\.(oper|[rt]x\.bps|sfp\.tx)\[/', $item['key_']) && preg_match('~\bPON (\d+/\d+/\d+)~', $item['name'], $match)) {
+			return 'PON '.$match[1];
+		}
+
 		// Sem a etiqueta "interface": usa o índice da chave, ex. net.if.in[ifHCInOctets.48] ou net.if.in["eth0"].
 		if (preg_match('/^[^\[]*(?:\bif\b|eth|port|interface)[^\[]*\[(.+)\]$/i', $item['key_'], $match)) {
 			$param = trim(explode(',', $match[1])[0], '" ');
@@ -158,6 +163,11 @@ class MapPorts extends Base {
 	public static function role(array $item): ?string {
 		$key = strtolower($item['key_']);
 		$text = $key.' '.mb_strtolower($item['name']);
+
+		// Na PON, o que a OLT transmite é o download dos clientes.
+		if (preg_match('/^huawei\.pon\.([rt])x\.bps\[/', $key, $match)) {
+			return $match[1] === 't' ? 'in' : 'out';
+		}
 
 		if (strcasecmp(ltrim($item['units'], '!'), 'dBm') == 0) {
 			if (preg_match('/(limit|limiar|thresh|alarm|warn|min|max|[._](low|high)\b)/', $key)) {

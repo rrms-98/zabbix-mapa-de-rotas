@@ -82,10 +82,26 @@ Todos podem ser trocados em cada rota. O módulo só aponta diferença a partir 
 | Fabricante | Modelos |
 |---|---|
 | Huawei | S6730-H24X6C, S6730-H48X6C, S6730-H24X4Y4C, S6730-S24X6Q, S6720-50L-HI-48S, S6720-54C-EI-48S-DC |
+| Huawei (OLT) | SmartAX MA5800-X7 |
 | Datacom | DM4370, DM4050 24GX+6XS |
 | HPE | Instant On 1930 48G |
 
 O modelo é reconhecido pelo inventário e pelos itens do host, ou escolhido à mão. O que aparece depende do que o template coleta: sem item de fonte ou ventilador, a peça fica sem estado.
+
+### OLT Huawei MA5800-X7
+
+O chassi é fixo e as placas entram conforme os itens do host. O módulo reconhece estas chaves, com o índice `quadro.slot` nas placas:
+
+| Chave | Uso |
+|---|---|
+| `huawei.board.status[0.1]` | Placa no slot 1. O nome do item traz o tipo entre parênteses: `Placa 0/1 (H901GPHF 0123): status`. O valor 2 é normal e 1 é vazio |
+| `huawei.board.mode[...]` | Controladora ativa (1) ou reserva (2) |
+| `huawei.board.cpu`, `mem.pused`, `flash.pused`, `temp`, `power`, `power.input` | Leituras de cada placa e fonte |
+| `huawei.pon.oper[...]`, `huawei.pon.tx.bps[...]`, `huawei.pon.rx.bps[...]` | Estado e tráfego da PON. O nome começa com `PON 0/1/0` |
+| `huawei.pon.onu.online`, `total`, `los`, `power` | ONUs da PON |
+| `huawei.pon.sfp.tx`, `temp`, `class` | Módulo óptico da PON |
+
+A placa sai do desenho quando o estado dela fica mais de 3 minutos sem leitura enquanto o das outras continua chegando. Se a OLT inteira parar de responder, o desenho mantém as últimas placas.
 
 ## Permissões
 
