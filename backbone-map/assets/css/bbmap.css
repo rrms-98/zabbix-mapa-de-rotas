@@ -299,7 +299,17 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-detail .bb-card { margin: 10px 0 0; padding: 10px 12px; border-radius: 2px; }
 #bbmap .bb-detail :is(.bb-flow-tiles > div, .bb-segments, .bb-segments .bb-choice-item, .bb-menu-open, .bb-chip) { border-radius: 2px; }
 .bb-detail .bb-card + .bb-traffic { margin-top: 12px; }
-.bb-link, .bb-route-alerts { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bb-line); }
+.bb-link, .bb-route-alerts, .bb-uptime { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bb-line); }
+.bb-uptime-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
+.bb-uptime-periods > div + div { padding-left: 12px; border-left: 1px solid var(--bb-line); }
+.bb-uptime-periods b { display: block; font-size: 16px; line-height: 24px; font-variant-numeric: tabular-nums; }
+.bb-uptime-periods small { display: block; font-size: 11px; line-height: 15px; }
+.bb-uptime-note { margin-top: 8px; font-size: 11px; line-height: 15px; }
+.bb-uptime details { margin-top: 8px; }
+.bb-uptime summary { cursor: pointer; color: var(--bb-link); }
+.bb-uptime summary:focus-visible { outline: 2px solid var(--bb-link); outline-offset: 2px; }
+.bb-uptime ol { max-height: 180px; margin: 4px 0 0; overflow: auto; list-style: none; }
+.bb-uptime li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--bb-line); font-variant-numeric: tabular-nums; }
 .bb-link-rail { display: flex; align-items: center; gap: 0; color: var(--bb-muted); font-size: 11px; line-height: 14px; }
 .bb-link-rail i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
 .bb-link-rail span { flex: 1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }

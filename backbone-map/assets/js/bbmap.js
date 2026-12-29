@@ -125,6 +125,15 @@
 		return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${Math.round(seconds)} s`;
 	};
 	const moment = (time) => new Date(time * 1000).toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit'});
+	/* Disponibilidade nos últimos "days" dias, pela resposta de bbmap.outages. Sem dado no período, up é null. */
+	const uptime = ({now, since, outages}, days) => {
+		const wanted = now - days * 86400, from = Math.max(wanted, since ?? now), time = now - from;
+		const list = outages.filter(([, end]) => (end ?? now) > from);
+		const down = list.reduce((sum, [start, end]) => sum + Math.max(0, (end ?? now) - Math.max(start, from)), 0);
+		return {days, down, count: list.length, up: time > 0 ? 100 * (1 - Math.min(1, down / time)) : null, partial: since !== null && since - wanted > 7200};
+	};
+	// Só escreve 100% quando não houve nenhuma queda.
+	const percent = (up) => up === null ? '–' : (up === 100 ? '100' : Math.min(99.99, Math.floor(up * 100) / 100).toLocaleString('pt-BR', {minimumFractionDigits: 2})) + '%';
 	const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
 	// Aceita "23,4" e "23.4". Vazio ou texto vira null.
 	const decimal = (text) => /^\s*-?\d+([.,]\d+)?\s*$/.test(text) ? parseFloat(text.replace(',', '.')) : null;
@@ -287,6 +296,7 @@
 	};
 
 	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
+	const UPTIME_AGE = 300000; // de quanto em quanto tempo o painel relê a disponibilidade da rota
 	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
 
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
@@ -648,6 +658,7 @@
 				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
 				this.groups = (data.groups || []).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
 				this.sharedPaths = new Map();
+				this.uptimes = new Map(); // as portas vinculadas podem ter mudado
 				this.drawAll();
 				this.renderTree();
 				if (fit) this.fit([...this.shapes.keys()]);
@@ -2254,6 +2265,7 @@
 			if (object.info?.fault) content.push(this.faultCard(object));
 			const flows = ends.filter(({now}) => ['in', 'out', 'rx', 'tx'].some((role) => now?.itemids?.[role]));
 			if (flows.length) content.push(this.trafficBlock(id, flows));
+			if (object.type === LINE && ends.length) content.push(this.uptimeBlock(id));
 			// O mesmo alerta pode vir das duas pontas: aparece uma vez só, do mais grave para o menos grave.
 			const alerts = [...new Map(ends.flatMap(({now}) => now?.problems || []).map((one) => [one.name, one])).values()].sort((a, b) => b.severity - a.severity);
 			if (alerts.length) content.push(el('div', {class: 'bb-route-alerts'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(alerts.length))), this.alertLines(alerts)));
@@ -2906,6 +2918,40 @@
 			], cancel, '');
 			this.panel.classList.add('bb-edit', 'bb-edit-route');
 			if (!group.groupid) name.focus();
+		}
+
+		/* Disponibilidade da rota em 7, 30 e 90 dias, com a mesma conta do relatório de quedas. O painel é refeito a cada
+		   atualização: a leitura fica guardada e só se repete depois de um tempo ou quando a rota cai ou volta. */
+		uptimeBlock(id) {
+			this.uptimes ??= new Map();
+			const box = el('div', {class: 'bb-uptime'}), down = this.stateOf(id) === 'down';
+			let saved = this.uptimes.get(id);
+			if (!saved || saved.down !== down || Date.now() - saved.time > UPTIME_AGE) {
+				saved = {down, time: Date.now(), data: saved?.data, open: saved?.open};
+				this.uptimes.set(id, saved);
+				saved.wait = this.request('bbmap.outages', {objectid: id, days: 90}).then((data) => { saved.data = data; saved.failed = false; }, () => { saved.failed = true; }).finally(() => { saved.wait = null; });
+			}
+			this.drawUptime(box, saved);
+			saved.wait?.then(() => this.drawUptime(box, saved));
+			return box;
+		}
+
+		drawUptime(box, saved) {
+			const {data, failed} = saved, title = el('div', {class: 'bb-tip-title'}, 'Disponibilidade');
+			if (!data || data.since === null) {
+				box.replaceChildren(title, el('div', {class: 'bb-muted'}, data ? 'Sem histórico do estado do link.' : failed ? 'Não foi possível ler agora.' : 'Lendo…'));
+				return;
+			}
+			const periods = [7, 30, 90].map((days) => uptime(data, days)), partial = periods.filter((one) => one.partial).map(({days}) => days);
+			const list = [...data.outages].reverse();
+			box.replaceChildren(title,
+				el('div', {class: 'bb-uptime-periods'}, periods.map(({days, up, count, down}) => el('div', {}, el('span', {class: 'bb-muted'}, `${days} dias`), el('b', {}, percent(up)),
+					el('small', {class: 'bb-muted'}, count ? plural(count, 'queda', 'quedas') : 'Sem quedas'), count > 0 && el('small', {class: 'bb-muted'}, span(down) + ' fora')))),
+				partial.length ? el('div', {class: 'bb-muted bb-uptime-note'}, `Só há dados desde ${moment(data.since)}: ${partial.join(', ').replace(/, (\d+)$/, ' e $1')} dias contam a partir daí.`) : '',
+				data.missing > 0 ? el('div', {class: 'bb-muted bb-uptime-note'}, `${plural(data.missing, 'porta', 'portas')} sem estado do link, fora da conta.`) : '',
+				list.length ? el('details', {open: !!saved.open, ontoggle: (e) => { saved.open = e.target.open; }}, el('summary', {}, 'Ver quedas'),
+					el('ol', {}, list.slice(0, 20).map(([start, end]) => el('li', {}, el('span', {}, moment(start)), el('b', {class: end ? '' : 'bb-tip-out'}, end ? span(end - start) : `há ${span(data.now - start)}, ainda fora`)))),
+					list.length > 20 && el('div', {class: 'bb-muted'}, 'Mostrando as 20 últimas. O relatório de quedas traz mais.')) : '');
 		}
 
 		/* Tráfego da rota: uma porta por vez, com escolha quando há mais de uma. */
@@ -4098,8 +4144,7 @@
 					const partial = data.since && data.since - (data.now - days * 86400) > 7200;
 					const facts = up === null ? [tag(line), 'Sem histórico do estado do link'] : [tag(line), plural(data.outages.length, 'queda', 'quedas'), data.down > 0 && span(data.down) + ' fora',
 						partial && 'só há dados desde ' + moment(data.since), data.missing > 0 && `${plural(data.missing, 'porta', 'portas')} sem estado do link`];
-					const text = up === null ? '–' : (up === 100 ? '100' : Math.min(99.99, Math.floor(up * 100) / 100).toLocaleString('pt-BR', {minimumFractionDigits: 2})) + '%';
-					const head = [el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, text)), el('div', {class: 'bb-muted'}, facts.filter(Boolean).join(' · '))];
+					const head = [el('div', {class: 'bb-report-name'}, el('b', {}, line.name), el('strong', {}, percent(up))), el('div', {class: 'bb-muted'}, facts.filter(Boolean).join(' · '))];
 					return data.outages.length ? el('details', {}, el('summary', {}, ...head), el('ol', {}, [...data.outages].reverse().slice(0, 50).map(([start, end]) =>
 						el('li', {}, el('span', {}, moment(start)), el('b', {}, end ? span(end - start) : 'ainda fora')))),
 						data.outages.length > 50 && el('p', {class: 'bb-muted'}, 'Mostrando as 50 últimas. A planilha traz todas.')) : el('div', {class: 'bb-report-row'}, ...head);
