@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.87** — Peças sem monitoramento no rack: DIO, patch panel, organizador de cabos, bandeja, régua de tomadas, nobreak e tampa cega.
 - **1.86** — Os pontos do mapa viram locais: POP, datacenter ou outro, com marca própria. Clicar num local abre o rack, mesmo com um equipamento só.
 - **1.85** — No rack, clicar numa porta mostra os dados dela ao lado: uso, tráfego, potência óptica, alertas e rotas. Vale também para fonte e ventilador.
 - **1.84** — Botão **Organizar** no rack: arraste o equipamento para o U certo, ou escreva o número, tire e coloque de volta. O U aparece ao lado do nome.

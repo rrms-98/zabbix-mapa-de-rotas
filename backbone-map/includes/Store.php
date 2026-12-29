@@ -166,6 +166,26 @@ class Store {
 			$result['rack'] = $rack ?: null;
 		}
 
+		// Peças sem monitoramento do rack: DIO, patch panel, bandeja...
+		if (array_key_exists('pieces', $info)) {
+			$pieces = $info['pieces'] ?? [];
+
+			if (!is_array($pieces) || count($pieces) > 60) {
+				throw new Exception('Peças do rack inválidas.');
+			}
+			$result['pieces'] = array_map(static function($piece): array {
+				if (!is_array($piece) || !is_string($piece['id'] ?? null) || !preg_match('/^[a-z0-9]{1,16}$/D', $piece['id'])
+						|| !in_array($piece['type'] ?? null, ['dio', 'patch', 'cable', 'shelf', 'pdu', 'ups', 'blank'], true)
+						|| !is_int($piece['size'] ?? null) || $piece['size'] < 1 || $piece['size'] > 10
+						|| !is_int($piece['u'] ?? null) || $piece['u'] < 1 || $piece['u'] > 60) {
+					throw new Exception('Peças do rack inválidas.');
+				}
+
+				return ['id' => $piece['id'], 'type' => $piece['type'], 'size' => $piece['size'], 'u' => $piece['u'],
+					'name' => self::text($piece['name'] ?? '', 60)];
+			}, array_values($pieces)) ?: null;
+		}
+
 		// Tipo do local.
 		if (array_key_exists('place', $info)) {
 			if ($info['place'] !== null && !in_array($info['place'], ['pop', 'dc', 'other'], true)) {

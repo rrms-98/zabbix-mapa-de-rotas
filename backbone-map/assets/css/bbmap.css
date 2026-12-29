@@ -701,6 +701,9 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-rack-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bb-rack-row small { display: block; }
 .bb-rack-row label { display: flex; align-items: center; gap: 6px; }
+.bb-rack-adder { display: flex; flex-direction: column; gap: 10px; }
+.bb-rack-adder .bb-field, .bb-rack-adder .bb-pair { margin: 0; }
+#bbmap .bb-rack-adder > button { align-self: flex-start; }
 #bbmap .bb-rack-row input { width: 44px; }
 @media (max-width: 800px) { .bb-rack-main { flex-direction: column; } .bb-rack-sorter { width: auto; max-height: 50%; border-left: 0; border-top: 1px solid var(--bb-line); } }
 .bb-rack-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

@@ -1430,8 +1430,61 @@
 		return spots;
 	};
 
+	/* Peças sem monitoramento, para o desenho ficar igual ao rack real. "size" é a altura de costume, em U. */
+	const PIECES = {
+		dio: {name: 'DIO', size: 1}, patch: {name: 'Patch panel', size: 1}, cable: {name: 'Organizador de cabos', size: 1}, shelf: {name: 'Bandeja', size: 1},
+		pdu: {name: 'Régua de tomadas', size: 1}, ups: {name: 'Nobreak', size: 2}, blank: {name: 'Tampa cega', size: 1}
+	};
+	const accessory = (T, {type, size}) => {
+		const {std, put, block} = tools(T), group = new T.Group(), H = size * RACK_U - .1, half = 23.6, mid = H / 2;
+		if (type === 'shelf') {
+			const steel = std('#5b6166', .6, .4);
+			block(group, steel, -21.8, 21.8, .05, .25, -40, 0);
+			block(group, steel, -half, half, .05, 1.5, -.2, 0);
+			for (const side of [-1, 1]) block(group, steel, Math.min(side * 21.6, side * 21.8), Math.max(side * 21.6, side * 21.8), .05, 2.4, -40, -.2);
+			return group;
+		}
+		const color = {dio: '#d5d9dc', patch: '#202326', cable: '#202326', pdu: '#26292c', ups: '#1d1f22', blank: '#2b2f33'}[type], depth = {dio: 24, patch: 5, pdu: 6, ups: 48}[type], p = painter(T, half * 2, H, 40);
+		block(group, std(color, .6, .2), -half, half, 0, H, -.25, 0);
+		if (depth) block(group, std(type === 'dio' ? '#b9bec2' : '#2a2d30', .7, .2), -21.8, 21.8, .1, H - .1, -depth, -.25);
+		p.rect(-half, half, -mid, mid, color);
+		for (const side of [-1, 1]) for (const y of H > 5 ? [-mid + 1, mid - 1] : [0]) p.dot(side * 22.9, y, .28, '#8d959b', '#5f666b');
+		if (type === 'patch') for (let i = 0; i < 24; i++) {
+			const x = -19.6 + i * 1.6 + Math.floor(i / 6) * .8;
+			p.rect(x - .6, x + .6, -.75, .4, '#0b0c0d', '#555c61');
+			for (let k = 0; k < 6; k++) p.rect(x - .42 + k * .15, x - .36 + k * .15, .02, .34, '#c9a24a');
+			p.text(String(i + 1), x, .85, .55, '#e8eaec', 'center');
+		}
+		if (type === 'dio') for (let i = 0; i < 12; i++) {
+			const x = -18.6 + i * 3.3;
+			p.rect(x - 1, x + 1, -.8, .5, '#2f74b5', '#1c4c7a');
+			for (const k of [-.45, .45]) { p.rect(x + k - .34, x + k + .34, -.5, .2, '#17395a'); p.dot(x + k, -.15, .16, '#f2f4f5'); }
+			p.text(`${i * 2 + 1}-${i * 2 + 2}`, x, 1.05, .55, '#2b2f33', 'center');
+		}
+		if (type === 'pdu') {
+			p.rect(-20.6, -18.6, -.8, .8, '#b3261e', '#5f1410');
+			for (let i = 0; i < 8; i++) {
+				const x = -14.8 + i * 4.7;
+				p.hex(x, 0, 1.35, '#e6e9eb');
+				for (const [k, y] of [[-.6, 0], [0, -.2], [.6, 0]]) p.dot(x + k, y, .2, '#1b1d1f');
+			}
+		}
+		if (type === 'ups') {
+			for (const side of [-1, 1]) for (let i = 0; i < 14; i++) p.rect(side * 14 - 5.4 + i * .8, side * 14 - 5 + i * .8, -mid + .7, mid - .7, '#0c0d0e');
+			p.rect(-4, 4, -.2, Math.min(mid - .5, 2.4), '#0a0b0c', '#4a5156');
+			p.rect(-3.5, 3.5, .1, Math.min(mid - .8, 2.1), '#28465c');
+			p.dot(0, -mid + 1, .45, '#3a3f43', '#7d858b');
+		}
+		if (type === 'cable') {
+			for (let i = 0; i < 4; i++) p.rect(-17 + i * 9, -10 + i * 9, -.7, .7, '#0b0c0d');
+			for (let i = 0; i < 5; i++) put(group, new T.TorusGeometry(1.6, .16, 10, 28), std('#33383c', .5, .3), -18 + i * 9, mid, 1.6).rotation.y = Math.PI / 2;
+		}
+		put(group, new T.PlaneGeometry(half * 2, H), std('#fff', .6, .1, {map: p.map()}), 0, mid, .02);
+		return group;
+	};
+
 	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
-	   items: [{key, hostid, name, model: nome em MODELS ou nada, u}]. frame: como RACK.
+	   items: [{key, hostid, name, model: nome em MODELS ou nada, u, piece: {type, size, name} se não for equipamento}]. frame: como RACK.
 	   u é o U de baixo do host: 0 é fora do rack, e nada é posição automática. As unidades de uma pilha andam juntas. */
 	class Rack extends View {
 		constructor(box, items, frame, paths, on) {
@@ -1451,7 +1504,7 @@
 			this.scene = new T.Scene();
 			const made = await Promise.all(this.items.map(async (item, i) => {
 				const model = MODELS[item.model], done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
-				const device = model ? await create(kit, model, item.model, this.models, done) : this.plain(item);
+				const device = model ? await create(kit, model, item.model, this.models, done) : item.piece ? accessory(T, item.piece) : this.plain(item);
 				done(1);
 				return device;
 			}));
@@ -1460,31 +1513,48 @@
 			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 			lights(T, this.scene);
 
-			this.placed = this.items.map((item, i) => {
-				const model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), device = made[i], group = new T.Group();
-				// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
-				Object.assign(unit, {T, device, ring: .28, scene: group, draw: () => this.draw()});
-				group.add(device);
-				const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
-				for (const slot of slots(model)) unit.addSlot(slot);
-				this.units.set(item.key, unit);
-				this.scene.add(group);
-				const face = Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
-				return {key: item.key, hostid: item.hostid, u: item.u, unit, group, bounds, front, wide: size.x, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
-			});
+			this.placed = [];
 			this.blocks = new Map();
-			for (const one of this.placed) {
-				const block = this.blocks.get(one.hostid) || {hostid: one.hostid, u: one.u, size: 0, units: []};
-				block.units.push(one);
-				block.size += one.size;
-				this.blocks.set(one.hostid, block);
-			}
+			this.items.forEach((item, i) => this.include(item, made[i]));
 			// Cadastro maior que o rack: ele cresce para mostrar tudo.
 			while (!stack(this.inside(), this.frameNow.size)) this.frameNow.size++;
 			this.arrange(this.frameNow);
 			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
 			this.look(kit);
 			this.sort();
+		}
+
+		/* Põe um equipamento ou uma peça na conta do rack. O lugar é dado depois, em arrange(). */
+		include(item, device) {
+			const {T} = this, {piece} = item, model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), group = new T.Group();
+			// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
+			Object.assign(unit, {T, device, ring: .28, scene: group, draw: () => this.draw(), quiet: !!piece && !piece.name});
+			group.add(device);
+			const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
+			for (const slot of slots(model)) unit.addSlot(slot);
+			this.units.set(item.key, unit);
+			this.scene.add(group);
+			// O organizador de cabos tem argolas à frente do trilho: a frente da peça é sempre o zero.
+			const face = piece ? 0 : Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
+			const one = {key: item.key, hostid: item.hostid, u: item.u, piece, unit, group, bounds, front, wide: size.x, size: piece ? piece.size : Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
+			const block = this.blocks.get(one.hostid) || {hostid: one.hostid, u: one.u, size: 0, units: []};
+			this.placed.push(one);
+			block.units.push(one);
+			block.size += one.size;
+			this.blocks.set(one.hostid, block);
+		}
+
+		/* Troca as peças sem monitoramento. Depois é preciso chamar seat(). */
+		pieces(items) {
+			for (const one of this.placed.filter(({piece}) => piece)) {
+				one.group.removeFromParent();
+				release(one.group);
+				this.units.delete(one.key);
+				this.blocks.delete(one.hostid);
+			}
+			this.placed = this.placed.filter(({piece}) => !piece);
+			this.items = [...this.items.filter(({piece}) => !piece), ...items];
+			for (const item of items) this.include(item, accessory(this.T, item.piece));
 		}
 
 		inside() { return [...this.blocks.values()].filter(({u}) => u !== 0); }
@@ -1502,8 +1572,10 @@
 		}
 
 		/* U livre mais perto do pedido, para um host. 0 se não houver. */
-		vacant(hostid, wanted) {
-			const {size} = this.blocks.get(hostid), others = this.inside().filter((block) => block.hostid !== hostid);
+		vacant(hostid, wanted) { return this.gap(this.blocks.get(hostid).size, wanted, hostid); }
+
+		gap(size, wanted, but = null) {
+			const others = this.inside().filter((block) => block.hostid !== but);
 			let best = 0;
 			for (let u = 1; u + size - 1 <= this.frameNow.size; u++) {
 				if (others.some((block) => u < block.at + block.size && block.at < u + size)) continue;
@@ -1861,7 +1933,7 @@
 				this.renderer.render(this.scene, this.camera);
 				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, shown = !!this.names && !this.near;
 				const corners = [-1, 1].flatMap((side) => [CASE.front, CASE.front - this.deep].map((z) => [side * (CASE.half + 1.5), z]));
-				const spots = this.inside().flatMap(({at, units}) => units.map(({key, size, unit}, i) => {
+				const spots = this.inside().filter(({units}) => !units[0].unit.quiet).flatMap(({at, units}) => units.map(({key, size, unit}, i) => {
 					const u = at + units.slice(0, i).reduce((sum, one) => sum + one.size, 0), {high} = unit;
 					const all = corners.map(([x, z]) => new T.Vector3(x, high, z).project(this.camera));
 					return {key, x: (Math.max(...all.map(({x}) => x)) + 1) / 2 * w, y: (1 - all.reduce((sum, {y}) => sum + y, 0) / 4) / 2 * h, shown, u: size > 1 ? `U ${u}–${u + size - 1}` : `U ${u}`};
@@ -1923,5 +1995,5 @@
 		return result;
 	};
 
-	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

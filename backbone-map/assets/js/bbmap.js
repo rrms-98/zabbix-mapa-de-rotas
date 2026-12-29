@@ -3165,6 +3165,7 @@
 				if (view?.near) { zoom(); return true; }
 				return false;
 			});
+			const piecesNow = () => (this.objects.get(place.objectid) || place).info?.pieces || [], pieceItems = (all) => all.map((piece) => ({key: 'piece:' + piece.id, hostid: 'piece:' + piece.id, name: piece.name || BbDevice.PIECES[piece.type].name, u: piece.u, piece}));
 			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
 			// Embaixo: o equipamento de que a câmera se aproximou, ou a dica do que fazer.
 			const drawTools = () => {
@@ -3180,7 +3181,7 @@
 				].filter(Boolean));
 				tools.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
-				legend.replaceChildren(...item ? [el('strong', {}, item.name), button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
+				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
 					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
@@ -3301,9 +3302,17 @@
 				// Quem estava em posição automática passa a ter um U, para não sair do lugar quando outro se mexe.
 				let seats = new Map(start);
 				view.seat(seats);
-				const nameOf = (hostid) => list.find((host) => host.hostid === hostid).host_name, sizeOf = (hostid) => view.blocks.get(hostid).size;
+				const saved = piecesNow(), kindsOf = (all) => JSON.stringify(all.map(({id, type, size, name}) => [id, type, size, name]));
+				let pieces = saved;
+				const setPieces = (all) => {
+					pieces = all;
+					items = [...items.filter(({piece}) => !piece), ...pieceItems(all)];
+					view.pieces(pieceItems(all));
+				};
+				const pieceOf = (hostid) => pieces.find(({id}) => 'piece:' + id === hostid);
+				const nameOf = (hostid) => { const piece = pieceOf(hostid); return piece ? piece.name || BbDevice.PIECES[piece.type].name : list.find((host) => host.hostid === hostid).host_name; }, sizeOf = (hostid) => view.blocks.get(hostid).size;
 				const rows = el('div', {class: 'bb-rack-rows'}), error = el('div', {class: 'bb-error-text', role: 'alert'}), inputs = new Map();
-				const dirty = () => [...inputs].some(([hostid, input]) => input.value.trim() !== String(seats.get(hostid))) || [...seats].some(([hostid, u]) => u !== (before.get(hostid) ?? start.get(hostid)));
+				const dirty = () => kindsOf(pieces) !== kindsOf(saved) || [...inputs].some(([hostid, input]) => input.value.trim() !== String(seats.get(hostid))) || [...seats].some(([hostid, u]) => u !== (before.get(hostid) ?? start.get(hostid)));
 				const fail = (text) => { error.textContent = text; save.disabled = !!text; };
 				// Confere a lista inteira de uma vez: assim dá para trocar dois equipamentos de lugar.
 				const check = () => {
@@ -3327,14 +3336,23 @@
 					fail('');
 					draw();
 				};
+				const noteOf = (hostid) => [pieceOf(hostid)?.name && BbDevice.PIECES[pieceOf(hostid).type].name, sizeOf(hostid) > 1 && `ocupa ${sizeOf(hostid)} U`].filter(Boolean).join(' · ');
 				const draw = () => {
 					inputs.clear();
-					const row = (hostid, ...rest) => el('div', {class: 'bb-rack-row'}, el('span', {}, nameOf(hostid), sizeOf(hostid) > 1 && el('small', {class: 'bb-muted'}, `ocupa ${sizeOf(hostid)} U`)), ...rest);
+					const row = (hostid, ...rest) => el('div', {class: 'bb-rack-row'}, el('span', {}, nameOf(hostid), noteOf(hostid) && el('small', {class: 'bb-muted'}, noteOf(hostid))), ...rest);
 					const inside = [...seats].filter(([, u]) => u).sort((a, b) => b[1] - a[1]), out = [...seats].filter(([, u]) => !u);
 					rows.replaceChildren(...inside.map(([hostid, u]) => {
 						const input = el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: String(u), 'aria-label': 'U de ' + nameOf(hostid), onchange: check});
 						inputs.set(hostid, input);
-						return row(hostid, el('label', {}, 'U', input), button('Tirar', () => move(hostid, 0), 'btn-link'));
+						return row(hostid, el('label', {}, 'U', input), pieceOf(hostid) ? button('Apagar', () => {
+							seats = new Map(seats);
+							seats.delete(hostid);
+							setPieces(pieces.filter((piece) => piece !== pieceOf(hostid)));
+							view.seat(seats);
+							fail('');
+							draw();
+							paint();
+						}, 'btn-link') : button('Tirar', () => move(hostid, 0), 'btn-link'));
 					}), ...out.length ? [el('h5', {}, 'Fora do rack'), ...out.map(([hostid]) => row(hostid, button('Colocar', () => {
 						const u = view.vacant(hostid, tall);
 						if (!u) { error.textContent = `Não há espaço livre para ${nameOf(hostid)}.`; return; }
@@ -3342,6 +3360,30 @@
 						sorting.focus(hostid);
 					}, 'btn-link')))] : []);
 					if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
+				};
+				// Peça nova: entra no espaço livre mais alto, e dali se arrasta para o lugar.
+				const adder = el('div', {class: 'bb-rack-adder'});
+				const drawAdder = (open) => {
+					if (!open) { adder.replaceChildren(button('+ Peça sem monitoramento', () => drawAdder(true), 'btn-link')); return; }
+					const kind = el('select', {}, Object.entries(BbDevice.PIECES).map(([value, one]) => el('option', {value}, one.name)));
+					const name = el('input', {type: 'text', maxLength: 60, placeholder: 'Opcional'}), size = el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: '1'});
+					kind.addEventListener('change', () => { size.value = String(BbDevice.PIECES[kind.value].size); });
+					adder.replaceChildren(el('h5', {}, 'Nova peça'), this.field('Tipo', BbUi.menu(kind, {label: 'Tipo da peça'})), el('div', {class: 'bb-pair'}, this.field('Nome', name), this.field('Altura (U)', size)),
+						el('div', {class: 'bb-rack-save'}, button('Adicionar', () => {
+							const high = Number(size.value), u = Number.isInteger(high) && high >= 1 && high <= 10 && view.gap(high, tall);
+							if (!u) { error.textContent = u === 0 ? `Não há ${plural(high, 'U livre', 'U livres juntos')} neste rack.` : 'A altura vai de 1 a 10 U.'; return; }
+							if (pieces.length >= 60) { error.textContent = 'Um rack aceita até 60 peças.'; return; }
+							const id = Math.random().toString(36).slice(2, 10) || 'a';
+							setPieces([...pieces, {id, type: kind.value, size: high, u, name: name.value.trim()}]);
+							seats = new Map(seats).set('piece:' + id, u);
+							view.seat(seats);
+							fail('');
+							draw();
+							drawAdder(false);
+							paint();
+							sorting.focus('piece:' + id);
+						}, ''), button('Cancelar', () => drawAdder(false), 'btn-link')));
+					adder.querySelector('button')?.focus({preventScroll: true});
 				};
 				const end = () => {
 					sorting = null;
@@ -3353,14 +3395,16 @@
 					node.focus({preventScroll: true});
 					drawTools();
 				};
-				const cancel = () => { view.seat(before); end(); };
+				const cancel = () => { if (pieces !== saved) setPieces(saved); view.seat(before); end(); paint(); };
 				const save = button('Salvar', async () => {
 					save.disabled = true;
 					try {
 						const now = this.objects.get(place.objectid) || place, rack = {};
 						// Host que esta pessoa não pode ver continua onde estava.
 						for (const {hostid, u} of this.hostsOf(now)) if (seats.has(hostid)) rack[hostid] = seats.get(hostid); else if (u != null) rack[hostid] = u;
-						await this.edit('save_info', {objectid: place.objectid, info: {rack}});
+						const placed = pieces.map((piece) => ({...piece, u: seats.get('piece:' + piece.id)}));
+						await this.edit('save_info', {objectid: place.objectid, info: {rack, pieces: placed}});
+						now.info = {...now.info, pieces: placed};
 						for (const host of [...now.hosts || [now], ...items]) if (host.hostid in rack) host.u = rack[host.hostid];
 						if (closed) return;
 						end();
@@ -3373,9 +3417,10 @@
 				view.sorting = true;
 				hosts.hidden = true;
 				if (change) change.hidden = true;
-				sorter.replaceChildren(el('h4', {}, 'Organizar o rack'), el('p', {class: 'bb-muted'}, `Arraste no desenho ou escreva o U. O U 1 é o de baixo; o rack tem ${tall} U.`), rows, error, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', cancel)));
+				sorter.replaceChildren(el('h4', {}, 'Organizar o rack'), el('p', {class: 'bb-muted'}, `Arraste no desenho ou escreva o U. O U 1 é o de baixo; o rack tem ${tall} U.`), rows, adder, error, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', cancel)));
 				sorter.hidden = false;
 				draw();
+				drawAdder(false);
 				drawTools();
 			};
 			const stateNow = (hostid) => this.hostStates(this.objects.get(place.objectid) || place).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
@@ -3400,13 +3445,15 @@
 				hosts.refresh();
 				const seen = [...facts.values()][0];
 				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
-				names.replaceChildren(...items.map(({key, hostid, name}) => {
+				names.replaceChildren(...items.filter(({piece}) => !piece || piece.name).map(({key, hostid, name, piece}) => {
+					if (piece) return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (view?.ready) sorting ? sorting.focus(hostid) : zoom(key); }}, el('span', {}, name), el('span', {class: 'bb-rack-u'}));
 					const {state, problems} = stateNow(hostid);
 					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; if (sorting) { sorting.focus(hostid); return; } node.focus({preventScroll: true}); zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name), el('span', {class: 'bb-rack-u'}),
 						el('span', {}, problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
 				}));
 				if (!view?.ready) return;
 				for (const item of items) {
+					if (item.piece) continue;
 					const data = facts.get(item.hostid), color = STATES[stateNow(item.hostid).state].color;
 					if (!data || !item.model) { view.show(item.key, {states: new Map(), color}); continue; }
 					const {states, traffic, itemsOf} = reader(item), supply = (slot) => data.supply?.[`${item.unit}:${slot.id}`] || BbDevice.supplyOf(itemsOf(slot).items);
@@ -3438,7 +3485,7 @@
 				items = list.flatMap((host) => {
 					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
 					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
-				});
+				}).concat(pieceItems(piecesNow()));
 				const pick = (key, e) => {
 					if (sorting && key !== 'door') { if (key) sorting.focus(items.find((item) => item.key === key).hostid); return; }
 					if (key === 'door') view.set({opened: !view.opened});
@@ -3451,12 +3498,17 @@
 				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what),
 					cover: () => !aside.hidden && getComputedStyle(aside).position === 'absolute' ? aside.offsetWidth : 0,
 					hover: (key, e) => {
+						const still = items.find((one) => one.key === key && one.piece);
 						const id = key && key !== 'door' && key === view.near ? view.slotAt(e, key) : null, item = id && items.find((one) => one.key === key), data = item && facts.get(item.hostid);
 						view.mark(key, id, true);
-						hint.hidden = !data;
-						if (!data) return;
-						const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(MODELS[item.model]).find((one) => one.id === id), port = ports().get(id), area = box.getBoundingClientRect();
-						hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
+						hint.hidden = !data && !still;
+						if (hint.hidden) return;
+						const area = box.getBoundingClientRect();
+						if (still) hint.textContent = [still.piece.name, BbDevice.PIECES[still.piece.type].name].filter(Boolean).join(' · ');
+						else {
+							const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(MODELS[item.model]).find((one) => one.id === id), port = ports().get(id);
+							hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
+						}
 						hint.style.left = Math.max(4, Math.min(e.clientX - area.left + 12, area.width - hint.offsetWidth - 4)) + 'px';
 						hint.style.top = Math.max(4, Math.min(e.clientY - area.top + 16, area.height - hint.offsetHeight - 4)) + 'px';
 					}, blink: () => this.anim.enabled, place: place3d});
@@ -4050,6 +4102,8 @@
 					const at = Number(u);
 					if (!Number.isInteger(at) || at < 1 || at > tall) { this.message(`A posição de ${a.host_name} vai de 1 a ${tall}, que é o tamanho do rack.`, true); return; }
 					if (Object.values(rack).includes(at)) { this.message(`O U ${at} está em dois equipamentos.`, true); return; }
+					const held = object.info?.pieces?.find((piece) => at >= piece.u && at < piece.u + piece.size);
+					if (held) { this.message(`O U ${at} está com ${held.name || BbDevice.PIECES[held.type].name}. Mude em Organizar, no rack.`, true); return; }
 					rack[a.hostid] = at;
 				}
 				// Quem foi tirado em Organizar continua fora do rack.
