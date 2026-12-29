@@ -646,12 +646,13 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 /* Ocupa toda a área do mapa. */
 .bb-device-back { position: absolute; z-index: 5; inset: 0; }
 .bb-device { --side: 24px; --row: 11px; display: flex; flex-direction: column; height: 100%; font-size: 13px; background: var(--bb-bg); outline: 0; }
-.bb-device-top { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px var(--side); border-bottom: 1px solid var(--bb-line); }
+.bb-device-top { display: flex; align-items: center; gap: 4px 12px; padding: 0 12px 0 var(--side); min-height: 48px; border-bottom: 1px solid var(--bb-line); }
 /* O painel e o cartão do mapa voltam quando o equipamento é fechado. */
 #bbmap:has(> .bb-device-back) :is(.bb-panel, .bb-card-tip) { visibility: hidden; }
-.bb-device-name { flex: 1; min-width: 0; }
-.bb-device-name strong { display: block; font-size: 18px; line-height: 24px; overflow-wrap: anywhere; }
-.bb-device-hosts { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 var(--side); border-bottom: 1px solid var(--bb-line); }
+.bb-device-name { flex: 0 1 auto; min-width: 0; padding: 5px 0; }
+.bb-device-top > .bb-segments { flex: none; margin-left: auto; }
+.bb-device-name strong { display: block; font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
+.bb-device-hosts { flex: 0 1 auto; align-self: stretch; display: flex; flex-wrap: wrap; gap: 0 20px; margin-left: 16px; }
 .bb-device-hosts[hidden] { display: none; }
 #bbmap .bb-device-hosts button { display: flex; align-items: center; gap: 8px; min-height: 0; height: auto; margin: 0; padding: 10px 0 8px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--bb-text); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
 #bbmap .bb-device-hosts button:hover { color: var(--bb-link); }
@@ -663,7 +664,14 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap[color-scheme=dark] .bb-rack-names button, [color-scheme=dark] #bbmap .bb-rack-names button { color: #f2f2f2; }
 .bb-rack-names strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bb-rack-names span { flex: none; opacity: .8; }
-.bb-rack-tools { display: flex; flex-wrap: wrap; gap: 6px 24px; padding: 10px var(--side); border-bottom: 1px solid var(--bb-line); }
+.bb-device-gear { position: relative; flex: none; }
+.bb-device-gear[hidden], .bb-device-menu[hidden] { display: none; }
+#bbmap .bb-device-gear > .bb-icon[aria-expanded=true] { background: var(--bb-hover); color: var(--bb-link); }
+.bb-device-menu { position: absolute; z-index: 7; top: calc(100% + 6px); right: 0; min-width: 210px; padding: 6px 0; background: var(--bb-bg); border: 1px solid var(--bb-line); border-radius: 2px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.bb-device-menu h5 { margin: 0; padding: 8px 16px 4px; font-size: 12px; font-weight: normal; color: var(--bb-muted); }
+.bb-device-menu * + h5 { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--bb-line); }
+#bbmap .bb-device-menu .bb-device-option { display: block; width: 100%; height: auto; min-height: 0; margin: 0; padding: 8px 16px; background: none; border: 0; border-radius: 0; color: var(--bb-text); font: inherit; line-height: 18px; text-align: left; text-decoration: none; cursor: pointer; }
+#bbmap .bb-device-menu .bb-device-option:is(:hover, :focus-visible) { background: var(--bb-hover); color: var(--bb-link); }
 .bb-rack-setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; padding: 12px var(--side); border-bottom: 1px solid var(--bb-line); }
 .bb-rack-setup > .bb-field { margin: 0; }
 #bbmap .bb-rack-setup .bb-segments, #bbmap .bb-rack-setup .bb-choice-item { border-radius: 2px; }
@@ -744,7 +752,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-hosts-u input { width: 80px; }
 .bb-hosts > div + div { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bb-line); }
 .bb-hosts-near { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-.bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 4px; }
+.bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 0; font-size: 12px; line-height: 16px; }
 .bb-device-extra > .bb-menu { min-width: 250px; }
 .bb-device-stage { position: relative; flex: 1 1 0; min-height: 170px; background: #ebeef0; overflow: hidden; }
 [color-scheme=dark] .bb-device-stage { background: #4a4f53; }
@@ -770,7 +778,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-items .bb-problems { width: 100%; }
 /* Janela do equipamento no jeito do Zabbix: faixa de totais, abas e tabelas, tudo reto. */
 #bbmap .bb-device .bb-segments, #bbmap .bb-device .bb-segments .bb-choice-item, #bbmap .bb-device .bb-menu-open, .bb-device .bb-chip { border-radius: 2px; }
-#bbmap .bb-device .bb-segments .bb-choice-item { height: 30px; padding: 0 16px; font-size: 13px; }
+#bbmap .bb-device .bb-segments .bb-choice-item { height: 26px; padding: 0 16px; font-size: 13px; }
 .bb-device i { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .bb-device-sums, .bb-device-cells { flex: none; display: flex; flex-wrap: wrap; gap: 1px; background: var(--bb-line); }
 .bb-device-sums { border-bottom: 1px solid var(--bb-line); }
@@ -824,12 +832,12 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-use { display: flex; align-items: center; gap: 10px; min-width: 130px; white-space: nowrap; }
 .bb-device-use > span { flex: 1; max-width: 160px; height: 7px; background: var(--bb-line); }
 .bb-device-use i { display: block; height: 100%; border-radius: 0; }
+@media (max-width: 1000px) { .bb-device-top { flex-wrap: wrap; } .bb-device-name { flex: 1; } .bb-device-hosts { order: 1; flex: 1 0 100%; margin-left: 0; } }
 @media (max-width: 560px) { .bb-device-top { position: relative; flex-wrap: wrap; } .bb-device-name { flex-basis: 100%; padding-right: 40px; box-sizing: border-box; } .bb-device-top > :last-child { position: absolute; top: 10px; right: 10px; } }
 @media (max-width: 700px) { .bb-device-tip, .bb-device-table th:nth-child(2):nth-last-child(5), .bb-device-table td:nth-child(2):nth-last-child(5) { display: none; } }
 /* Tela baixa ou estreita: aperta o espaçamento para sobrar lugar para a tabela. */
 @media (max-width: 900px), (max-height: 760px) {
 	.bb-device { --side: 16px; --row: 6px; }
-	.bb-device-top { padding-top: 10px; padding-bottom: 10px; }
 	#bbmap .bb-device-sums > *, .bb-device-cells > * { gap: 3px; padding-top: 9px; padding-bottom: 9px; }
 	.bb-device-sums strong, .bb-device-cells strong { font-size: 17px; line-height: 22px; }
 	#bbmap .bb-device-tabs .bb-choice-item { height: 38px; }

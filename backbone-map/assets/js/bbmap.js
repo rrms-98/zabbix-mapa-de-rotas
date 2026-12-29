@@ -3047,6 +3047,23 @@
 		}
 
 		/* Equipamentos de um local no topo da janela: o rack e um botão para cada um. "current": o host aberto, ou nada no rack. */
+		/* Engrenagem no topo da janela, com as configurações dentro. "menu" fica com hidden quando está fechado. */
+		gearMenu(menu, label) {
+			menu.classList.add('bb-device-menu');
+			menu.hidden = true;
+			const show = (on) => { menu.hidden = !on; gear.setAttribute('aria-expanded', String(on)); };
+			const gear = el('button', {type: 'button', class: 'bb-icon', title: label, 'aria-label': label, 'aria-expanded': 'false', onclick: () => {
+				show(menu.hidden);
+				if (!menu.hidden) menu.querySelector('button')?.focus({preventScroll: true});
+			}}, icon('settings'));
+			const node = el('div', {class: 'bb-device-gear'}, gear, menu);
+			node.close = () => { if (menu.hidden) return false; if (menu.contains(document.activeElement)) gear.focus({preventScroll: true}); show(false); return true; };
+			node.addEventListener('focusout', (e) => { if (e.relatedTarget && !node.contains(e.relatedTarget)) show(false); });
+			// O desenho em 3D não recebe foco: o clique fora também fecha.
+			node.outside = (e) => { if (!node.contains(e.target)) show(false); };
+			return node;
+		}
+
 		hostsBar(place, current = null) {
 			const bar = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
 			const tab = (key, on, title, open, ...content) => el('button', {type: 'button', 'data-host': key, 'aria-pressed': String(on), title, onclick: () => {
@@ -3135,22 +3152,22 @@
 			const {MODELS} = BbDevice, list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
 			let view = null, closed = false, side = 'front', items = [];
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
-			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {class: 'bb-rack-tools'}), setup = el('div', {class: 'bb-rack-setup', hidden: true}), sorter = el('div', {class: 'bb-rack-sorter', hidden: true});
+			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {}), gear = this.gearMenu(tools, 'Opções do rack'), setup = el('div', {class: 'bb-rack-setup', hidden: true}), sorter = el('div', {class: 'bb-rack-sorter', hidden: true});
 			const aside = el('aside', {class: 'bb-rack-part', hidden: true, 'aria-label': 'Dados da peça'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
 			let sorting = null; // modo Organizar: {dirty, moved, focus, end}
 			let part = null; // peça com os dados ao lado: {key, id}
 			let frame = {...BbDevice.RACK, ...place.info?.frame};
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; if (part) setPart(null); view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
-			const edit = this.config.can_edit && this.mode === 'view', change = edit && button('Editar local', () => {
+			const edit = this.config.can_edit && this.mode === 'view', change = () => {
 				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
-			});
+			};
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), change, faces,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
-				hosts, tools, setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, aside));
+				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, aside));
 			const unsaved = () => {
 				if (!sorting?.dirty()) return false;
 				this.message('Salve ou cancele a organização do rack antes de sair.', true);
@@ -3158,6 +3175,7 @@
 			};
 			// Esc desfaz um passo por vez: a configuração, a aproximação e só então a janela.
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
+				if (gear.close()) return true;
 				if (unsaved()) return true;
 				if (sorting) { sorting.end(); return true; }
 				if (!setup.hidden) { closeSetup(); return true; }
@@ -3165,21 +3183,26 @@
 				if (view?.near) { zoom(); return true; }
 				return false;
 			});
+			node.addEventListener('pointerdown', gear.outside);
 			const piecesNow = () => (this.objects.get(place.objectid) || place).info?.pieces || [], pieceItems = (all) => all.map((piece) => ({key: 'piece:' + piece.id, hostid: 'piece:' + piece.id, name: piece.name || BbDevice.PIECES[piece.type].name, u: piece.u, piece}));
 			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
 			// Embaixo: o equipamento de que a câmera se aproximou, ou a dica do que fazer.
 			const drawTools = () => {
-				if (!view?.ready) { tools.hidden = true; return; }
+				gear.hidden = !view?.ready && !edit;
+				if (!view?.ready) { tools.replaceChildren(...edit ? [button('Editar local', change, 'bb-device-option')] : []); return; }
 				const {doors, sides, opened, bare, near} = view.parts(), focus = tools.contains(document.activeElement) && document.activeElement.dataset.key, item = near && items.find(({key}) => key === near);
-				const tool = (key, text, run) => { const node = button(text, run, 'btn-link'); node.dataset.key = key; return node; };
-				tools.replaceChildren(...[
+				const tool = (key, text, run) => { const node = button(text, run, 'bb-device-option'); node.dataset.key = key; return node; };
+				const looks = [
 					doors && !bare.doors && tool('open', opened ? 'Fechar a porta' : 'Abrir a porta', () => view.set({opened: !opened})),
 					doors && tool('doors', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
-					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}})),
-					edit && !sorting && tool('sort', 'Organizar', () => { if (!setup.hidden) closeSetup(); openSorter(); }),
-					edit && !sorting && tool('setup', 'Configurar o rack', () => { setup.hidden ? openSetup() : closeSetup(); })
-				].filter(Boolean));
-				tools.hidden = !tools.children.length;
+					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}}))
+				].filter(Boolean), saved = edit && !sorting ? [
+					tool('sort', 'Organizar', () => { gear.close(); if (!setup.hidden) closeSetup(); openSorter(); }),
+					tool('setup', 'Configurar o rack', () => { gear.close(); setup.hidden ? openSetup() : closeSetup(); }),
+					tool('edit', 'Editar local', change)
+				] : [];
+				tools.replaceChildren(...looks.length ? [el('h5', {}, 'Só na sua tela'), ...looks] : [], ...saved.length ? [el('h5', {}, 'Para todos'), ...saved] : []);
+				gear.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
 				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
 					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
@@ -3394,7 +3417,6 @@
 					sorter.hidden = true;
 					sorter.replaceChildren();
 					hosts.hidden = false;
-					if (change) change.hidden = false;
 					node.focus({preventScroll: true});
 					drawTools();
 				};
@@ -3419,7 +3441,6 @@
 					moved: (hostid, u, done) => { if (done) move(hostid, u); else if (inputs.has(hostid)) inputs.get(hostid).value = String(u); }};
 				view.sorting = true;
 				hosts.hidden = true;
-				if (change) change.hidden = true;
 				sorter.replaceChildren(el('h4', {}, 'Organizar o rack'), el('p', {class: 'bb-muted'}, `Arraste no desenho ou escreva o U. O U 1 é o de baixo; o rack tem ${tall} U.`), rows, adder, error, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', cancel)));
 				sorter.hidden = false;
 				draw();
@@ -3548,13 +3569,15 @@
 				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
-			});
+			}, 'bb-device-option');
 			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste local';
+			const gear = change && this.gearMenu(el('div', {}, change), 'Opções do equipamento');
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), change, faces,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), place && hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				place && hosts, sums, tabs, stage, info);
-			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); });
+				sums, tabs, stage, info);
+			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => gear && gear.close());
+			if (gear) node.addEventListener('pointerdown', gear.outside);
 
 			const {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old} = this.deviceReader(hostid, () => ({data, model, unit}));
 			const label = (port) => portName(port, port);
