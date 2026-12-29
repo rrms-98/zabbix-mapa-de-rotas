@@ -3150,8 +3150,8 @@
 		   "facts" é o que o Zabbix informou de cada host; "space" diz os U ocupados; "zoom" aproxima de um host. */
 		rackOverview(place, list, facts, {space, zoom}) {
 			const now = () => this.objects.get(place.objectid) || place, edit = this.config.can_edit && this.mode === 'view';
-			const HOUR = 3600000, sums = el('div', {class: 'bb-over-sums'}), chart = el('section', {class: 'bb-part-card bb-flow'}), ambient = el('section', {class: 'bb-part-card'}), alerts = el('section', {class: 'bb-part-card'}), table = el('section', {class: 'bb-part-card'});
-			const node = el('aside', {class: 'bb-rack-part bb-rack-over', hidden: true, 'aria-label': 'Resumo do rack'}, sums, chart, el('div', {class: 'bb-over-pair'}, ambient, alerts), table);
+			const HOUR = 3600000, sums = el('p', {class: 'bb-over-facts'}), chart = el('section', {class: 'bb-over-flow bb-flow'}), ambient = el('section'), table = el('section');
+			const node = el('aside', {class: 'bb-rack-part bb-rack-over', hidden: true, 'aria-label': 'Resumo do rack'}, chart, ambient, table);
 			let sensors = null, failed = false, editing = false, past = null, asked = 0;
 			const curves = new Map(); // temperatura das últimas 24 horas de cada sensor
 			const list_ = (key, ids) => Object.fromEntries(ids.map((id, i) => [`${key}[${i}]`, id]));
@@ -3175,11 +3175,13 @@
 				// A hora em andamento ainda não tem média: a linha termina no valor de agora.
 				const to = Math.floor(Date.now() / 1000), rate = total(), end = (role) => past[role].length && rate[role] !== null ? [...past[role], [Math.max(to, past.to), rate[role], rate[role], rate[role]]] : past[role];
 				return {from: past.from, to: Math.max(to, past.to), in: end('in'), out: end('out')};
-			}, {height: 156, ranges: false, rich: true});
+			}, {height: 196, ranges: false, rich: true});
 			plot.hours = 24;
-			chart.append(el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Tráfego total do rack'), el('span', {class: 'bb-muted', title: 'O tráfego entre dois equipamentos deste rack conta nos dois.'}, 'Soma das portas físicas · últimas 24 h, média por hora')), el('div', {class: 'bb-part-top'}, plot.top), plot.body);
+			chart.append(el('div', {class: 'bb-over-top'}, el('h5', {title: 'Soma das portas físicas. O tráfego entre dois equipamentos deste rack conta nos dois.'}, 'Tráfego total do rack'), sums), plot.top, plot.body);
 
-			const card = (title, ...more) => el('div', {class: 'bb-part-bar'}, el('h5', {}, title), ...more);
+			const card = (title, ...more) => el('div', {class: 'bb-over-top'}, el('h5', {}, title), ...more);
+			// Um alerta em uma linha: a bolinha tem a cor da gravidade.
+			const alertRow = (one) => el('span', {class: 'bb-over-alert'}, el('i', {style: 'background:' + one.color}), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)));
 			const curveOf = (itemid) => {
 				const saved = curves.get(itemid);
 				if (saved && Date.now() - saved.time < HOUR / 6) return saved.data;
@@ -3203,7 +3205,7 @@
 						el('small', {class: 'bb-muted'}, [points.length > 1 && `24 h: ${edge(Math.min, 3)} a ${edge(Math.max, 2)}`, about].filter(Boolean).join(' · ') || '\u00a0'), line);
 				};
 				const pick = edit && button(hosts.length ? 'Trocar sensores' : 'Escolher sensores', editSensors, 'btn-link');
-				ambient.replaceChildren(card('Ambiente e energia', hosts.length > 0 && pick), ...found.length ? [el('div', {class: 'bb-over-reads'}, found.map(read))]
+				ambient.replaceChildren(card('Ambiente e energia', hosts.length > 0 && pick), ...found.length ? [el('div', {class: 'bb-over-reads'}, [true, false].map((warm) => found.filter(({kind}) => (kind === 'temp') === warm)).filter((group) => group.length).map((group) => el('div', {}, group.map(read)))), ...warned.slice(0, 3).map(alertRow)]
 					: [el('p', {class: 'bb-muted'}, !hosts.length ? 'Escolha o host que mede a temperatura e a energia deste local. Pode ser também um nobreak, um retificador ou uma bateria.' : failed ? 'Não foi possível ler os sensores agora.' : sensors ? 'Os hosts escolhidos não têm temperatura, umidade, tensão nem carga com dados.' : 'Carregando…'), !hosts.length && pick].filter(Boolean));
 			};
 			// Só vale para todos depois de salvar.
@@ -3252,37 +3254,30 @@
 				catch (e) { sensors = null; failed = true; }
 			};
 			let warned = []; // alertas dos hosts dos sensores
-			const drawAlerts = () => {
-				const known = new Set(list.map(({hostid}) => String(hostid))), all = [...list.flatMap(({hostid, host_name}) => (facts.get(hostid)?.alerts || []).map((one) => ({...one, hostid, host_name}))),
-					...warned.filter(({hostid}) => !known.has(hostid)).map((one) => ({...one, hostid: null, host_name: now().env?.find(({hostid}) => hostid === one.hostid)?.host_name}))].sort((a, b) => b.severity - a.severity || a.age - b.age);
-				const SHOWN = 5;
-				alerts.replaceChildren(card('Alertas abertos', all.length > 0 && el('span', {class: 'bb-muted'}, String(all.length))), ...all.length ? all.slice(0, SHOWN).map((one) => el('div', {class: 'bb-over-alert', style: '--level: ' + one.color}, el('span', {}, one.name), el('small', {class: 'bb-muted'}, `${one.level} · ${one.host_name || 'Sensor'} · há ${span(one.age)}`)))
-					: [el('p', {class: 'bb-muted'}, facts.size ? 'Nenhum alerta aberto neste local.' : 'O Zabbix não respondeu. A próxima leitura é automática.')], ...all.length > SHOWN ? [el('p', {class: 'bb-muted'}, `E mais ${all.length - SHOWN}. Abra o equipamento para ver todos.`)] : []);
-				return all;
-			};
+			const alertsOf = (hostid) => [...facts.get(hostid)?.alerts || []].sort((a, b) => b.severity - a.severity || a.age - b.age);
+			// Valor com uma barra fina embaixo, quando se sabe o quanto ele é do máximo.
+			const meter = (title, vital) => el('span', {class: 'bb-over-meter' + (vital?.level === 'down' || vital?.level === 'high' ? ' bb-over-' + vital.level : ''), title: vital?.note || ''}, el('span', {class: 'bb-muted'}, title), el('b', {}, vital ? vital.value : '–'),
+				el('span', {class: 'bb-over-bar'}, vital?.share > 0 && el('i', {style: `width:${Math.min(100, vital.share)}%`})));
 			const draw = () => {
-				const rate = total(), used = space(), open = drawAlerts(), silent = list.length - facts.size;
-				const cell = (title, value, more, color) => el('div', {}, el('span', {class: 'bb-muted'}, title), el('strong', {}, color && el('i', {style: 'background:' + color}), value), el('small', {class: 'bb-muted'}, more));
-				sums.replaceChildren(cell('Equipamentos', String(list.length), silent ? plural(silent, 'sem resposta', 'sem resposta') : 'todos com dados'),
-					cell('Alertas', String(open.length), open.length ? 'mais grave: ' + open[0].level : 'tudo normal', open.length ? open[0].color : STATES.ok.color),
-					rate.ports ? cell('Portas com link', String(rate.up), `de ${rate.ports} portas`) : cell('Portas com link', '–', 'sem dado'),
-					used ? cell('Espaço no rack', `${used.free} U`, `livres de ${used.size} U`) : cell('Espaço no rack', '–', ''));
+				const known = new Set(list.map(({hostid}) => String(hostid))), rate = total(), used = space(), count = list.reduce((sum, {hostid}) => sum + alertsOf(hostid).length, 0) + warned.filter(({hostid}) => !known.has(hostid)).length;
+				const fact = (value, text) => el('span', {}, el('b', {}, value), ' ' + text);
+				sums.replaceChildren(...[rate.ports && fact(`${rate.up} de ${rate.ports}`, 'portas com link'), used && fact(`${used.free} U`, `livres de ${used.size}`), facts.size > 0 && (count ? fact(String(count), count === 1 ? 'alerta' : 'alertas') : el('span', {}, 'Sem alertas'))].filter(Boolean));
 				const flows = rate.in !== null || rate.out !== null;
-				chart.hidden = !flows;
+				plot.top.hidden = plot.body.hidden = !flows;
 				if (flows) {
 					const text = (role) => rate[role] === null ? '–' : TrafficChart.bps(rate[role]);
 					plot.show('traffic', {in: 1, out: 1}, {in: text('in'), out: text('out')});
 				}
 				drawAmbient();
-				const held = table.contains(document.activeElement) && document.activeElement.dataset.host, value = (vital) => vital ? el('span', {class: vital.level === 'down' || vital.level === 'high' ? 'bb-over-' + vital.level : ''}, vital.value) : el('span', {class: 'bb-muted'}, '–');
-				table.replaceChildren(card('Equipamentos', el('span', {class: 'bb-muted'}, 'Clique para aproximar')), el('table', {class: 'bb-over-table'},
-					el('thead', {}, el('tr', {}, ['Nome', 'Temperatura', 'CPU', 'Memória', '↓ Download', '↑ Upload'].map((text) => el('th', {}, text)))),
-					el('tbody', {}, list.map((host) => {
-						const data = facts.get(host.hostid), flow = flowOf(data), vitals = data ? BbDevice.vitals(data.parts) : [], vital = (title) => value(vitals.find((one) => one.title === title)), state = this.hostStates(now()).find(({hostid}) => hostid === host.hostid)?.state || 'unknown';
-						const name = el('button', {type: 'button', title: 'Aproximar de ' + host.host_name}, el('i', {style: 'background:' + STATES[state].color}), el('span', {}, host.host_name));
-						name.dataset.host = host.hostid;
-						return el('tr', {onclick: () => zoom(host.hostid)}, el('td', {}, name), ...['Temperatura', 'CPU', 'Memória'].map((title) => el('td', {}, vital(title))), ...['in', 'out'].map((role) => el('td', {}, flow[role] === null ? el('span', {class: 'bb-muted'}, '–') : TrafficChart.bps(flow[role]))));
-					}))));
+				const held = table.contains(document.activeElement) && document.activeElement.dataset.host, states = this.hostStates(now());
+				table.replaceChildren(card('Equipamentos'), ...list.map((host) => {
+					const data = facts.get(host.hostid), flow = flowOf(data), vitals = data ? BbDevice.vitals(data.parts) : [], vital = (title) => vitals.find((one) => one.title === title), state = states.find(({hostid}) => hostid === host.hostid)?.state || 'unknown', open = alertsOf(host.hostid);
+					const name = el('button', {type: 'button', title: 'Aproximar de ' + host.host_name}, el('i', {style: 'background:' + STATES[state].color}), el('span', {}, host.host_name));
+					name.dataset.host = host.hostid;
+					const rateOf = (role, arrow) => el('span', {class: 'bb-flow-' + role}, el('i', {}, arrow), flow[role] === null ? '–' : TrafficChart.bps(flow[role]));
+					return el('div', {class: 'bb-over-row', onclick: () => zoom(host.hostid)}, name, data ? meter('Temperatura', vital('Temperatura')) : el('span', {class: 'bb-muted bb-over-none'}, 'O Zabbix não respondeu'), data && meter('CPU', vital('CPU')), data && meter('Memória', vital('Memória')), data && el('span', {class: 'bb-over-rates'}, rateOf('in', '↓'), rateOf('out', '↑')),
+						open.length > 0 && el('div', {class: 'bb-over-alerts'}, open.slice(0, 2).map(alertRow), open.length > 2 && el('span', {class: 'bb-muted'}, `e mais ${open.length - 2}`)));
+				}));
 				if (held) table.querySelector(`[data-host="${CSS.escape(held)}"]`)?.focus({preventScroll: true});
 			};
 			return {node, read, draw, editSensors, get editing() { return editing; }, cancel: () => { editing = false; draw(); }};
