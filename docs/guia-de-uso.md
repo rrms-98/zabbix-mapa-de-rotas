@@ -79,7 +79,7 @@ Clique em um local do mapa para abrir o rack, ou no nome do host no painel da ro
   - Com o equipamento perto, clique numa porta, fonte ou ventilador: os dados abrem ao lado, com os gráficos de tráfego e de potência óptica. **Esc** volta um passo por vez.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
   - **Configurar o rack** muda o tamanho (de 4 a 60 U), o modelo (fechado ou aberto), as portas e as laterais, para todos. Só aparece para quem pode editar o mapa. O padrão é um rack fechado de 44 U.
-  - **Organizar** põe cada equipamento no U certo: arraste no desenho ou escreva o número na lista. **Tirar** deixa o equipamento fora do rack, sem apagar do local; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.
+  - **Organizar** põe cada equipamento no U certo: arraste no desenho, com o U aparecendo ao lado do mouse, ou escreva o número na lista. O botão **Mover equipamentos**, embaixo do rack, e o **Mudar o U**, com o equipamento aproximado, abrem a mesma tela. **Tirar** deixa o equipamento fora do rack, sem apagar do local; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.
   - **+ Peça sem monitoramento**, dentro de **Organizar**, põe no rack DIO, patch panel, organizador de cabos, bandeja, régua de tomadas, nobreak ou tampa cega, com altura de 1 a 10 U. São só desenho: não têm alertas nem portas. O nome é opcional e, quando existe, aparece ao lado do rack.
   - O U 1 é o de baixo. Equipamento sem U informado fica em posição automática, de cima para baixo. O U também pode ser informado em **Editar local**.
   - Equipamento sem desenho 3D aparece como uma caixa cinza.

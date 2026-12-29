@@ -1448,7 +1448,6 @@
 		block(group, std(color, .6, .2), -half, half, 0, H, -.25, 0);
 		if (depth) block(group, std(type === 'dio' ? '#b9bec2' : '#2a2d30', .7, .2), -21.8, 21.8, .1, H - .1, -depth, -.25);
 		p.rect(-half, half, -mid, mid, color);
-		for (const side of [-1, 1]) for (const y of H > 5 ? [-mid + 1, mid - 1] : [0]) p.dot(side * 22.9, y, .28, '#8d959b', '#5f666b');
 		if (type === 'patch') for (let i = 0; i < 24; i++) {
 			const x = -19.6 + i * 1.6 + Math.floor(i / 6) * .8;
 			p.rect(x - .6, x + .6, -.75, .4, '#0b0c0d', '#555c61');
@@ -1684,9 +1683,9 @@
 			return all;
 		}
 
-		/* Área que recebe o mouse, contorno e, se for mais estreito que o rack, uma bandeja. */
+		/* Área que recebe o mouse, contorno e fixação no rack. */
 		frameOf(one, y) {
-			const {T} = this, {block, std} = tools(T), high = one.size * RACK_U, box = new T.BoxGeometry(45, high - .1, one.depth + 1.2);
+			const {T} = this, high = one.size * RACK_U, box = new T.BoxGeometry(45, high - .1, one.depth + 1.2);
 			const hit = new T.Mesh(box, new T.MeshBasicMaterial({visible: false}));
 			hit.position.set(0, y + high / 2, .6 - one.depth / 2);
 			hit.userData.id = one.key;
@@ -1696,11 +1695,31 @@
 			this.shell.add(hit);
 			hit.updateMatrixWorld(true);
 			Object.assign(one.unit, {hit, edge, high: y + high / 2, deep: one.depth});
-			if (one.wide > 40) return;
-			const steel = std('#7f868b', .65, .2), tray = one.tray = new T.Group();
+			this.mount(one, y);
+		}
+
+		/* O que prende o equipamento no rack: orelhas, se o desenho não tiver, bandeja, se for estreito, e os parafusos. */
+		mount(one, y) {
+			const {T} = this, {std, put, block} = tools(T), {rail} = CASE, tray = one.tray = new T.Group(), narrow = !one.piece && one.wide <= 40, own = one.piece || one.wide > 46;
+			const steel = std(narrow ? '#7f868b' : '#54585c', .55, .35), zinc = std('#d9dde0', .3, .75), slot = std('#3c4145', .8, .2), from = narrow ? 22.4 : one.wide / 2, top = y + one.size * RACK_U;
 			this.shell.add(tray);
-			block(tray, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
-			for (const side of [-1, 1]) block(tray, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
+			const plate = (side, x0, x1, ...rest) => block(tray, steel, Math.min(side * x0, side * x1), Math.max(side * x0, side * x1), ...rest);
+			if (narrow) block(tray, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
+			// Os furos de cima e de baixo de cada trilho. A bandeja sem monitoramento só tem aba embaixo.
+			const holes = one.piece?.type === 'shelf' ? [y + .64] : [y + .64, top - .64], z = own ? .06 : -.06;
+			for (const side of [-1, 1]) {
+				if (!own) {
+					// A aba para antes do número do U, que continua à vista.
+					plate(side, from, 23.7, y + .12, top - .12, -.26, z);
+					plate(side, from - .04, from + .12, y + .2, top - .2, -Math.min(5, one.depth), -.2);
+				}
+				for (const at of holes) {
+					const x = side * (rail + .75);
+					put(tray, new T.CylinderGeometry(.42, .42, .06, 24), zinc, x, at, z + .03).rotation.x = Math.PI / 2;
+					put(tray, new T.CylinderGeometry(.3, .36, .2, 24), zinc, x, at, z + .15).rotation.x = Math.PI / 2;
+					for (const [w, h] of [[.36, .08], [.08, .36]]) put(tray, new T.BoxGeometry(w, h, .02), slot, x, at, z + .255);
+				}
+			}
 		}
 
 		/* Trilhos numerados, estrutura e, no armário fechado, laterais e portas. */

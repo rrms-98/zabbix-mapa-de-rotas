@@ -3197,17 +3197,24 @@
 					doors && tool('doors', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
 					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}}))
 				].filter(Boolean), saved = edit && !sorting ? [
-					tool('sort', 'Organizar', () => { gear.close(); if (!setup.hidden) closeSetup(); openSorter(); }),
+					tool('sort', 'Organizar', () => arrange()),
 					tool('setup', 'Configurar o rack', () => { gear.close(); setup.hidden ? openSetup() : closeSetup(); }),
 					tool('edit', 'Editar local', change)
 				] : [];
 				tools.replaceChildren(...looks.length ? [el('h5', {}, 'Só na sua tela'), ...looks] : [], ...saved.length ? [el('h5', {}, 'Para todos'), ...saved] : []);
 				gear.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
-				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
-					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
+				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), edit && button('Mudar o U', () => arrange(item.hostid)), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
+					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [edit && button('Mover equipamentos', () => arrange()), items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
+			};
+			// Entra no modo Organizar, já com o U deste equipamento escolhido.
+			const arrange = (hostid) => {
+				gear.close();
+				if (!setup.hidden) closeSetup();
+				openSorter();
+				if (hostid) sorting.focus(hostid);
 			};
 			// Aproxima de um equipamento, ou volta ao rack todo, e fecha os dados da peça.
 			const zoom = (key = null) => {
@@ -3523,12 +3530,17 @@
 					cover: () => !aside.hidden && getComputedStyle(aside).position === 'absolute' ? aside.offsetWidth : 0,
 					hover: (key, e) => {
 						const still = items.find((one) => one.key === key && one.piece);
+						const held = view.held, moving = sorting && (held ? items.find(({hostid}) => hostid === held.hostid) : key !== 'door' && items.find((one) => one.key === key));
 						const id = key && key !== 'door' && key === view.near ? view.slotAt(e, key) : null, item = id && items.find((one) => one.key === key), data = item && facts.get(item.hostid);
 						view.mark(key, id, true);
-						hint.hidden = !data && !still;
+						hint.hidden = !data && !still && !moving;
 						if (hint.hidden) return;
 						const area = box.getBoundingClientRect();
-						if (still) hint.textContent = [still.piece.name, BbDevice.PIECES[still.piece.type].name].filter(Boolean).join(' · ');
+						if (moving) {
+							const {at, size} = view.blocks.get(moving.hostid);
+							hint.textContent = `${size > 1 ? `U ${at}–${at + size - 1}` : `U ${at}`} · ${held ? moving.piece ? moving.name : moving.host_name : 'segure e arraste'}`;
+						}
+						else if (still) hint.textContent = [still.piece.name, BbDevice.PIECES[still.piece.type].name].filter(Boolean).join(' · ');
 						else {
 							const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(MODELS[item.model]).find((one) => one.id === id), port = ports().get(id);
 							hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
