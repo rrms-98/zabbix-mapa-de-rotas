@@ -3055,7 +3055,7 @@
 		/* Fundo escuro, teclado e fechamento das janelas do equipamento e do rack. */
 		deviceWindow(node, onclose, onescape) {
 			const before = document.activeElement;
-			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
+			const back = el('div', {class: 'bb-device-back'}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
 				if (e.key === 'Escape' && !this.root.querySelector('.bb-menu-pop')) { e.stopPropagation(); if (!onescape?.()) close(); }
@@ -3126,7 +3126,7 @@
 				close();
 				if (now) this.objectForm(clone(now));
 			});
-			const node = el('div', {class: 'bb-device bb-device-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
+			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
 				hosts, tools, setup, el('div', {class: 'bb-device-stage'}, box, names, state, legend));
@@ -3505,7 +3505,6 @@
 				const focus = info.contains(document.activeElement), scroll = info.scrollTop, key = focus && document.activeElement.dataset.key;
 				time.textContent = 'Atualizado às ' + data.time;
 				sums.hidden = tabs.hidden = !model;
-				node.classList.toggle('bb-device-full', !!model);
 				if (!model) {
 					faces.hidden = stage.hidden = true;
 					info.hidden = false;

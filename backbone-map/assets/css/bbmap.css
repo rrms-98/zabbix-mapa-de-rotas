@@ -643,10 +643,10 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-host-link span { min-width: 0; overflow-wrap: anywhere; }
 .bb-host-link .bb-svg { flex: none; width: 16px; height: 16px; color: var(--bb-link); }
 #bbmap .bb-host-link:hover { color: var(--bb-link); text-decoration: underline; }
-.bb-device-back { position: absolute; z-index: 5; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; background: rgba(0, 0, 0, .5); }
-.bb-device { --side: 24px; --row: 11px; display: flex; flex-direction: column; width: min(1440px, 100%); max-height: 100%; font-size: 13px; background: var(--bb-bg); border: 1px solid var(--bb-line); box-shadow: 0 8px 30px rgba(0, 0, 0, .35); outline: 0; }
+/* Ocupa toda a área do mapa. */
+.bb-device-back { position: absolute; z-index: 5; inset: 0; }
+.bb-device { --side: 24px; --row: 11px; display: flex; flex-direction: column; height: 100%; font-size: 13px; background: var(--bb-bg); outline: 0; }
 .bb-device-top { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px var(--side); border-bottom: 1px solid var(--bb-line); }
-.bb-device-full { height: min(980px, 100%); }
 /* O painel e o cartão do mapa voltam quando o equipamento é fechado. */
 #bbmap:has(> .bb-device-back) :is(.bb-panel, .bb-card-tip) { visibility: hidden; }
 .bb-device-name { flex: 1; min-width: 0; }

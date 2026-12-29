@@ -73,7 +73,7 @@ Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rot
 
 ![Equipamento em 3D](imagens/equipamento-3d.webp)
 
-- Se o local tiver mais de um equipamento, a janela abre no que estiver em pior estado. Troque pelos nomes no topo.
+- Se o local tiver mais de um equipamento, a tela abre no que estiver em pior estado. Troque pelos nomes no topo.
 - **Rack**, no topo, mostra o armário do local com todos os equipamentos:
   - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver as portas e os alertas dele. **Esc** volta ao rack inteiro.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
