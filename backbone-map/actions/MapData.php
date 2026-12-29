@@ -75,6 +75,9 @@ class MapData extends Base {
 					array_values(array_filter([$object['hostid'], ...$info['hosts']]))
 				);
 			}
+			elseif ($object['hostid'] && isset($info['rack'][$object['hostid']])) {
+				$object['u'] = $info['rack'][$object['hostid']];
+			}
 			unset($info['hosts'], $info['rack']);
 
 			$object['info'] = (object) $info;

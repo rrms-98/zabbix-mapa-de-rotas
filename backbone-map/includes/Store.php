@@ -144,7 +144,7 @@ class Store {
 			$hosts = $info['hosts'] ?? [];
 
 			if (!is_array($hosts) || count($hosts) >= self::MAX_HOSTS) {
-				throw new Exception('Um ponto aceita até '.self::MAX_HOSTS.' equipamentos.');
+				throw new Exception('Um local aceita até '.self::MAX_HOSTS.' equipamentos.');
 			}
 			$result['hosts'] = array_values(array_unique(array_map([self::class, 'id'], $hosts))) ?: null;
 		}
@@ -164,6 +164,14 @@ class Store {
 				}
 			}
 			$result['rack'] = $rack ?: null;
+		}
+
+		// Tipo do local.
+		if (array_key_exists('place', $info)) {
+			if ($info['place'] !== null && !in_array($info['place'], ['pop', 'dc', 'other'], true)) {
+				throw new Exception('Tipo de local inválido.');
+			}
+			$result['place'] = $info['place'];
 		}
 
 		// O rack do ponto: tamanho, modelo, portas e laterais.

@@ -37,8 +37,8 @@ Se uma rota veio dividida em vários trechos, use **Selecionar**, marque os trec
 ## Desenhar rotas e pontos
 
 - **Desenhar rota:** clique no mapa para marcar o caminho e dê um duplo clique para terminar. **Esc** cancela.
-- **Novo ponto:** marca um POP, uma caixa ou outro local. O ponto pode ser ligado a um host e passa a mostrar os alertas dele.
-- **Vários equipamentos no mesmo local:** clique no ponto, depois em **Editar ponto** e em **+ Outro equipamento**. O mapa sugere os hosts das rotas que terminam ali. O ponto mostra a quantidade e a cor do pior estado. Se os equipamentos já tinham um ponto cada, junte todos em um e apague os outros.
+- **Novo local:** marca um POP, um datacenter ou outro lugar. No mapa, o POP é redondo e o datacenter é quadrado. Ligado a um host, o local passa a mostrar os alertas dele.
+- **Vários equipamentos no mesmo local:** clique no local, depois em **Editar local** e em **+ Outro equipamento**. O mapa sugere os hosts das rotas que terminam ali. O ponto mostra a quantidade e a cor do pior estado. Se os equipamentos já tinham um ponto cada, junte todos em um e apague os outros.
 - **Ajustar o traçado:** na edição da rota, arraste os pontos. Os círculos menores criam um ponto novo, e o botão direito apaga.
 
 ## Vincular as portas
@@ -69,18 +69,18 @@ O botão no canto do painel alterna entre o tamanho amplo e o compacto.
 
 ## Equipamento em 3D
 
-Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rota. Se o Zabbix não informar um modelo suportado, escolha na lista; para quem pode editar, a escolha fica guardada para todos.
+Clique em um local do mapa para abrir o rack, ou no nome do host no painel da rota para abrir só o equipamento. Se o Zabbix não informar um modelo suportado, escolha na lista; para quem pode editar, a escolha fica guardada para todos.
 
 ![Equipamento em 3D](imagens/equipamento-3d.webp)
 
-- Se o local tiver mais de um equipamento, a tela abre no que estiver em pior estado. Troque pelos nomes no topo.
-- **Rack**, no topo, mostra o armário do local com todos os equipamentos:
+- Troque de equipamento pelos nomes no topo.
+- O **Rack** mostra o armário do local com todos os equipamentos:
   - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver a lista de portas e os alertas dele.
   - Com o equipamento perto, clique numa porta, fonte ou ventilador: os dados abrem ao lado, com os gráficos de tráfego e de potência óptica. **Esc** volta um passo por vez.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
   - **Configurar o rack** muda o tamanho (de 4 a 60 U), o modelo (fechado ou aberto), as portas e as laterais, para todos. Só aparece para quem pode editar o mapa. O padrão é um rack fechado de 44 U.
-  - **Organizar** põe cada equipamento no U certo: arraste no desenho ou escreva o número na lista. **Tirar** deixa o equipamento fora do rack, sem apagar do ponto; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.
-  - O U 1 é o de baixo. Equipamento sem U informado fica em posição automática, de cima para baixo. O U também pode ser informado em **Editar ponto**.
+  - **Organizar** põe cada equipamento no U certo: arraste no desenho ou escreva o número na lista. **Tirar** deixa o equipamento fora do rack, sem apagar do local; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.
+  - O U 1 é o de baixo. Equipamento sem U informado fica em posição automática, de cima para baixo. O U também pode ser informado em **Editar local**.
   - Equipamento sem desenho 3D aparece como uma caixa cinza.
 - Arraste para girar e use **Frente** e **Traseira** para trocar a face.
 - Clique em uma porta, fonte ou ventilador para ver os dados.

@@ -299,6 +299,7 @@
 	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
 	const UPTIME_AGE = 300000; // de quanto em quanto tempo o painel relê a disponibilidade da rota
 	const ORDER = ['down', 'high', 'unknown', 'ok']; // do pior para o melhor
+	const PLACES = {pop: 'POP', dc: 'Datacenter', other: 'Outro'};
 	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
 
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
@@ -368,7 +369,7 @@
 			this.tools = el('div', {class: 'bb-tools'},
 				edit && group('tools-edit', 'Editar o mapa',
 					tool('route', 'Desenhar rota', 'Desenhar uma rota no mapa', () => this.startDraw(LINE)),
-					tool('pin', 'Novo ponto', 'Marcar POP, caixa ou outro ponto', () => this.startDraw(POINT)),
+					tool('pin', 'Novo local', 'Marcar POP, datacenter ou outro lugar', () => this.startDraw(POINT)),
 					tool('import', 'Importar KMZ', 'Trazer rotas de um arquivo KMZ ou KML', () => this.fileInput.click()),
 					tool('check', 'Selecionar', 'Selecionar várias rotas para juntar ou apagar', () => this.startMulti())
 				),
@@ -394,7 +395,7 @@
 						onclick: () => { this.toggleSide(false); this.openSide.focus(); }}, icon('collapse'))),
 				this.summary,
 				this.tools,
-				el('div', {class: 'bb-search'}, icon('search'), el('input', {type: 'text', placeholder: 'Buscar rota, serviço ou ponto', 'aria-label': 'Buscar', oninput: (e) => {
+				el('div', {class: 'bb-search'}, icon('search'), el('input', {type: 'text', placeholder: 'Buscar rota, serviço ou local', 'aria-label': 'Buscar', oninput: (e) => {
 					this.search = e.target.value.trim().toLowerCase();
 					this.renderTree();
 				}})),
@@ -871,12 +872,8 @@
 			if (ids.length < 2) {
 				const [one] = ids, object = this.objects.get(one), view = this.mode === 'view';
 				this.onObjectClick(one);
-				// Host com o equipamento já conhecido: o clique no mapa abre o 3D direto.
-				if (view && object.type === POINT) {
-					const hosts = this.hostStates(object).filter(({host_name}) => host_name), rank = ({state, hostid}) => ORDER.indexOf(state) * 2 + !this.devices[hostid];
-					const [first] = [...hosts].sort((a, b) => rank(a) - rank(b));
-					if (hosts.some(({hostid}) => this.devices[hostid])) this.openDevice(first.hostid, first.host_name);
-				}
+				// Local com equipamento: o clique no mapa abre o rack dele.
+				if (view && object.type === POINT && this.hostsOf(object).some(({host_name}) => host_name)) this.openRack(object);
 				return;
 			}
 			this.clickedObject = true;
@@ -1592,15 +1589,28 @@
 					const far = at.distanceTo(point._point);
 					return far <= REACH && ![...this.shapes.values()].some((other) => other !== point && other._point && other._map && at.distanceTo(other._point) < far);
 				};
-				// Mais de um equipamento no local: a quantidade vai dentro da bolinha.
+				// POP é redondo e datacenter é quadrado. Dentro vai a quantidade de equipamentos, se for mais de um, ou o sinal do tipo.
 				const draw = point._updatePath;
 				point._updatePath = () => {
-					draw.call(point);
-					const count = this.hostsOf(this.objects.get(object.objectid)).length, {_ctx: ctx, _drawing: drawing} = point._renderer;
-					if (count < 2 || !drawing || point._empty()) return;
+					const now = this.objects.get(object.objectid) || object, kind = this.kindOf(now), count = this.hostsOf(now).length, {_ctx: ctx, _drawing: drawing} = point._renderer;
+					if (!drawing || point._empty()) return;
+					const {x, y} = point._point, r = point._radius;
+					if (kind === 'dc') {
+						ctx.beginPath();
+						if (ctx.roundRect) ctx.roundRect(x - r, y - r, r * 2, r * 2, 3); else ctx.rect(x - r, y - r, r * 2, r * 2);
+						point._renderer._fillStroke(ctx, point);
+					}
+					else draw.call(point);
+					if (kind === 'other' && count < 2) return;
 					ctx.save();
 					ctx.globalAlpha = point.options.fillOpacity;
 					ctx.fillStyle = this.stateOf(object.objectid) === 'high' ? '#1f2c33' : '#fff';
+					if (count < 2) {
+						if (kind === 'dc') for (const row of [-4, -1, 2]) ctx.fillRect(x - 4.5, y + row, 9, 2);
+						else { ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); }
+						ctx.restore();
+						return;
+					}
 					ctx.font = 'bold 11px Arial, sans-serif';
 					ctx.textAlign = 'center';
 					ctx.textBaseline = 'middle';
@@ -1623,9 +1633,12 @@
 			return line.on('add', () => line.casing.addTo(this.map)).on('remove', () => line.casing.remove());
 		}
 
-		/* Equipamentos de um ponto. O primeiro é o principal. */
+		/* Tipo do local. Ponto antigo, de antes dos tipos: com equipamento é POP. */
+		kindOf(object) { return object.info?.place || (this.hostsOf(object).length ? 'pop' : 'other'); }
+
+		/* Equipamentos de um local. O primeiro é o principal. */
 		hostsOf(object) {
-			return object?.hosts || (object?.hostid ? [{hostid: object.hostid, host_name: object.host_name}] : []);
+			return object?.hosts || (object?.hostid ? [{hostid: object.hostid, host_name: object.host_name, u: object.u}] : []);
 		}
 
 		hostStates(object) {
@@ -1636,9 +1649,9 @@
 			});
 		}
 
-		/* O ponto que junta este host com outros, se houver. */
+		/* O local onde este host está, se houver. */
 		placeOf(hostid) {
-			return [...this.objects.values()].find((object) => object.hosts?.length > 1 && object.hosts.some((host) => String(host.hostid) === String(hostid)));
+			return [...this.objects.values()].find((object) => object.type === POINT && this.hostsOf(object).some((host) => String(host.hostid) === String(hostid)));
 		}
 
 		stateOf(id) {
@@ -1653,7 +1666,7 @@
 			const active = id === this.selected || this.multi.has(id) || !!this.lag && this.lagRoutes(this.lag).includes(id);
 			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
 			if (object.type === POINT) {
-				shape.setStyle({radius: this.hostsOf(object).length > 1 ? 10 : 7, color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
+				shape.setStyle({radius: this.hostsOf(object).length > 1 || this.kindOf(object) === 'dc' ? 10 : this.kindOf(object) === 'pop' ? 8 : 7, color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
 				return;
 			}
 			const down = this.stateOf(id) === 'down';
@@ -1699,7 +1712,7 @@
 			const LABELS = {ok: 'Sem alertas', high: 'Com alerta', down: 'Com problema'}, hosts = this.hostStates(object), many = hosts.length > 1;
 			const state = status && (LABELS[status.state] ? status.state : 'unknown'), problems = hosts.flatMap((host) => host.problems.map((one) => ({...one, ...many && {host: host.host_name}}))).sort((a, b) => b.severity - a.severity);
 			const model = window.BbDevice?.MODELS[this.devices[hosts[0].hostid]]?.label, host = hosts[0].host_name || 'Host sem acesso';
-			const facts = [...many ? [`${hosts.length} equipamentos`] : [host !== object.name && host, model], object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
+			const facts = [PLACES[this.kindOf(object)], ...many ? [`${hosts.length} equipamentos`] : [host !== object.name && host, model], object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const routes = [...this.objects.values()].filter(({type}) => type === LINE).map((route) => {
 				const ends = route.links.flatMap((link, index) => ['a', 'b'].filter((side) => link[side] && hosts.some(({hostid}) => String(link[side].hostid) === String(hostid))).map((side) => this.status[route.objectid]?.links?.[index]?.[side] || {}));
 				return ends.length && {route, ends, state: STATES[this.stateOf(route.objectid)] ? this.stateOf(route.objectid) : 'unknown'};
@@ -1721,7 +1734,7 @@
 					this.alertLines(problems.slice(0, 3)), more(problems, 3)),
 				routes.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Rotas', el('span', {}, String(routes.length))),
 					routes.slice(0, 3).map((one) => el('div', {class: 'bb-tip-route-line'}, el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.route.name), el('small', {class: 'bb-muted'}, traffic(one)))), more(routes, 3)),
-				el('div', {class: 'bb-tip-foot bb-muted'}, hosts.some(({hostid, host_name}) => host_name && this.devices[hostid]) ? `Clique para ver ${many ? 'os equipamentos' : 'o equipamento'} em 3D` : 'Clique para ver os detalhes'));
+				el('div', {class: 'bb-tip-foot bb-muted'}, hosts.some(({host_name}) => host_name) ? 'Clique para abrir o rack' : 'Clique para ver os detalhes'));
 		}
 
 		/* Download e upload de uma porta, com a miniatura das últimas horas. */
@@ -1869,7 +1882,7 @@
 			if (this.search && !multi) {
 				// A busca olha as três listas de uma vez.
 				this.lists.hidden = true;
-				const nodes = Object.entries({routes: 'Enlaces e pontos', services: 'Serviços', lag: 'Enlaces protegidos'}).flatMap(([name, label]) => {
+				const nodes = Object.entries({routes: 'Enlaces e locais', services: 'Serviços', lag: 'Enlaces protegidos'}).flatMap(([name, label]) => {
 					const found = parts[name]();
 					return found.length ? [el('div', {class: 'bb-list-head'}, label), ...found] : [];
 				});
@@ -2113,7 +2126,7 @@
 
 		drawBar() {
 			const {type, points} = this.draft;
-			if (type === POINT) this.setBar('Clique no mapa onde fica o ponto.', button('Cancelar', () => this.cancelDraw()));
+			if (type === POINT) this.setBar('Clique no mapa onde fica o local.', button('Cancelar', () => this.cancelDraw()));
 			else this.setBar(
 				points.length ? `${plural(points.length, 'ponto', 'pontos')} · ${km(lengthOf([points]))}` : 'Clique no mapa para começar a rota.',
 				...(points.length ? [button('Desfazer', () => this.undoDraw())] : []),
@@ -2208,7 +2221,7 @@
 			if (object.type === POINT) {
 				L.marker(object.geom, {icon: handle('bb-main'), draggable: true}).addTo(handles)
 					.on('dragend', (e) => { const p = e.target.getLatLng(); object.geom = [p.lat, p.lng]; });
-				this.setBar('Arraste o ponto para mudar o lugar.');
+				this.setBar('Arraste a marca para mudar o lugar.');
 				return;
 			}
 			const bounds = this.map.getBounds();
@@ -2297,7 +2310,7 @@
 			// Com os dois lados, a distância aparece no desenho do enlace.
 			const paired = ends.some(({side, index}) => side === 'a' && ends.some((one) => one.side === 'b' && one.index === index));
 			const facts = [object.type === LINE && !paired && ['Traçado', km(object.length_m)], object.type === LINE && object.info?.fiber_m && ['Fibra', km(object.info.fiber_m)],
-				object.grp && ['Pasta', object.grp], descr && short && ['Descrição', descr]].filter(Boolean);
+				object.type === POINT && ['Tipo', PLACES[this.kindOf(object)]], object.grp && ['Pasta', object.grp], descr && short && ['Descrição', descr]].filter(Boolean);
 			if (facts.length) content.push(el('p', {class: 'bb-muted bb-facts'}, facts.map(([name, value]) => el('span', {}, name + ' ', el('b', {}, value)))));
 			if (descr && !short) content.push(el('p', {class: 'bb-descr'}, descr));
 
@@ -2321,8 +2334,9 @@
 					host.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + host.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
 			}
 			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
-			if (this.config.can_edit || object.type === LINE) {
-				content.push(el('div', {class: 'bb-actions'}, this.config.can_edit && button('Editar', () => this.objectForm(clone(object)), ''),
+			const racked = object.type === POINT && this.hostsOf(object).some(({host_name}) => host_name);
+			if (this.config.can_edit || object.type === LINE || racked) {
+				content.push(el('div', {class: 'bb-actions'}, racked && button('Abrir rack', () => this.openRack(this.objects.get(id)), ''), this.config.can_edit && button('Editar', () => this.objectForm(clone(object)), ''),
 					object.type === LINE && button('Rompimento', () => this.faultForm(id)),
 					object.type === LINE && button('Potência', () => this.opticForm(id)),
 					this.config.can_edit && this.confirmButton('Apagar', 'Apagar mesmo?', async () => {
@@ -2596,7 +2610,7 @@
 			const ends = [];
 			for (const object of this.objects.values()) {
 				const {type, geom, name, links} = object;
-				if (type === POINT && this.hostsOf(object).some((host) => host.hostid === hostid)) return {at: geom, from: `no ponto ${name}`};
+				if (type === POINT && this.hostsOf(object).some((host) => host.hostid === hostid)) return {at: geom, from: `no local ${name}`};
 				if (type !== LINE) continue;
 				const side = ['a', 'b'].find((s) => links.some((link) => link[s]?.hostid === hostid));
 				if (side) ends.push({name, tips: [geom[0][0], geom[geom.length - 1].slice(-1)[0]], side});
@@ -3045,7 +3059,7 @@
 				const list = this.hostStates(now).filter(({host_name}) => host_name);
 				bar.replaceChildren(tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), 'Rack'),
 					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), one.host_name)));
-				bar.hidden = list.length < 2;
+				bar.hidden = !list.length;
 				if (focus) bar.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
 			};
 			bar.refresh();
@@ -3128,13 +3142,13 @@
 			let frame = {...BbDevice.RACK, ...place.info?.frame};
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; if (part) setPart(null); view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
-			const edit = this.config.can_edit && this.mode === 'view', change = edit && button('Editar ponto', () => {
+			const edit = this.config.can_edit && this.mode === 'view', change = edit && button('Editar local', () => {
 				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
 			});
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
 				hosts, tools, setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, aside));
 			const unsaved = () => {
@@ -3252,7 +3266,7 @@
 				const error = el('span', {class: 'bb-error-text', role: 'alert'});
 				const show = () => {
 					const at = Number(size.value), whole = Number.isInteger(at) && at >= 4 && at <= 60, fit = whole && view.arrange({...draft, size: at});
-					error.textContent = !whole ? 'O tamanho vai de 4 a 60 U.' : fit ? '' : 'Os equipamentos deste ponto não cabem nesse tamanho.';
+					error.textContent = !whole ? 'O tamanho vai de 4 a 60 U.' : fit ? '' : 'Os equipamentos deste local não cabem nesse tamanho.';
 					if (fit) draft.size = at;
 					save.disabled = !fit;
 					doors.forEach((node) => { node.hidden = draft.kind !== 'closed'; });
@@ -3347,7 +3361,7 @@
 						// Host que esta pessoa não pode ver continua onde estava.
 						for (const {hostid, u} of this.hostsOf(now)) if (seats.has(hostid)) rack[hostid] = seats.get(hostid); else if (u != null) rack[hostid] = u;
 						await this.edit('save_info', {objectid: place.objectid, info: {rack}});
-						for (const host of [...now.hosts || [], ...items]) if (host.hostid in rack) host.u = rack[host.hostid];
+						for (const host of [...now.hosts || [now], ...items]) if (host.hostid in rack) host.u = rack[host.hostid];
 						if (closed) return;
 						end();
 						this.message('Posições salvas.');
@@ -3474,14 +3488,13 @@
 			const time = el('span', {class: 'bb-muted'});
 			// Outros equipamentos do mesmo local: um botão para cada um.
 			const place = this.placeOf(hostid), hosts = place && this.hostsBar(place, hostid), drawHosts = () => hosts.refresh();
-			// O painel do ponto fica atrás desta janela: a edição dele começa daqui também.
-			const point = place || [...this.objects.values()].find((object) => object.type === POINT && this.hostsOf(object).some((host) => String(host.hostid) === String(hostid)));
-			const change = edit && point && this.mode === 'view' && button('Editar ponto', () => {
-				const now = this.objects.get(point.objectid);
+			// O painel do local fica atrás desta janela: a edição dele começa daqui também.
+			const change = edit && place && this.mode === 'view' && button('Editar local', () => {
+				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
 			});
-			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste ponto';
+			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste local';
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
@@ -3959,13 +3972,13 @@
 				const full = rows.every(({a}) => a) && rows.length < 20, near = full || rows.length === 1 ? this.hostsNear(object.geom).filter(({hostid}) => !has(hostid)).slice(0, 5) : [];
 				box.replaceChildren(...rows.map((row, i) => el('div', {}, this.endPicker(row, 'a', false, () => {
 					if (row.a && has(row.a.hostid, row)) {
-						this.message(`${row.a.host_name} já está neste ponto.`, true);
+						this.message(`${row.a.host_name} já está neste local.`, true);
 						delete row.a;
 					}
 					else if (!row.a && rows.length > 1) rows.splice(rows.indexOf(row), 1);
 					draw();
-				}, true, rows.length > 1 ? `Equipamento ${i + 1}` : 'Host deste ponto'),
-					row.a && rows.length > 1 && el('label', {class: 'bb-hosts-u'}, 'Posição no rack (U)', el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: row.u || '', placeholder: row.out ? 'Fora do rack' : 'Opcional', oninput: (e) => { row.u = e.target.value; }})),
+				}, true, rows.length > 1 ? `Equipamento ${i + 1}` : 'Equipamento deste local'),
+					row.a && el('label', {class: 'bb-hosts-u'}, 'Posição no rack (U)', el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: row.u || '', placeholder: row.out ? 'Fora do rack' : 'Opcional', oninput: (e) => { row.u = e.target.value; }})),
 					!row.a && rows.length > 1 && button('Cancelar', () => { rows.splice(rows.indexOf(row), 1); draw(); }, 'btn-link'))),
 				...[full && button('+ Outro equipamento', () => { rows.push({}); draw(); box.querySelector('.bb-end input')?.focus(); }, 'btn-link'),
 					near.length > 0 && el('div', {class: 'bb-hosts-near'}, el('span', {class: 'bb-muted'}, 'Das rotas que terminam aqui:'),
@@ -3982,7 +3995,7 @@
 		objectForm(object, replaced = []) {
 			this.dismissFocus(false);
 			this.setBar();
-			const names = {[LINE]: 'rota', [POINT]: 'ponto', [AREA]: 'área'};
+			const names = {[LINE]: 'rota', [POINT]: 'local', [AREA]: 'área'};
 			const layer = this.layerSelect(object.layerid || this.lastLayer || this.layers[0]?.layerid);
 			const name = el('input', {type: 'text', value: object.name, maxLength: 255});
 			const grp = el('input', {type: 'text', value: object.grp, maxLength: 255});
@@ -3992,7 +4005,7 @@
 			const pair = (...nodes) => el('div', {class: 'bb-pair'}, nodes);
 			const content = [pair(this.field('Nome', name), this.field('Camada', layer.node))];
 			const fiber = el('input', {type: 'text', inputMode: 'decimal', value: object.info?.fiber_m ? inKm(object.info.fiber_m) : '', placeholder: 'Ex.: 68,2'});
-			let host = null;
+			let host = null, kind = null;
 
 			if (object.type === LINE) {
 				this.lengthLabel = el('span', {}, km(lengthOf(object.geom)));
@@ -4002,7 +4015,10 @@
 			}
 			else if (object.type === POINT) {
 				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}, u: one.u ? String(one.u) : '', out: one.u === 0}));
-				content.push(this.field('Pasta', grp), this.hostsEditor(object, host));
+				kind = object.info?.place || (object.objectid ? this.kindOf(object) : 'pop');
+				content.push(host.some(({a}) => a.host_name === object.name) && el('p', {class: 'bb-muted bb-hint'}, 'Este local ainda tem o nome do equipamento. Escreva o nome do lugar, por exemplo "POP Centro".'),
+					this.field('Tipo do local', BbUi.choices({kind: 'segments', label: 'Tipo do local', value: kind, options: PLACES, onchange: (value) => { kind = value; }})),
+					this.field('Pasta', grp), this.hostsEditor(object, host));
 			}
 			else content.push(this.field('Pasta', grp));
 			content.push(el('h5', {}, 'Aparência'), pair(this.field('Cor do desenho', color), object.type !== POINT && this.field('Espessura', width)));
@@ -4019,7 +4035,7 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host?.filter(({a}) => a).map(({a, u}) => [a.hostid, u || '']), name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
+			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host?.filter(({a}) => a).map(({a, u}) => [a.hostid, u || '']), kind, name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
@@ -4030,19 +4046,19 @@
 				if (fiber.value.trim() && !(fiberKm > 0)) { fiber.focus(); this.message('Escreva o comprimento da fibra em km, por exemplo 68,2.', true); return; }
 				if (object.links.some((link) => [link.a, link.b].some((end) => end?.ref && !Number.isFinite(end.ref.rx)))) { this.message('Escreva a potência normal em dBm, por exemplo -18,5, ou desligue o aviso.', true); return; }
 				const tall = object.info?.frame?.size || BbDevice.RACK.size, racked = (host || []).filter(({a, u}) => a && u?.trim()), rack = {};
-				for (const {a, u} of host?.filter(({a}) => a).length > 1 ? racked : []) {
+				for (const {a, u} of racked) {
 					const at = Number(u);
 					if (!Number.isInteger(at) || at < 1 || at > tall) { this.message(`A posição de ${a.host_name} vai de 1 a ${tall}, que é o tamanho do rack.`, true); return; }
 					if (Object.values(rack).includes(at)) { this.message(`O U ${at} está em dois equipamentos.`, true); return; }
 					rack[a.hostid] = at;
 				}
 				// Quem foi tirado em Organizar continua fora do rack.
-				if (host?.filter(({a}) => a).length > 1) for (const {a, u, out} of host) if (a && out && !u?.trim()) rack[a.hostid] = 0;
+				for (const {a, u, out} of host || []) if (a && out && !u?.trim()) rack[a.hostid] = 0;
 				save.disabled = true;
 				const {leave} = this, [hostid = null, ...others] = (host || []).map(({a}) => a?.hostid).filter(Boolean);
 				this.leave = null;
 				try {
-					const data = {...object, info: object.type === POINT ? {hosts: others, rack} : object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
+					const data = {...object, info: object.type === POINT ? {hosts: others, rack, place: kind} : object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
 						hostid, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
 					const result = await this.edit(replaced.length ? 'replace_objects' : 'save_objects', {objects: [data], objectids: replaced});
 					this.lastLayer = data.layerid;
@@ -4769,7 +4785,7 @@
 				};
 				const objects = data.objects.map(({host, hosts: more, rack, ...object}) => {
 					const [hostid = null, ...others] = [host, ...(more || [])].map((name) => hosts[name]).filter(Boolean);
-					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...(others.length && {info: {...object.info, hosts: others, rack: Object.fromEntries(Object.entries(rack || {}).filter(([name]) => hosts[name]).map(([name, u]) => [hosts[name], u]))}}),
+					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...((others.length || rack) && {info: {...object.info, hosts: others, rack: Object.fromEntries(Object.entries(rack || {}).filter(([name]) => hosts[name]).map(([name, u]) => [hosts[name], u]))}}),
 					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)};
 				});
 				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; }, saved);
