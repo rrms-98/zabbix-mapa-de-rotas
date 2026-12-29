@@ -78,7 +78,8 @@ Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rot
   - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver as portas e os alertas dele. **Esc** volta ao rack inteiro.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
   - **Configurar o rack** muda o tamanho (de 4 a 60 U), o modelo (fechado ou aberto), as portas e as laterais, para todos. Só aparece para quem pode editar o mapa. O padrão é um rack fechado de 44 U.
-  - Para cada equipamento ficar no lugar certo, informe a **Posição no rack (U)** em **Editar ponto**. Sem ela, a posição é automática, de cima para baixo.
+  - **Organizar** põe cada equipamento no U certo: arraste no desenho ou escreva o número na lista. **Tirar** deixa o equipamento fora do rack, sem apagar do ponto; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.
+  - O U 1 é o de baixo. Equipamento sem U informado fica em posição automática, de cima para baixo. O U também pode ser informado em **Editar ponto**.
   - Equipamento sem desenho 3D aparece como uma caixa cinza.
 - Arraste para girar e use **Frente** e **Traseira** para trocar a face.
 - Clique em uma porta, fonte ou ventilador para ver os dados.

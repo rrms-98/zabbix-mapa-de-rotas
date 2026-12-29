@@ -149,7 +149,7 @@ class Store {
 			$result['hosts'] = array_values(array_unique(array_map([self::class, 'id'], $hosts))) ?: null;
 		}
 
-		// Posição de cada equipamento no rack: [hostid => U de baixo].
+		// Posição de cada equipamento no rack: [hostid => U de baixo, ou 0 fora do rack].
 		if (array_key_exists('rack', $info)) {
 			$rack = $info['rack'] ?? [];
 
@@ -159,7 +159,7 @@ class Store {
 			foreach ($rack as $hostid => $unit) {
 				self::id($hostid);
 
-				if (!is_int($unit) || $unit < 1 || $unit > 60) {
+				if (!is_int($unit) || $unit < 0 || $unit > 60) {
 					throw new Exception('Posição no rack inválida.');
 				}
 			}

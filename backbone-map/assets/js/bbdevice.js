@@ -1064,6 +1064,21 @@
 	const full = (path) => new URL(path, location.href).href;
 
 	/* O equipamento de um modelo, pronto para entrar na cena. */
+	/* Solta tudo de um desenho que não volta mais. A imagem de cada textura também: sem isso ela fica
+	   na memória até o navegador resolver limpar, e abrir e fechar o rack várias vezes derruba a página. */
+	const release = (root) => root.traverse((node) => {
+		node.geometry?.dispose();
+		for (const material of [node.material || []].flat()) {
+			for (const value of Object.values(material)) {
+				if (!value?.isTexture) continue;
+				const image = value.image;
+				value.dispose();
+				if (image?.close) image.close();
+				else if (image instanceof HTMLCanvasElement) image.width = image.height = 0;
+			}
+			material.dispose();
+		}
+	});
 	const create = async ({T, GLTFLoader}, model, name, models, progress) => {
 		let device = model.make ? MAKERS[model.make](T) : model.size ? build(T, model) : (await new GLTFLoader().loadAsync(full(models + (model.file || name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
 		if (model.print) adapt(T, device, model);
@@ -1131,7 +1146,7 @@
 			});
 			canvas.addEventListener('pointermove', (e) => {
 				const id = e.buttons ? null : this.at(e);
-				canvas.style.cursor = id ? 'pointer' : 'grab';
+				canvas.style.cursor = !id ? 'grab' : this.sorting && id !== 'door' ? 'ns-resize' : 'pointer';
 				this.hover(id, e);
 			});
 			canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
@@ -1371,13 +1386,7 @@
 		}
 
 		free() {
-			(this.scene || this.device)?.traverse((node) => {
-				node.geometry?.dispose();
-				for (const material of [node.material || []].flat()) {
-					for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
-					material.dispose();
-				}
-			});
+			if (this.scene || this.device) release(this.scene || this.device);
 		}
 
 		close() {
@@ -1422,7 +1431,8 @@
 	};
 
 	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
-	   items: [{key, name, model: nome em MODELS ou nada, u}]. frame: como RACK. */
+	   items: [{key, hostid, name, model: nome em MODELS ou nada, u}]. frame: como RACK.
+	   u é o U de baixo do host: 0 é fora do rack, e nada é posição automática. As unidades de uma pilha andam juntas. */
 	class Rack extends View {
 		constructor(box, items, frame, paths, on) {
 			super(box, {lens: 14}, 'rack', paths, on);
@@ -1460,18 +1470,105 @@
 				this.units.set(item.key, unit);
 				this.scene.add(group);
 				const face = Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
-				return {key: item.key, u: item.u, unit, group, bounds, front, wide: size.x, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
+				return {key: item.key, hostid: item.hostid, u: item.u, unit, group, bounds, front, wide: size.x, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
 			});
+			this.blocks = new Map();
+			for (const one of this.placed) {
+				const block = this.blocks.get(one.hostid) || {hostid: one.hostid, u: one.u, size: 0, units: []};
+				block.units.push(one);
+				block.size += one.size;
+				this.blocks.set(one.hostid, block);
+			}
 			// Cadastro maior que o rack: ele cresce para mostrar tudo.
-			while (!stack(this.placed, this.frameNow.size)) this.frameNow.size++;
+			while (!stack(this.inside(), this.frameNow.size)) this.frameNow.size++;
 			this.arrange(this.frameNow);
 			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
 			this.look(kit);
+			this.sort();
+		}
+
+		inside() { return [...this.blocks.values()].filter(({u}) => u !== 0); }
+
+		/* Onde cada host está: Map(hostid => U de baixo, ou 0 fora do rack). */
+		seats() { return new Map([...this.blocks].map(([hostid, {u, at}]) => [hostid, u === 0 ? 0 : at])); }
+
+		/* Leva os hosts para estes lugares. Devolve false, sem mudar nada, se não couberem. */
+		seat(seats) {
+			const before = [...this.blocks.values()].map((block) => [block, block.u]);
+			for (const [hostid, u] of seats) if (this.blocks.has(hostid)) this.blocks.get(hostid).u = u;
+			if (this.arrange(this.frameNow)) return true;
+			for (const [block, u] of before) block.u = u;
+			return false;
+		}
+
+		/* U livre mais perto do pedido, para um host. 0 se não houver. */
+		vacant(hostid, wanted) {
+			const {size} = this.blocks.get(hostid), others = this.inside().filter((block) => block.hostid !== hostid);
+			let best = 0;
+			for (let u = 1; u + size - 1 <= this.frameNow.size; u++) {
+				if (others.some((block) => u < block.at + block.size && block.at < u + size)) continue;
+				if (!best || Math.abs(u - wanted) < Math.abs(best - wanted)) best = u;
+			}
+			return best;
+		}
+
+		/* Com "sorting" ligado, arrastar um equipamento muda o U dele em vez de girar o rack. */
+		sort() {
+			const canvas = this.renderer.domElement, {T} = this, ray = new T.Raycaster();
+			let plane = null, first = 0, from = 0;
+			const height = (e) => {
+				const area = canvas.getBoundingClientRect(), hit = new T.Vector3();
+				ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
+				return ray.ray.intersectPlane(plane, hit) ? hit.y : null;
+			};
+			// Na fase de captura: tem de chegar antes do controle que gira a câmera.
+			this.box.addEventListener('pointerdown', (e) => {
+				if (!this.sorting || this.held || e.button) return;
+				const block = this.blocks.get(this.placed.find(({key}) => key === this.at(e))?.hostid);
+				if (!block) return;
+				const back = this.camera.position.z < this.center.z, z = back ? -Math.max(...block.units.map(({depth}) => depth)) : 0;
+				plane = new T.Plane(new T.Vector3(0, 0, 1), -z);
+				first = height(e);
+				if (first === null) return;
+				from = block.at;
+				this.held = block;
+				this.wasPosed = this.posed;
+				this.controls.enabled = false;
+				canvas.setPointerCapture(e.pointerId);
+				this.outline();
+			}, true);
+			this.box.addEventListener('pointermove', (e) => {
+				if (!this.held) return;
+				const now = height(e), u = now !== null && this.vacant(this.held.hostid, from + Math.round((now - first) / RACK_U));
+				if (!u || u === this.held.at) return;
+				this.lift(this.held, u);
+				this.on.moved(this.held.hostid, u, false);
+			}, true);
+			const drop = () => {
+				if (!this.held) return;
+				const {hostid, at} = this.held;
+				this.held = null;
+				this.controls.enabled = true;
+				this.outline();
+				if (at !== from) this.on.moved(hostid, at, true);
+			};
+			for (const name of ['pointerup', 'pointercancel']) this.box.addEventListener(name, drop, true);
+		}
+
+		/* Sobe ou desce um host sem remontar o rack. */
+		lift(block, u) {
+			const move = (u - block.at) * RACK_U;
+			for (const {group, tray, unit} of block.units) {
+				for (const node of [group, tray, unit.hit]) if (node) { node.position.y += move; node.updateMatrixWorld(true); }
+				unit.high += move;
+			}
+			block.at = u;
+			this.draw();
 		}
 
 		/* Monta o rack com este tamanho e estas portas e põe os equipamentos no lugar. Devolve false se não couberem. */
 		arrange(frame) {
-			const {T} = this, spots = stack(this.placed, frame.size);
+			const {T} = this, spots = stack(this.inside(), frame.size), high = this.high;
 			if (!spots) return false;
 			this.frameNow = {...frame};
 			if (this.shell) { this.shell.removeFromParent(); this.drop(this.shell); }
@@ -1479,24 +1576,29 @@
 			this.scene.add(this.shell);
 			this.deep = Math.max(80, Math.max(...this.placed.map(({depth}) => depth)) + 28);
 			this.high = CASE.base + frame.size * RACK_U + CASE.top;
-			for (const [one, u] of spots) {
-				const y = CASE.base + (u - 1) * RACK_U, {min, max} = one.bounds;
-				one.group.position.set(-(min.x + max.x) / 2, y + .04 - min.y, -one.front);
-				one.group.updateMatrixWorld(true);
-				this.frameOf(one, y);
+			for (const one of this.placed) { one.group.visible = false; one.tray = one.unit.hit = one.unit.edge = null; }
+			for (const [block, u] of spots) {
+				let y = CASE.base + (u - 1) * RACK_U;
+				block.at = u;
+				for (const one of block.units) {
+					const {min, max} = one.bounds;
+					one.group.visible = true;
+					one.group.position.set(-(min.x + max.x) / 2, y + .04 - min.y, -one.front);
+					one.group.updateMatrixWorld(true);
+					this.frameOf(one, y);
+					y += one.size * RACK_U;
+				}
 			}
 			this.cabinet(frame);
 			this.dress();
 			this.center = new T.Vector3(0, this.high / 2, CASE.front - this.deep / 2);
-			if (this.camera) { this.far = null; this.resize(); }
+			// Do mesmo tamanho, a câmera fica onde a pessoa deixou.
+			if (this.camera) { if (high !== this.high) { this.far = null; this.resize(); } else this.outline(); }
 			return true;
 		}
 
 		drop(group) {
-			group.traverse((node) => {
-				node.geometry?.dispose();
-				for (const material of [node.material || []].flat()) { material.map?.dispose(); material.dispose(); }
-			});
+			release(group);
 		}
 
 		/* Equipamento sem desenho: caixa cinza com o nome e uma luz na cor do estado. */
@@ -1523,9 +1625,10 @@
 			hit.updateMatrixWorld(true);
 			Object.assign(one.unit, {hit, edge, high: y + high / 2, deep: one.depth});
 			if (one.wide > 40) return;
-			const steel = std('#7f868b', .65, .2);
-			block(this.shell, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
-			for (const side of [-1, 1]) block(this.shell, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
+			const steel = std('#7f868b', .65, .2), tray = one.tray = new T.Group();
+			this.shell.add(tray);
+			block(tray, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
+			for (const side of [-1, 1]) block(tray, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
 		}
 
 		/* Trilhos numerados, estrutura e, no armário fechado, laterais e portas. */
@@ -1655,7 +1758,7 @@
 		}
 
 		outline() {
-			for (const [key, {edge}] of this.units) if (edge) edge.visible = key === this.over || key === this.near;
+			for (const [key, {edge}] of this.units) if (edge) edge.visible = key === this.over || key === this.near || !!this.held?.units.some((one) => one.key === key);
 			this.draw();
 		}
 
@@ -1664,7 +1767,7 @@
 			ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
 			// Porta fechada e lateral ficam na frente dos equipamentos também para o mouse.
 			const doors = this.bare.doors ? [] : Object.values(this.doors).map((door) => door.userData.hit), walls = this.walls?.visible ? this.walls.children : [];
-			return ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit), ...doors, ...walls], false)[0]?.object.userData.id ?? null;
+			return ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit).filter(Boolean), ...doors, ...walls], false)[0]?.object.userData.id ?? null;
 		}
 
 		/* Aproxima de um equipamento, ou volta ao rack inteiro sem "key". */
@@ -1739,10 +1842,11 @@
 				this.renderer.render(this.scene, this.camera);
 				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, shown = !!this.names && !this.near;
 				const corners = [-1, 1].flatMap((side) => [CASE.front, CASE.front - this.deep].map((z) => [side * (CASE.half + 1.5), z]));
-				const spots = [...this.units].map(([key, {high}]) => {
+				const spots = this.inside().flatMap(({at, units}) => units.map(({key, size, unit}, i) => {
+					const u = at + units.slice(0, i).reduce((sum, one) => sum + one.size, 0), {high} = unit;
 					const all = corners.map(([x, z]) => new T.Vector3(x, high, z).project(this.camera));
-					return {key, x: (Math.max(...all.map(({x}) => x)) + 1) / 2 * w, y: (1 - all.reduce((sum, {y}) => sum + y, 0) / 4) / 2 * h, shown};
-				}).sort((a, b) => a.y - b.y);
+					return {key, x: (Math.max(...all.map(({x}) => x)) + 1) / 2 * w, y: (1 - all.reduce((sum, {y}) => sum + y, 0) / 4) / 2 * h, shown, u: size > 1 ? `U ${u}–${u + size - 1}` : `U ${u}`};
+				})).sort((a, b) => a.y - b.y);
 				// Vizinhos no rack têm menos altura do que o texto: empurra para não encostarem.
 				const GAP = 22;
 				for (let i = 1; i < spots.length; i++) spots[i].y = Math.max(spots[i].y, spots[i - 1].y + GAP);

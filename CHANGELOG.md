@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.84** — Botão **Organizar** no rack: arraste o equipamento para o U certo, ou escreva o número, tire e coloque de volta. O U aparece ao lado do nome.
 - **1.83** — O equipamento e o rack em 3D abrem ocupando toda a área do mapa.
 - **1.82** — Rack inteiro em 3D, com tamanho em U, portas e laterais configuráveis. Clicar num equipamento aproxima a câmera.
 - **1.81** — Rack em 3D com todos os equipamentos do ponto, e a posição (U) de cada um no cadastro.

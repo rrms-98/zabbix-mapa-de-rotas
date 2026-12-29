@@ -3117,7 +3117,8 @@
 			const {MODELS} = BbDevice, list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
 			let view = null, closed = false, side = 'front', items = [];
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
-			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {class: 'bb-rack-tools'}), setup = el('div', {class: 'bb-rack-setup', hidden: true});
+			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {class: 'bb-rack-tools'}), setup = el('div', {class: 'bb-rack-setup', hidden: true}), sorter = el('div', {class: 'bb-rack-sorter', hidden: true});
+			let sorting = null; // modo Organizar: {dirty, moved, focus, end}
 			let frame = {...BbDevice.RACK, ...place.info?.frame};
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
@@ -3128,10 +3129,17 @@
 			});
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
-					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				hosts, tools, setup, el('div', {class: 'bb-device-stage'}, box, names, state, legend));
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
+				hosts, tools, setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend), sorter));
+			const unsaved = () => {
+				if (!sorting?.dirty()) return false;
+				this.message('Salve ou cancele a organização do rack antes de sair.', true);
+				return true;
+			};
 			// Esc desfaz um passo por vez: a configuração, a aproximação e só então a janela.
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
+				if (unsaved()) return true;
+				if (sorting) { sorting.end(); return true; }
 				if (!setup.hidden) { closeSetup(); return true; }
 				if (view?.near) { view.zoom(); return true; }
 				return false;
@@ -3146,12 +3154,13 @@
 					doors && !bare.doors && tool('open', opened ? 'Fechar a porta' : 'Abrir a porta', () => view.set({opened: !opened})),
 					doors && tool('doors', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
 					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}})),
-					edit && tool('setup', 'Configurar o rack', () => { setup.hidden ? openSetup() : closeSetup(); })
+					edit && !sorting && tool('sort', 'Organizar', () => { if (!setup.hidden) closeSetup(); openSorter(); }),
+					edit && !sorting && tool('setup', 'Configurar o rack', () => { setup.hidden ? openSetup() : closeSetup(); })
 				].filter(Boolean));
 				tools.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
 				legend.replaceChildren(...item ? [el('strong', {}, item.name), button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => view.zoom())]
-					: [items.some(({u}) => !u) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
+					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
 			};
@@ -3195,6 +3204,91 @@
 				show();
 				size.focus();
 			};
+			/* Organizar: arrastar no desenho ou escrever o U na lista. Só vale para todos depois de salvar. */
+			const openSorter = () => {
+				if (view.near) view.zoom();
+				view.set({opened: true});
+				const before = new Map([...view.blocks].map(([hostid, {u}]) => [hostid, u])), start = view.seats(), tall = view.frameNow.size;
+				// Quem estava em posição automática passa a ter um U, para não sair do lugar quando outro se mexe.
+				let seats = new Map(start);
+				view.seat(seats);
+				const nameOf = (hostid) => list.find((host) => host.hostid === hostid).host_name, sizeOf = (hostid) => view.blocks.get(hostid).size;
+				const rows = el('div', {class: 'bb-rack-rows'}), error = el('div', {class: 'bb-error-text', role: 'alert'}), inputs = new Map();
+				const dirty = () => [...inputs].some(([hostid, input]) => input.value.trim() !== String(seats.get(hostid))) || [...seats].some(([hostid, u]) => u !== (before.get(hostid) ?? start.get(hostid)));
+				const fail = (text) => { error.textContent = text; save.disabled = !!text; };
+				// Confere a lista inteira de uma vez: assim dá para trocar dois equipamentos de lugar.
+				const check = () => {
+					const next = new Map(seats), taken = new Map();
+					for (const [hostid, input] of inputs) {
+						const u = Number(input.value), size = sizeOf(hostid), last = tall - size + 1;
+						if (!Number.isInteger(u) || u < 1 || u > last) { fail(`O U de ${nameOf(hostid)} vai de 1 a ${last}.`); return; }
+						for (let i = u; i < u + size; i++) {
+							if (taken.has(i)) { fail(`O U ${i} está em ${taken.get(i)} e em ${nameOf(hostid)}.`); return; }
+							taken.set(i, nameOf(hostid));
+						}
+						next.set(hostid, u);
+					}
+					if (!view.seat(next)) { fail('Os equipamentos não cabem nesse lugar.'); return; }
+					seats = next;
+					fail('');
+				};
+				const move = (hostid, u) => {
+					seats = new Map(seats).set(hostid, u);
+					view.seat(seats);
+					fail('');
+					draw();
+				};
+				const draw = () => {
+					inputs.clear();
+					const row = (hostid, ...rest) => el('div', {class: 'bb-rack-row'}, el('span', {}, nameOf(hostid), sizeOf(hostid) > 1 && el('small', {class: 'bb-muted'}, `ocupa ${sizeOf(hostid)} U`)), ...rest);
+					const inside = [...seats].filter(([, u]) => u).sort((a, b) => b[1] - a[1]), out = [...seats].filter(([, u]) => !u);
+					rows.replaceChildren(...inside.map(([hostid, u]) => {
+						const input = el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: String(u), 'aria-label': 'U de ' + nameOf(hostid), onchange: check});
+						inputs.set(hostid, input);
+						return row(hostid, el('label', {}, 'U', input), button('Tirar', () => move(hostid, 0), 'btn-link'));
+					}), ...out.length ? [el('h5', {}, 'Fora do rack'), ...out.map(([hostid]) => row(hostid, button('Colocar', () => {
+						const u = view.vacant(hostid, tall);
+						if (!u) { error.textContent = `Não há espaço livre para ${nameOf(hostid)}.`; return; }
+						move(hostid, u);
+						sorting.focus(hostid);
+					}, 'btn-link')))] : []);
+					if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
+				};
+				const end = () => {
+					sorting = null;
+					view.sorting = false;
+					sorter.hidden = true;
+					sorter.replaceChildren();
+					hosts.hidden = false;
+					if (change) change.hidden = false;
+					node.focus({preventScroll: true});
+					drawTools();
+				};
+				const cancel = () => { view.seat(before); end(); };
+				const save = button('Salvar', async () => {
+					save.disabled = true;
+					try {
+						const now = this.objects.get(place.objectid) || place, rack = {};
+						// Host que esta pessoa não pode ver continua onde estava.
+						for (const {hostid, u} of this.hostsOf(now)) if (seats.has(hostid)) rack[hostid] = seats.get(hostid); else if (u != null) rack[hostid] = u;
+						await this.edit('save_info', {objectid: place.objectid, info: {rack}});
+						for (const host of [...now.hosts || [], ...items]) if (host.hostid in rack) host.u = rack[host.hostid];
+						if (closed) return;
+						end();
+						this.message('Posições salvas.');
+					}
+					catch (e) { save.disabled = false; this.message(e.message, true); }
+				}, '');
+				sorting = {dirty, end: cancel, focus: (hostid) => { inputs.get(hostid)?.focus({preventScroll: true}); inputs.get(hostid)?.select(); },
+					moved: (hostid, u, done) => { if (done) move(hostid, u); else if (inputs.has(hostid)) inputs.get(hostid).value = String(u); }};
+				view.sorting = true;
+				hosts.hidden = true;
+				if (change) change.hidden = true;
+				sorter.replaceChildren(el('h4', {}, 'Organizar o rack'), el('p', {class: 'bb-muted'}, `Arraste no desenho ou escreva o U. O U 1 é o de baixo; o rack tem ${tall} U.`), rows, error, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', cancel)));
+				sorter.hidden = false;
+				draw();
+				drawTools();
+			};
 			const stateNow = (hostid) => this.hostStates(this.objects.get(place.objectid) || place).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
 
 			// Poucos pedidos por vez, para não pesar no servidor. Um host que falha não impede os outros.
@@ -3219,7 +3313,7 @@
 				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
 				names.replaceChildren(...items.map(({key, hostid, name}) => {
 					const {state, problems} = stateNow(hostid);
-					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; node.focus({preventScroll: true}); view.zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name),
+					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; if (sorting) { sorting.focus(hostid); return; } node.focus({preventScroll: true}); view.zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name), el('span', {class: 'bb-rack-u'}),
 						el('span', {}, problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
 				}));
 				if (!view?.ready) return;
@@ -3232,10 +3326,12 @@
 				view.draw();
 			};
 			const place3d = (spots) => {
-				for (const {key, x, y, shown} of spots) {
+				for (const label of names.children) if (!spots.some(({key}) => key === label.dataset.key)) label.hidden = true;
+				for (const {key, x, y, shown, u} of spots) {
 					const label = names.querySelector(`[data-key="${CSS.escape(key)}"]`);
 					if (!label) continue;
 					label.hidden = !shown;
+					label.querySelector('.bb-rack-u').textContent = u;
 					label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translateY(-50%)`;
 				}
 			};
@@ -3251,14 +3347,15 @@
 				// Pilha: cada unidade é um equipamento no rack.
 				items = list.flatMap((host) => {
 					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
-					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, u: host.u && host.u + i, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
+					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
 				});
 				const pick = (key) => {
+					if (sorting && key !== 'door') { if (key) sorting.focus(items.find((item) => item.key === key).hostid); return; }
 					if (key === 'door') view.set({opened: !view.opened});
 					else if (key && key === view.near) open(key);
 					else if (key || view.near) view.zoom(key);
 				};
-				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, hover: () => {}, blink: () => this.anim.enabled, place: place3d});
+				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what), hover: () => {}, blink: () => this.anim.enabled, place: place3d});
 				paint();
 				return view.load((part) => { state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
 					if (closed) return;
@@ -3780,7 +3877,7 @@
 					else if (!row.a && rows.length > 1) rows.splice(rows.indexOf(row), 1);
 					draw();
 				}, true, rows.length > 1 ? `Equipamento ${i + 1}` : 'Host deste ponto'),
-					row.a && rows.length > 1 && el('label', {class: 'bb-hosts-u'}, 'Posição no rack (U)', el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: row.u || '', placeholder: 'Opcional', oninput: (e) => { row.u = e.target.value; }})),
+					row.a && rows.length > 1 && el('label', {class: 'bb-hosts-u'}, 'Posição no rack (U)', el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: row.u || '', placeholder: row.out ? 'Fora do rack' : 'Opcional', oninput: (e) => { row.u = e.target.value; }})),
 					!row.a && rows.length > 1 && button('Cancelar', () => { rows.splice(rows.indexOf(row), 1); draw(); }, 'btn-link'))),
 				...[full && button('+ Outro equipamento', () => { rows.push({}); draw(); box.querySelector('.bb-end input')?.focus(); }, 'btn-link'),
 					near.length > 0 && el('div', {class: 'bb-hosts-near'}, el('span', {class: 'bb-muted'}, 'Das rotas que terminam aqui:'),
@@ -3816,7 +3913,7 @@
 				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
-				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}, u: one.u ? String(one.u) : ''}));
+				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}, u: one.u ? String(one.u) : '', out: one.u === 0}));
 				content.push(this.field('Pasta', grp), this.hostsEditor(object, host));
 			}
 			else content.push(this.field('Pasta', grp));
@@ -3851,6 +3948,8 @@
 					if (Object.values(rack).includes(at)) { this.message(`O U ${at} está em dois equipamentos.`, true); return; }
 					rack[a.hostid] = at;
 				}
+				// Quem foi tirado em Organizar continua fora do rack.
+				if (host?.filter(({a}) => a).length > 1) for (const {a, u, out} of host) if (a && out && !u?.trim()) rack[a.hostid] = 0;
 				save.disabled = true;
 				const {leave} = this, [hostid = null, ...others] = (host || []).map(({a}) => a?.hostid).filter(Boolean);
 				this.leave = null;
