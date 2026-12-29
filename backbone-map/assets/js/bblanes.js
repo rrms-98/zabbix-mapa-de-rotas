@@ -166,7 +166,7 @@
 			list.forEach((s, i) => {
 				let x = 0, y = 0, count = 0;
 				for (let k = i - 1; k <= i + 1; k++) if (list[k]?.part === s.part) { x += moves[k].x; y += moves[k].y; count++; }
-				points[s.part].push({x: s.x + x / count, y: s.y + y / count, others: members[r].has(i) ? [...members[r].get(i).keys()].map((o) => routes[o].id) : []});
+				points[s.part].push({x: s.x + x / count, y: s.y + y / count});
 			});
 			result.set(routes[r].id, points);
 		});
@@ -186,7 +186,7 @@
 			this.cache.clear();
 		}
 
-		/* id -> partes com latlng e quem mais passa em cada ponto, só das rotas que dividem algum trecho. */
+		/* id -> partes com o latlng de cada ponto, só das rotas que dividem algum trecho. */
 		get() {
 			if (this.routes.length < 2) return new Map();
 			const zoom = this.map.getZoom();
@@ -201,20 +201,6 @@
 				this.cache.set(zoom, result || new Map());
 			}
 			return this.cache.get(zoom);
-		}
-
-		/* Todas as rotas que passam no ponto clicado da rota "id", ela primeiro. */
-		at(id, latlng) {
-			const pixel = (point) => this.map.latLngToLayerPoint(point), target = pixel(latlng);
-			let best = null, gap = Infinity;
-			for (const part of this.get().get(id) || []) {
-				for (let i = 1; i < part.length; i++) {
-					const a = part[i - 1], b = part[i];
-					const distance = L.LineUtil.pointToSegmentDistance(target, pixel(a.latlng), pixel(b.latlng));
-					if (distance < gap) { gap = distance; best = a.others.length > b.others.length ? a : b; }
-				}
-			}
-			return [id, ...(best?.others || [])];
 		}
 	}
 

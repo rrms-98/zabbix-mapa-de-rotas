@@ -22,7 +22,7 @@ Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o es
 - **Enlaces protegidos (LAG):** junta as rotas por onde uma entrega passa e diz se ela continua no ar quando uma cai. Avisa quando a capacidade que sobra não basta, quando os caminhos passam juntos pelo mesmo trecho e quando uma porta parece fora do LAG.
 - **Relatório de quedas:** disponibilidade, número de quedas e tempo fora de cada rota em 7, 30 ou 90 dias, com planilha. Usa o histórico e os alertas de link que o Zabbix já guarda.
 - **Exporta KMZ e faz backup:** o backup leva tudo, inclusive os vínculos, e pode ser restaurado em outro Zabbix.
-- **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique mostra todas as que passam ali.
+- **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique abre a que está mais perto do mouse; só aparece uma lista quando estão uma em cima da outra.
 - **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
 - **Nove mapas de fundo:** ruas, ruas suave, cinza claro, claro, azul noite, escuro, satélite, satélite com nomes e relevo.
 - **Lista em abas:** enlaces, serviços e enlaces protegidos, cada item com estado, tráfego e uso. O que está caído ou em alerta sobe para o topo, a busca olha as três abas de uma vez e as rotas podem ser recolhidas.

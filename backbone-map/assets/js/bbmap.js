@@ -286,7 +286,7 @@
 		return name || (/^\d+$/.test(port) ? 'Porta ' + port : port);
 	};
 
-	const SLACK = 3; // pixels além da borda de uma linha que contam como clique nela
+	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
 	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
 
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
@@ -744,7 +744,7 @@
 				const arc = BbService.arc(this.map, group.a, group.b);
 				group.spots = BbService.spots([arc]);
 				group.size = this.map.project(group.a).distanceTo(this.map.project(group.b));
-				group.line = L.polyline(arc).on('click', (e) => this.onBundleClick(group, e.latlng))
+				group.line = this.nearestFirst(L.polyline(arc)).on('click', (e) => this.onBundleClick(group, e.latlng))
 					.bindTooltip(new CardTip({sticky: true, className: 'bb-card-tip', opacity: 1, offset: [10, 0]}).setContent(() => this.bundleTip(group))).addTo(this.map);
 				// Com a lista aberta, o cartão só atrapalha.
 				group.line.on('tooltipopen', () => { if (this.choice?.popup.isOpen()) group.line.closeTooltip(); });
@@ -866,20 +866,34 @@
 			this.openChoice(ids, latlng);
 		}
 
-		/* Tudo o que passa no ponto clicado, inclusive o que está por baixo: rotas, serviços e os serviços de uma linha agrupada.
-		   Só quando não há nada bem debaixo do mouse vale a linha que recebeu o clique. */
-		linesAt(latlng, id) {
-			const at = this.map.latLngToLayerPoint(latlng), found = new Set();
-			const under = (line) => line.options.interactive && line.closestLayerPoint(at)?.distance <= line.options.weight / 2 + SLACK;
-			for (const [one, shape] of this.shapes) {
-				const {type} = this.objects.get(one);
-				if (type === LINE ? under(shape) : type === SERVICE && shape.getLayers().some(under)) found.add(one);
+		/* Distância em pixels de cada linha que recebe o mouse até o ponto: rotas, serviços e linhas agrupadas. */
+		gaps(point) {
+			const lines = [];
+			for (const [id, shape] of this.shapes) {
+				const type = this.objects.get(id)?.type;
+				if (type === LINE) lines.push({line: shape, ids: [id]});
+				else if (type === SERVICE) shape.getLayers().forEach((line) => lines.push({line, ids: [id]}));
 			}
-			for (const {line, ids} of this.bundles) if (under(line)) ids.forEach((one) => found.add(one));
-			if (!found.size && id) found.add(id);
-			// Faixas lado a lado: valem também as que ficaram mais longe do mouse.
-			for (const one of [...found]) if (this.objects.get(one).type === LINE) this.lanes.at(one, latlng).forEach((other) => found.add(other));
-			return [...found];
+			return [...lines, ...this.bundles].filter(({line}) => line?._map && line.options.interactive)
+				.map(({line, ids}) => ({line, ids, gap: line.closestLayerPoint(point)?.distance ?? Infinity}));
+		}
+
+		/* O que está mais perto do clique. Só volta mais de um quando estão um em cima do outro e não dá para saber qual é. */
+		linesAt(latlng, id) {
+			const gaps = this.gaps(this.map.latLngToLayerPoint(latlng)), best = Math.min(...gaps.map(({gap}) => gap));
+			const ids = best < Infinity ? gaps.filter(({gap}) => gap <= best + SAME).flatMap((one) => one.ids) : [id];
+			return [...new Set(ids)];
+		}
+
+		/* Com linhas lado a lado, o cartão e o clique são da mais próxima do mouse, não da que foi desenhada por cima. */
+		nearestFirst(line) {
+			const own = line._containsPoint;
+			line._containsPoint = (...args) => {
+				if (!own.apply(line, args)) return false;
+				const gap = line.closestLayerPoint(args[0])?.distance ?? Infinity;
+				return !this.gaps(args[0]).some((other) => other.line !== line && other.gap < gap - SAME);
+			};
+			return line;
 		}
 
 		openChoice(ids, latlng) {
@@ -1568,10 +1582,10 @@
 				const spots = arcs.map((arc) => BbService.spots([arc]));
 				if (BbService.isMesh(object)) spots.center = [arcs[0][0], ...spots.flatMap((list) => list.slice(-4))];
 				this.labelSpots.set(object.objectid, spots);
-				return L.featureGroup(arcs.map((arc) => L.polyline(arc)));
+				return L.featureGroup(arcs.map((arc) => this.nearestFirst(L.polyline(arc))));
 			}
 			if (object.type !== LINE) return L.polygon(object.geom.map((ring) => [ring]));
-			const line = L.polyline(object.geom);
+			const line = this.nearestFirst(L.polyline(object.geom));
 			line.casing = L.polyline(object.geom, {pane: 'bbcasing', renderer: this.casings, interactive: false, color: this.casingColor});
 			// O contorno entra e sai do mapa junto com a rota.
 			return line.on('add', () => line.casing.addTo(this.map)).on('remove', () => line.casing.remove());
