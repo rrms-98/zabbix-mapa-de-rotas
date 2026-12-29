@@ -33,7 +33,7 @@ class MapBackup extends Base {
 		}
 
 		foreach ($objects as $object) {
-			$hostids[] = $object['hostid'];
+			array_push($hostids, $object['hostid'], ...($infos[$object['objectid']]['hosts'] ?? []));
 			foreach ($object['links'] as $link) {
 				array_push($hostids, ...array_values(array_column($link, 'hostid')));
 			}
@@ -71,6 +71,19 @@ class MapBackup extends Base {
 				$hidden++;
 			}
 
+			$info = $infos[$objectid] ?? [];
+			$others = [];
+
+			foreach ($info['hosts'] ?? [] as $hostid) {
+				if (isset($hosts[$hostid])) {
+					$others[] = $hosts[$hostid]['host'];
+				}
+				else {
+					$hidden++;
+				}
+			}
+			unset($info['hosts']);
+
 			$result[] = [
 				'layerid' => $object['layerid'],
 				'type' => (int) $object['type'],
@@ -82,8 +95,8 @@ class MapBackup extends Base {
 				'host' => $hosts[$object['hostid']]['host'] ?? null,
 				'geom' => $object['geom'],
 				'links' => $links,
-				'info' => (object) ($infos[$objectid] ?? [])
-			];
+				'info' => (object) $info
+			] + ($others ? ['hosts' => $others] : []);
 		}
 
 		// As rotas de cada caminho vão pela posição na lista de cima: os números mudam ao restaurar.

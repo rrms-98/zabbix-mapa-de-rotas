@@ -41,7 +41,7 @@ O estado é consultado a cada 30 segundos. O dado em si é tão recente quanto a
 
 A rota assume o pior estado entre as suas portas, nesta ordem: caída, alerta, sem dado, no ar. Um lado de host que o usuário não pode ver conta como sem dado.
 
-Os pontos ligados a um host seguem os alertas dele: vermelho em gravidade Alta ou Desastre, amarelo em Atenção ou Média.
+Os pontos ligados a um host seguem os alertas dele: vermelho em gravidade Alta ou Desastre, amarelo em Atenção ou Média. Com mais de um equipamento, vale o pior estado entre eles.
 
 ## Disponibilidade
 
@@ -110,7 +110,7 @@ Ficam no banco do Zabbix, em três tabelas próprias, criadas no primeiro acesso
 |---|---|
 | `bbmap_layer` | Camadas |
 | `bbmap_object` | Rotas, pontos, áreas e serviços, com o traçado e as portas vinculadas |
-| `bbmap_config` | Enlaces protegidos, dados extras das rotas, modelos dos equipamentos, animação e sons |
+| `bbmap_config` | Enlaces protegidos, dados extras das rotas e dos pontos, modelos dos equipamentos, animação e sons |
 
 Inclua essas tabelas na rotina de backup do banco. As tabelas do Zabbix não são alteradas. As preferências que valem só para um navegador ficam no próprio navegador.
 

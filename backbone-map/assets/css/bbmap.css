@@ -651,6 +651,14 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap:has(> .bb-device-back) :is(.bb-panel, .bb-card-tip) { visibility: hidden; }
 .bb-device-name { flex: 1; min-width: 0; }
 .bb-device-name strong { display: block; font-size: 18px; line-height: 24px; overflow-wrap: anywhere; }
+.bb-device-hosts { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 var(--side); border-bottom: 1px solid var(--bb-line); }
+.bb-device-hosts[hidden] { display: none; }
+#bbmap .bb-device-hosts button { display: flex; align-items: center; gap: 8px; min-height: 0; height: auto; margin: 0; padding: 10px 0 8px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--bb-text); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+#bbmap .bb-device-hosts button:hover { color: var(--bb-link); }
+#bbmap .bb-device-hosts button[aria-pressed=true] { border-bottom-color: var(--bb-link); font-weight: bold; }
+.bb-device-hosts i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bb-hosts > div + div { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bb-line); }
+.bb-hosts-near { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 4px; }
 .bb-device-extra > .bb-menu { min-width: 250px; }
 .bb-device-stage { position: relative; flex: 1 1 0; min-height: 170px; background: #ebeef0; overflow: hidden; }

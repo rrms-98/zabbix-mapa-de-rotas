@@ -28,6 +28,7 @@ class MapStatus extends Base {
 
 	protected function doAction(): void {
 		$objects = Store::getObjects(false);
+		$infos = Store::getInfos();
 		$keys = [];
 		$point_hosts = [];
 
@@ -35,6 +36,7 @@ class MapStatus extends Base {
 			if ($object['hostid']) {
 				$point_hosts[$object['hostid']] = true;
 			}
+			$point_hosts += array_fill_keys($infos[$object['objectid']]['hosts'] ?? [], true);
 			foreach ($object['links'] as $link) {
 				foreach ($link as $end) {
 					foreach ($end['keys'] as $key) {
@@ -81,6 +83,21 @@ class MapStatus extends Base {
 				}
 
 				$result[$objectid] = ['state' => $state ?? 'unknown', 'links' => $links];
+			}
+			elseif (!empty($infos[$objectid]['hosts'])) {
+				// Vários equipamentos no mesmo ponto: vale o pior estado entre eles.
+				$state = null;
+				$place = [];
+
+				foreach (array_filter([$object['hostid'], ...$infos[$objectid]['hosts']]) as $hostid) {
+					$place[$hostid] = $hosts[$hostid] ?? ['state' => 'unknown', 'problems' => []];
+
+					if ($state === null || self::ORDER[$place[$hostid]['state']] > self::ORDER[$state]) {
+						$state = $place[$hostid]['state'];
+					}
+				}
+
+				$result[$objectid] = ['state' => $state, 'hosts' => (object) $place];
 			}
 			elseif ($object['hostid']) {
 				$result[$objectid] = $hosts[$object['hostid']] ?? ['state' => 'unknown', 'problems' => []];

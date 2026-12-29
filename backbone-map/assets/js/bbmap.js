@@ -297,6 +297,7 @@
 
 	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
 	const UPTIME_AGE = 300000; // de quanto em quanto tempo o painel relê a disponibilidade da rota
+	const ORDER = ['down', 'high', 'unknown', 'ok']; // do pior para o melhor
 	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
 
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
@@ -867,10 +868,14 @@
 		onShapeClick(id, latlng) {
 			const ids = this.mode === 'view' && [LINE, SERVICE].includes(this.objects.get(id).type) ? this.linesAt(latlng, id) : [id];
 			if (ids.length < 2) {
-				const [one] = ids, {type, hostid, host_name: name} = this.objects.get(one), view = this.mode === 'view';
+				const [one] = ids, object = this.objects.get(one), view = this.mode === 'view';
 				this.onObjectClick(one);
 				// Host com o equipamento já conhecido: o clique no mapa abre o 3D direto.
-				if (view && type === POINT && hostid && name && this.devices[hostid]) this.openDevice(hostid, name);
+				if (view && object.type === POINT) {
+					const hosts = this.hostStates(object).filter(({host_name}) => host_name), rank = ({state, hostid}) => ORDER.indexOf(state) * 2 + !this.devices[hostid];
+					const [first] = [...hosts].sort((a, b) => rank(a) - rank(b));
+					if (hosts.some(({hostid}) => this.devices[hostid])) this.openDevice(first.hostid, first.host_name);
+				}
 				return;
 			}
 			this.clickedObject = true;
@@ -1586,6 +1591,21 @@
 					const far = at.distanceTo(point._point);
 					return far <= REACH && ![...this.shapes.values()].some((other) => other !== point && other._point && other._map && at.distanceTo(other._point) < far);
 				};
+				// Mais de um equipamento no local: a quantidade vai dentro da bolinha.
+				const draw = point._updatePath;
+				point._updatePath = () => {
+					draw.call(point);
+					const count = this.hostsOf(this.objects.get(object.objectid)).length, {_ctx: ctx, _drawing: drawing} = point._renderer;
+					if (count < 2 || !drawing || point._empty()) return;
+					ctx.save();
+					ctx.globalAlpha = point.options.fillOpacity;
+					ctx.fillStyle = this.stateOf(object.objectid) === 'high' ? '#1f2c33' : '#fff';
+					ctx.font = 'bold 11px Arial, sans-serif';
+					ctx.textAlign = 'center';
+					ctx.textBaseline = 'middle';
+					ctx.fillText(count, point._point.x, point._point.y + .5);
+					ctx.restore();
+				};
 				return point;
 			}
 			if (object.type === SERVICE) {
@@ -1602,6 +1622,24 @@
 			return line.on('add', () => line.casing.addTo(this.map)).on('remove', () => line.casing.remove());
 		}
 
+		/* Equipamentos de um ponto. O primeiro é o principal. */
+		hostsOf(object) {
+			return object?.hosts || (object?.hostid ? [{hostid: object.hostid, host_name: object.host_name}] : []);
+		}
+
+		hostStates(object) {
+			const status = this.status[object.objectid];
+			return this.hostsOf(object).map((host) => {
+				const now = status?.hosts?.[host.hostid] || (object.hosts ? null : status);
+				return {...host, state: STATES[now?.state] ? now.state : 'unknown', problems: now?.problems || []};
+			});
+		}
+
+		/* O ponto que junta este host com outros, se houver. */
+		placeOf(hostid) {
+			return [...this.objects.values()].find((object) => object.hosts?.length > 1 && object.hosts.some((host) => String(host.hostid) === String(hostid)));
+		}
+
 		stateOf(id) {
 			return this.status[id]?.state;
 		}
@@ -1614,7 +1652,7 @@
 			const active = id === this.selected || this.multi.has(id) || !!this.lag && this.lagRoutes(this.lag).includes(id);
 			const color = active && this.mode === 'multi' ? '#b100cd' : state ? state.color : object.color;
 			if (object.type === POINT) {
-				shape.setStyle({color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
+				shape.setStyle({radius: this.hostsOf(object).length > 1 ? 10 : 7, color: active ? '#111' : '#fff', weight: active ? 3 : 1.5, fillColor: color, fillOpacity: this.dimmed(id) ? 0.3 : 1, opacity: this.dimmed(id) ? 0.3 : 1});
 				return;
 			}
 			const down = this.stateOf(id) === 'down';
@@ -1633,7 +1671,7 @@
 			const object = this.objects.get(id), status = this.status[id], state = STATES[status?.state];
 			if (!object) return el('div');
 			if (object.type === SERVICE) return arc !== undefined && object.geom.length > 1 ? this.arcTip(object, arc) : this.serviceTip(object);
-			if (object.type === POINT && object.hostid) return this.hostTip(object, status);
+			if (object.type === POINT && this.hostsOf(object).length) return this.hostTip(object, status);
 			const facts = [object.type === LINE && km(object.length_m), object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const links = object.links.map((link, index) => this.tipLink(link, status?.links?.[index]));
 			const alerts = [...new Set([...(status?.problems || []), ...(status?.links || []).flatMap((link) => ['a', 'b'].flatMap((side) => link[side]?.problems || []))]
@@ -1652,34 +1690,37 @@
 
 		alertLines(problems) {
 			return problems.map((one) => el('div', {class: 'bb-tip-alert'}, one.level && el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level),
-				el('span', {}, one.name.replace(/\s*\(\s*\)/g, ''), one.age !== undefined && el('small', {class: 'bb-muted'}, 'há ' + span(one.age)))));
+				el('span', {}, one.name.replace(/\s*\(\s*\)/g, ''), (one.age !== undefined || one.host) && el('small', {class: 'bb-muted'}, [one.host, one.age !== undefined && 'há ' + span(one.age)].filter(Boolean).join(' · ')))));
 		}
 
 		/* Cartão de um host: os alertas dele e as rotas que passam por ele, da pior para a melhor. */
 		hostTip(object, status) {
-			const LABELS = {ok: 'Sem alertas', high: 'Com alerta', down: 'Com problema'}, ORDER = ['down', 'high', 'unknown', 'ok'];
-			const state = status && (LABELS[status.state] ? status.state : 'unknown'), problems = status?.problems || [];
-			const model = window.BbDevice?.MODELS[this.devices[object.hostid]]?.label, host = object.host_name || 'Host sem acesso';
-			const facts = [host !== object.name && host, model, object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
+			const LABELS = {ok: 'Sem alertas', high: 'Com alerta', down: 'Com problema'}, hosts = this.hostStates(object), many = hosts.length > 1;
+			const state = status && (LABELS[status.state] ? status.state : 'unknown'), problems = hosts.flatMap((host) => host.problems.map((one) => ({...one, ...many && {host: host.host_name}}))).sort((a, b) => b.severity - a.severity);
+			const model = window.BbDevice?.MODELS[this.devices[hosts[0].hostid]]?.label, host = hosts[0].host_name || 'Host sem acesso';
+			const facts = [...many ? [`${hosts.length} equipamentos`] : [host !== object.name && host, model], object.grp && lastFolder(object.grp)].filter(Boolean).join(' · ');
 			const routes = [...this.objects.values()].filter(({type}) => type === LINE).map((route) => {
-				const ends = route.links.flatMap((link, index) => ['a', 'b'].filter((side) => link[side] && String(link[side].hostid) === String(object.hostid)).map((side) => this.status[route.objectid]?.links?.[index]?.[side] || {}));
+				const ends = route.links.flatMap((link, index) => ['a', 'b'].filter((side) => link[side] && hosts.some(({hostid}) => String(link[side].hostid) === String(hostid))).map((side) => this.status[route.objectid]?.links?.[index]?.[side] || {}));
 				return ends.length && {route, ends, state: STATES[this.stateOf(route.objectid)] ? this.stateOf(route.objectid) : 'unknown'};
 			}).filter(Boolean).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.route.name.localeCompare(b.route.name, 'pt-BR', {numeric: true}));
 			const more = (list, max) => list.length > max && el('div', {class: 'bb-muted'}, `e mais ${list.length - max}`);
 			const traffic = ({ends, state}) => {
 				const flows = ends.filter((end) => end.in || end.out);
 				if (state === 'down') return 'Caída';
-				return ends.length > 1 ? `${ends.length} portas neste host` : flows.length ? [flows[0].in && '↓ ' + flows[0].in, flows[0].out && '↑ ' + flows[0].out].filter(Boolean).join('  ') : 'Sem dado de tráfego';
+				return ends.length > 1 ? `${ends.length} portas ${many ? 'neste local' : 'neste host'}` : flows.length ? [flows[0].in && '↓ ' + flows[0].in, flows[0].out && '↑ ' + flows[0].out].filter(Boolean).join('  ') : 'Sem dado de tráfego';
 			};
 			return el('div', {class: 'bb-tip bb-tip-host'},
 				el('div', {class: 'bb-tip-top'},
 					el('div', {class: 'bb-tip-head'}, el('strong', {}, object.name), state && el('span', {class: 'bb-tip-state'}, el('i', {style: 'background:' + STATES[state].color}), LABELS[state] || STATES[state].label)),
 					facts && el('div', {class: 'bb-muted'}, facts)),
+				many && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Equipamentos', el('span', {}, String(hosts.length))),
+					hosts.slice(0, 6).map((one) => el('div', {class: 'bb-tip-route-line'}, el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.host_name || 'Host sem acesso'),
+						el('small', {class: 'bb-muted'}, [window.BbDevice?.MODELS[this.devices[one.hostid]]?.label, one.problems.length ? plural(one.problems.length, 'alerta', 'alertas') : LABELS[one.state] || STATES[one.state].label].filter(Boolean).join(' · ')))), more(hosts, 6)),
 				problems.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(problems.length))),
 					this.alertLines(problems.slice(0, 3)), more(problems, 3)),
 				routes.length > 0 && el('div', {class: 'bb-tip-part'}, el('div', {class: 'bb-tip-title'}, 'Rotas', el('span', {}, String(routes.length))),
 					routes.slice(0, 3).map((one) => el('div', {class: 'bb-tip-route-line'}, el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.route.name), el('small', {class: 'bb-muted'}, traffic(one)))), more(routes, 3)),
-				el('div', {class: 'bb-tip-foot bb-muted'}, model ? 'Clique para ver o equipamento em 3D' : 'Clique para ver os detalhes'));
+				el('div', {class: 'bb-tip-foot bb-muted'}, hosts.some(({hostid, host_name}) => host_name && this.devices[hostid]) ? `Clique para ver ${many ? 'os equipamentos' : 'o equipamento'} em 3D` : 'Clique para ver os detalhes'));
 		}
 
 		/* Download e upload de uma porta, com a miniatura das últimas horas. */
@@ -2274,9 +2315,9 @@
 				const pair = ends.filter((end) => end.index === index);
 				content.push(pair.length > 1 ? this.linkCard(object, pair) : el('div', {class: 'bb-ends'}, pair.map(({end, now, side}) => this.endCard(end, now, side, this.expected(object, index, side)))));
 			}
-			if (object.hostid) {
-				content.push(el('div', {class: 'bb-card'}, object.host_name ? this.hostLink(object.hostid, object.host_name) : el('b', {}, 'Host sem acesso'), this.alertLines(status?.problems || []),
-					object.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + object.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
+			for (const host of object.type === POINT ? this.hostStates(object) : []) {
+				content.push(el('div', {class: 'bb-card'}, host.host_name ? this.hostLink(host.hostid, host.host_name) : el('b', {}, 'Host sem acesso'), this.alertLines(host.problems),
+					host.host_name && el('div', {class: 'bb-links'}, el('a', {href: 'zabbix.php?action=latest.view&hostids[]=' + host.hostid + '&filter_set=1', target: '_blank'}, 'Dados recentes'))));
 			}
 			if (object.type === LINE && !object.links.length) content.push(el('p', {class: 'bb-muted'}, 'Nenhuma porta vinculada. A cor é a do desenho.'));
 			if (this.config.can_edit || object.type === LINE) {
@@ -2552,8 +2593,9 @@
 		/* Onde o host fica: no ponto dele, na ponta de uma rota ligada a ele ou no inventário do Zabbix. */
 		hostPlace(hostid, inventory) {
 			const ends = [];
-			for (const {type, hostid: own, geom, name, links} of this.objects.values()) {
-				if (type === POINT && own === hostid) return {at: geom, from: `no ponto ${name}`};
+			for (const object of this.objects.values()) {
+				const {type, geom, name, links} = object;
+				if (type === POINT && this.hostsOf(object).some((host) => host.hostid === hostid)) return {at: geom, from: `no ponto ${name}`};
 				if (type !== LINE) continue;
 				const side = ['a', 'b'].find((s) => links.some((link) => link[s]?.hostid === hostid));
 				if (side) ends.push({name, tips: [geom[0][0], geom[geom.length - 1].slice(-1)[0]], side});
@@ -2999,10 +3041,26 @@
 			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
 			const time = el('span', {class: 'bb-muted'});
+			// Outros equipamentos do mesmo local: um botão para cada um.
+			const place = this.placeOf(hostid), hosts = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
+			const drawHosts = () => {
+				const focus = hosts.contains(document.activeElement) && document.activeElement.dataset.host;
+				hosts.replaceChildren(...this.hostStates(this.objects.get(place.objectid) || place).filter(({host_name}) => host_name).map((one) => {
+					const on = String(one.hostid) === String(hostid), {label, color} = STATES[one.state];
+					return el('button', {type: 'button', 'data-host': one.hostid, 'aria-pressed': String(on), title: one.state === 'ok' ? 'Sem alertas' : label, onclick: () => {
+						if (on) return;
+						this.openDevice(one.hostid, one.host_name);
+						this.root.querySelector(`.bb-device-hosts [data-host="${one.hostid}"]`)?.focus({preventScroll: true});
+					}}, el('i', {style: 'background:' + color}), one.host_name);
+				}));
+				hosts.hidden = hosts.children.length < 2;
+				if (focus) hosts.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
+			};
+			if (place) drawHosts();
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				sums, tabs, stage, info);
+				place && hosts, sums, tabs, stage, info);
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
@@ -3252,6 +3310,7 @@
 
 			const draw = () => {
 				if (closed || !data) return;
+				if (place) drawHosts();
 				const focus = info.contains(document.activeElement), scroll = info.scrollTop, key = focus && document.activeElement.dataset.key;
 				time.textContent = 'Atualizado às ' + data.time;
 				sums.hidden = tabs.hidden = !model;
@@ -3502,6 +3561,48 @@
 			], close);
 		}
 
+		/* Hosts de rotas que terminam até 300 m do ponto. Fica de fora quem já tem ponto em outro lugar. */
+		hostsNear(at) {
+			const found = new Map(), near = (point) => L.latLng(at).distanceTo(point) <= 300;
+			for (const {type, geom, links} of this.objects.values()) {
+				if (type !== LINE) continue;
+				for (const [side, tip] of [['a', geom[0][0]], ['b', geom[geom.length - 1].slice(-1)[0]]]) {
+					if (near(tip)) for (const link of links) if (link[side]?.host_name) found.set(link[side].hostid, link[side].host_name);
+				}
+			}
+			for (const object of this.objects.values()) {
+				if (object.type === POINT && !near(object.geom)) for (const {hostid} of this.hostsOf(object)) found.delete(hostid);
+			}
+			return [...found].map(([hostid, host_name]) => ({hostid, host_name}));
+		}
+
+		/* Equipamentos do ponto: um por linha. "rows" é a própria lista, mudada aqui e lida ao salvar. */
+		hostsEditor(object, rows) {
+			const box = el('div', {class: 'bb-hosts'}), has = (hostid, but) => rows.some((row) => row !== but && row.a?.hostid === hostid);
+			const draw = () => {
+				if (!rows.length) rows.push({});
+				const full = rows.every(({a}) => a) && rows.length < 20, near = full || rows.length === 1 ? this.hostsNear(object.geom).filter(({hostid}) => !has(hostid)).slice(0, 5) : [];
+				box.replaceChildren(...rows.map((row, i) => el('div', {}, this.endPicker(row, 'a', false, () => {
+					if (row.a && has(row.a.hostid, row)) {
+						this.message(`${row.a.host_name} já está neste ponto.`, true);
+						delete row.a;
+					}
+					else if (!row.a && rows.length > 1) rows.splice(rows.indexOf(row), 1);
+					draw();
+				}, true, rows.length > 1 ? `Equipamento ${i + 1}` : 'Host deste ponto'),
+					!row.a && rows.length > 1 && button('Cancelar', () => { rows.splice(rows.indexOf(row), 1); draw(); }, 'btn-link'))),
+				...[full && button('+ Outro equipamento', () => { rows.push({}); draw(); box.querySelector('input')?.focus(); }, 'btn-link'),
+					near.length > 0 && el('div', {class: 'bb-hosts-near'}, el('span', {class: 'bb-muted'}, 'Das rotas que terminam aqui:'),
+						near.map((host) => button('+ ' + host.host_name, () => {
+							const empty = rows.find(({a}) => !a);
+							if (empty) empty.a = host; else rows.push({a: host});
+							draw();
+						}, 'btn-link')))].filter(Boolean));
+			};
+			draw();
+			return box;
+		}
+
 		objectForm(object, replaced = []) {
 			this.dismissFocus(false);
 			this.setBar();
@@ -3524,8 +3625,8 @@
 				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
-				host = {a: object.hostid ? {hostid: object.hostid, host_name: object.host_name || 'Host sem acesso'} : undefined};
-				content.push(this.field('Pasta', grp), this.endPicker(host, 'a', false));
+				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}}));
+				content.push(this.field('Pasta', grp), this.hostsEditor(object, host));
 			}
 			else content.push(this.field('Pasta', grp));
 			content.push(el('h5', {}, 'Aparência'), pair(this.field('Cor do desenho', color), object.type !== POINT && this.field('Espessura', width)));
@@ -3542,7 +3643,7 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host, name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
+			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host?.map(({a}) => a?.hostid).filter(Boolean), name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
@@ -3553,11 +3654,11 @@
 				if (fiber.value.trim() && !(fiberKm > 0)) { fiber.focus(); this.message('Escreva o comprimento da fibra em km, por exemplo 68,2.', true); return; }
 				if (object.links.some((link) => [link.a, link.b].some((end) => end?.ref && !Number.isFinite(end.ref.rx)))) { this.message('Escreva a potência normal em dBm, por exemplo -18,5, ou desligue o aviso.', true); return; }
 				save.disabled = true;
-				const {leave} = this;
+				const {leave} = this, [hostid = null, ...others] = (host || []).map(({a}) => a?.hostid).filter(Boolean);
 				this.leave = null;
 				try {
-					const data = {...object, info: object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
-						hostid: host ? host.a?.hostid || null : null, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
+					const data = {...object, info: object.type === POINT ? {hosts: others} : object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
+						hostid, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
 					const result = await this.edit(replaced.length ? 'replace_objects' : 'save_objects', {objects: [data], objectids: replaced});
 					this.lastLayer = data.layerid;
 					close();
@@ -4243,7 +4344,7 @@
 				try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
 				if (data?.format !== 'bbmap-backup' || !Array.isArray(data.layers) || !Array.isArray(data.objects)) throw new Error('Este arquivo não é um backup do Mapa de rotas.');
 				if (data.version !== 1) throw new Error('Este backup é de uma versão mais nova do módulo. Atualize o módulo antes.');
-				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).concat((data.groups || []).flatMap(({lag}) => [lag?.a?.host, lag?.b?.host])).filter(Boolean))];
+				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.hosts || []), ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).concat((data.groups || []).flatMap(({lag}) => [lag?.a?.host, lag?.b?.host])).filter(Boolean))];
 				hosts = names.length ? (await this.edit('find_hosts', {hosts: names})).hosts : {};
 				data.lost = names.filter((name) => !hosts[name]);
 			}
@@ -4281,8 +4382,11 @@
 					const {host, ...rest} = value;
 					return {...rest, hostid: hosts[host]};
 				};
-				const objects = data.objects.map(({host, ...object}) => ({...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid: hosts[host] || null,
-					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)}));
+				const objects = data.objects.map(({host, hosts: more, ...object}) => {
+					const [hostid = null, ...others] = [host, ...(more || [])].map((name) => hosts[name]).filter(Boolean);
+					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...(others.length && {info: {...object.info, hosts: others}}),
+					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)};
+				});
 				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; }, saved);
 				for (const group of data.groups || []) {
 					// Par de portas que perdeu os dois hosts não entrou na rota: os seguintes mudaram de posição.

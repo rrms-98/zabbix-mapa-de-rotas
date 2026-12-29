@@ -19,6 +19,7 @@ class Store {
 	private const MAX_POINTS = 200000;
 	private const MAX_LINKS = 20;
 	private const MAX_SITES = 60;
+	private const MAX_HOSTS = 20;
 	private const MAX_PATHS = 16;
 
 	private const ANIMATION = [
@@ -136,6 +137,16 @@ class Store {
 
 		if (array_key_exists('optic', $info)) {
 			$result['optic'] = $info['optic'] === null ? null : self::optic($info['optic']);
+		}
+
+		// Ponto com mais de um equipamento: os que vêm depois do host principal, que fica na coluna hostid.
+		if (array_key_exists('hosts', $info)) {
+			$hosts = $info['hosts'] ?? [];
+
+			if (!is_array($hosts) || count($hosts) >= self::MAX_HOSTS) {
+				throw new Exception('Um ponto aceita até '.self::MAX_HOSTS.' equipamentos.');
+			}
+			$result['hosts'] = array_values(array_unique(array_map([self::class, 'id'], $hosts))) ?: null;
 		}
 
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
