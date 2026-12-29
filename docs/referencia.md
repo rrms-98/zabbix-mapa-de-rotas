@@ -82,7 +82,7 @@ Todos podem ser trocados em cada rota. O módulo só aponta diferença a partir 
 | Fabricante | Modelos |
 |---|---|
 | Huawei | S6730-H24X6C, S6730-H48X6C, S6730-H24X4Y4C, S6730-S24X6Q, S6720-50L-HI-48S, S6720-54C-EI-48S-DC |
-| Datacom | DM4370 |
+| Datacom | DM4370, DM4050 24GX+6XS |
 | HPE | Instant On 1930 48G |
 
 O modelo é reconhecido pelo inventário e pelos itens do host, ou escolhido à mão. O que aparece depende do que o template coleta: sem item de fonte ou ventilador, a peça fica sem estado.

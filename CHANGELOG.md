@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.79** — Datacom DM4050 24GX+6XS em 3D.
 - **1.78** — Um ponto pode ter vários equipamentos: número no mapa, cor do pior estado e um botão para cada um na janela do 3D.
 - **1.77** — Disponibilidade em 7, 30 e 90 dias no painel da rota.
 - **1.76** — O clique abre direto a rota mais próxima do mouse. A lista só aparece quando as rotas estão uma em cima da outra.

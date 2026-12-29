@@ -89,7 +89,7 @@
 			]
 		},
 		'DM4370': {
-			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, make: true, tint: .6,
+			label: 'Datacom DM4370 4GT+4GX+4XS', match: /DM4370/i, make: 'datacom', tint: .6,
 			// Abre no ângulo da foto do fabricante, em diagonal e a mais de um metro. De frente, a tampa quadrada parecia grande demais.
 			lens: 7, tilt: .27, turn: -.38, fill: .54, arrows: [-.45, -.15, .15, .45],
 			blocks: [
@@ -100,6 +100,18 @@
 				{type: 'fan', n: 1, side: 'back', box: [1.33, 4.98, -1.76, 1.89, 2.25]},
 				{type: 'power', n: 1, side: 'back', box: [-7.75, -4.35, -1.05, 1.45, 2]},
 				{type: 'power', n: 2, side: 'back', box: [-3.77, -2.71, -1.47, -.2, 2.15], spare: 'Entrada 12 V de reserva: sem fonte externa ligada, é normal ficar sem energia.'}
+			]
+		},
+		'DM4050': {
+			// O 24GT tem outra frente.
+			label: 'Datacom DM4050 24GX+6XS', match: /DM4050(?!.*24GT)/i, make: 'datacom4050', tint: .6, arrows: [-.45, -.15, .15, .45], note: 'Neste modelo as fontes ficam na frente. A traseira está sem detalhes no desenho.',
+			blocks: [
+				...[-4.5, 4.64].map((x, i) => ({type: 'G', first: 1 + i * 12, cols: 6, fill: .69, box: [x, x + 8.7, -1.42, 1.12, 21.46]})),
+				...[15.4, 17.26, 19.13].map((x, i) => ({type: 'T', first: 1 + i * 2, cols: 1, fill: .69, box: [x - .81, x + .81, -1.42, 1.12, 21.46]}))
+			],
+			parts: [
+				{type: 'power', n: 1, leds: [[-18.66, -1.26]], box: [-22.05, -15.27, -2, 2.08, 21.3]},
+				{type: 'power', n: 2, leds: [[-11.48, -1.26]], box: [-14.87, -8.09, -2, 2.08, 21.3]}
 			]
 		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
@@ -697,10 +709,8 @@
 		};
 	};
 
-	/* Datacom DM4370, modelado pelas fotos do fabricante: chapa, conectores, grades, ventilador e tomada com relevo.
-	   Centímetros, centro do painel no zero. A traseira é montada de frente para quem olha e depois virada. */
-	const datacom = (T) => {
-		const W = 19.1, H = 4.38, DEPTH = 18.9, REAR_Z = FRONT - DEPTH, all = new T.Group();
+	/* Peças comuns aos Datacom, de W por H centímetros: materiais, chapa pintada, conectores de rede e gaiolas SFP. "S": pontos por centímetro. */
+	const datacomKit = (T, W, H, S) => {
 		const grain = (() => {
 			const canvas = document.createElement('canvas'), c = canvas.getContext('2d'), size = canvas.width = canvas.height = 256, data = c.createImageData(size, size);
 			for (let i = 0; i < data.data.length; i += 4) { data.data[i] = data.data[i + 1] = data.data[i + 2] = 90 + Math.random() * 120; data.data[i + 3] = 255; }
@@ -710,23 +720,74 @@
 			return map;
 		})();
 		const rough = (x, y = x) => { const map = grain.clone(); map.repeat.set(x, y); return map; };
-		const {std, round, path, circle, put, block, sheet} = tools(T);
+		const kit = tools(T), {std, round, path, circle, put, block, sheet} = kit;
 		const paint = std('#2a2b2e', .62, .25, {bumpMap: rough(.35), bumpScale: .5});
 		const nickel = std('#d6d1c8', .34, .9), zinc = std('#c3c8cb', .42, .8), pin = std('#e2e4e5', .22, 1), gold = std('#d9a441', .3, .9);
 		const plastic = std('#101113', .55), pinned = std('#3c3e41', .4, .6), hollow = std('#08090a', .9, 0, {side: T.BackSide}), tunnel = std('#1d1a16', .8, .3, {side: T.BackSide, envMapIntensity: .2}), dull = std('#0d0e0f', 1, 0, {envMapIntensity: .3});
 
 		const jack = (cx, cy, up) => outline({shape: 'rj45'}, 1.2, .98, up).map(([x, y]) => [cx + x, cy + y]);
-		const panel = (group, holes, draw) => {
-			const shape = path(T.Shape, [[-W / 2 + .1, -2.1], [W / 2 - .1, -2.1], [W / 2 - .1, 2.1], [-W / 2 + .1, 2.1]]);
+		const panel = (group, holes, draw, x0 = -W / 2 + .1, x1 = W / 2 - .1) => {
+			const shape = path(T.Shape, [[x0, -2.1], [x1, -2.1], [x1, 2.1], [x0, 2.1]]);
 			shape.holes.push(...holes);
 			const plate = new T.ShapeGeometry(shape, 8), {position, uv} = plate.attributes;
 			for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
-			const p = painter(T, W, H, 170);
+			const p = painter(T, W, H, S);
 			p.rect(-W / 2, W / 2, -H / 2, H / 2, '#2a2b2e');
 			draw(p);
 			put(group, plate, std('#fff', .62, .25, {map: p.map(), bumpMap: rough(6, 1.4), bumpScale: .5}));
 		};
-		const white = '#e9ebec';
+		const white = '#e9ebec', ink = '#2a2b2e';
+		const net = (front, {x0, x1, jacks}) => {
+			const spots = jacks.flatMap((x) => [[x, .56, true], [x, -.86, false]]);
+			// Blindagem de metal, com uma janela por conector; dentro dela, o corpo preto com o encaixe.
+			sheet(front, round(T.Shape, x0 + .02, x1 - .02, -1.45, 1.16, .05), spots.map(([x, y]) => path(T.Path, [[x - .76, y - .53], [x + .76, y - .53], [x + .76, y + .53], [x - .76, y + .53]])), .5, nickel, .16, .025);
+			for (const [x, y, up] of spots) {
+				const k = up ? 1 : -1;
+				sheet(front, path(T.Shape, [[x - .78, y - .55], [x + .78, y - .55], [x + .78, y + .55], [x - .78, y + .55]]), [path(T.Path, jack(x, y, up))], .3, plastic, .1, 0);
+				put(front, new T.BoxGeometry(1.24, 1.02, 1.5), hollow, x, y, -.85);
+				for (let i = 0; i < 8; i++) { const wire = block(front, gold, x - .41 + i * .11, x - .37 + i * .11, y - .02, y + .02, -.62, .02); wire.position.y = y - k * .27; wire.rotation.x = k * .42; }
+				for (const [side, color] of [[-1, '#573616'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
+			}
+		};
+		// "half": metade da largura. Gaiolas coladas umas nas outras não têm molas de contato por fora.
+		const cage = (front, x, half = .78, springs = true) => {
+			const triangles = [0, 1, 2, 3].map((i) => { const a = x - .45 + i * .3, k = i % 2 ? 1 : -1; return path(T.Path, [[a - .1, -.13 - k * .1], [a + .1, -.13 - k * .1], [a, -.13 + k * .1]]); });
+			sheet(front, round(T.Shape, x - half, x + half, -1.44, 1.14, .04), [round(T.Path, x - half + .08, x + half - .08, .2, 1.06, .03), round(T.Path, x - half + .08, x + half - .08, -1.36, -.46, .03), ...triangles], .06, nickel, .24, .015);
+			block(front, plastic, x - half + .08, x + half - .08, -.42, .16, .05, .15);
+			// Corpo da gaiola atravessando o painel, com as molas de contato nos lados.
+			for (const side of [-1, 1]) {
+				block(front, nickel, x + side * (half - .02) - .02, x + side * (half - .02) + .02, -1.44, 1.14, -.6, .2);
+				for (let i = 0; springs && i < 9; i++) block(front, nickel, x + side * .81 - .02, x + side * .81 + .02, -1.3 + i * .27, -1.14 + i * .27, .02, .17);
+			}
+			for (const y of [-.91, .63]) {
+				put(front, new T.BoxGeometry(half * 2 - .16, .88, 4), tunnel, x, y, -1.8);
+				block(front, plastic, x - .55, x + .55, y - .22, y + .1, -3.7, -2.4);
+				for (let i = 0; i < 10; i++) block(front, gold, x - .47 + i * .1, x - .43 + i * .1, y + .1, y + .12, -3.4, -2.42);
+				// Trava do módulo, uma lingueta com furo.
+				const tongue = sheet(front, path(T.Shape, [[x - .22, y > 0 ? .2 : -.62], [x + .22, y > 0 ? .2 : -.62], [x + .16, y > 0 ? .36 : -.46], [x - .16, y > 0 ? .36 : -.46]]), [circle(T.Path, x, y > 0 ? .27 : -.55, .05)], .03, nickel, .2, 0);
+				tongue.rotation.x = y > 0 ? .1 : -.1;
+			}
+		};
+		// Avisos de eletricidade estática e de laser, pintados com o centro em x.
+		const esd = (p, x) => {
+			p.path([[x - .4, -1.76], [x + .4, -1.76], [x, -1.07]], ink, white);
+			p.path([[x - .2, -1.66], [x - .1, -1.42], [x - .01, -1.36], [x + .07, -1.45], [x + .14, -1.6], [x + .07, -1.66]], white);
+			p.path([[x - .21, -1.36], [x - .19, -1.33], [x + .23, -1.68], [x + .21, -1.71]], ink, white);
+		};
+		const laser = (p, x) => {
+			p.path([[x - .4, -1.76], [x + .4, -1.76], [x, -1.07]], ink, white);
+			for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6, r = k % 2 ? .12 : .19; p.path([[x - .012 * Math.sin(a), -1.52 + .012 * Math.cos(a)], [x + .012 * Math.sin(a), -1.52 - .012 * Math.cos(a)], [x + r * Math.cos(a), -1.52 + r * Math.sin(a)]], white); }
+			p.dot(x, -1.52, .055, white);
+			p.rect(x, x + .27, -1.532, -1.508, white);
+		};
+		return {...kit, paint, nickel, zinc, pin, gold, plastic, pinned, hollow, dull, rough, panel, net, cage, esd, laser, white, ink};
+	};
+
+	/* Datacom DM4370, modelado pelas fotos do fabricante: chapa, conectores, grades, ventilador e tomada com relevo.
+	   Centímetros, centro do painel no zero. A traseira é montada de frente para quem olha e depois virada. */
+	const datacom = (T) => {
+		const W = 19.1, H = 4.38, DEPTH = 18.9, REAR_Z = FRONT - DEPTH, all = new T.Group();
+		const {std, round, path, circle, put, block, sheet, paint, zinc, pin, gold, nickel, plastic, pinned, hollow, dull, panel, net, cage, esd, laser, white} = datacomKit(T, W, H, 170);
 
 		/* ----- frente ----- */
 		const front = new T.Group(), cages = [1.09, 3, 4.9, 6.8], vents = [0, 1, 2, 3, 4].map((i) => [7.83, 8.88, 1.39 - i * .5, 1.68 - i * .5]);
@@ -761,45 +822,12 @@
 			p.rect(-3.95, -3.87, -.67, -.595, white);
 			p.path([[-4.1, -.735], [-3.98, -.86], [-3.88, -.86], [-3.88, -.835], [-3.97, -.835], [-4.065, -.735]], white);
 			p.dot(-3.87, -.847, .042, white);
-			// Avisos de eletricidade estática e de laser.
-			for (const x of [-8.83, 8.78]) p.path([[x - .4, -1.76], [x + .4, -1.76], [x, -1.07]], '#2a2b2e', white);
-			p.path([[-9.03, -1.66], [-8.93, -1.42], [-8.84, -1.36], [-8.76, -1.45], [-8.69, -1.6], [-8.76, -1.66]], white);
-			p.path([[-9.04, -1.36], [-9.02, -1.33], [-8.6, -1.68], [-8.62, -1.71]], '#2a2b2e', white);
-			for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6, r = k % 2 ? .12 : .19; p.path([[8.78 - .012 * Math.sin(a), -1.52 + .012 * Math.cos(a)], [8.78 + .012 * Math.sin(a), -1.52 - .012 * Math.cos(a)], [8.78 + r * Math.cos(a), -1.52 + r * Math.sin(a)]], white); }
-			p.dot(8.78, -1.52, .055, white);
-			p.rect(8.78, 9.05, -1.532, -1.508, white);
+			esd(p, -8.83);
+			laser(p, 8.78);
 		});
 		for (const x of [-8.1, -5.07]) { block(front, plastic, x - .12, x + .12, -1.52, -1.28, -.02, .015); block(front, std('#a9ab9f', .35), x - .08, x + .08, -1.48, -1.32, 0, .04); }
-		for (const {x0, x1, jacks} of nets) {
-			const spots = jacks.flatMap((x) => [[x, .56, true], [x, -.86, false]]);
-			// Blindagem de metal, com uma janela por conector; dentro dela, o corpo preto com o encaixe.
-			sheet(front, round(T.Shape, x0 + .02, x1 - .02, -1.45, 1.16, .05), spots.map(([x, y]) => path(T.Path, [[x - .76, y - .53], [x + .76, y - .53], [x + .76, y + .53], [x - .76, y + .53]])), .5, nickel, .16, .025);
-			for (const [x, y, up] of spots) {
-				const k = up ? 1 : -1;
-				sheet(front, path(T.Shape, [[x - .78, y - .55], [x + .78, y - .55], [x + .78, y + .55], [x - .78, y + .55]]), [path(T.Path, jack(x, y, up))], .3, plastic, .1, 0);
-				put(front, new T.BoxGeometry(1.24, 1.02, 1.5), hollow, x, y, -.85);
-				for (let i = 0; i < 8; i++) { const wire = block(front, gold, x - .41 + i * .11, x - .37 + i * .11, y - .02, y + .02, -.62, .02); wire.position.y = y - k * .27; wire.rotation.x = k * .42; }
-				for (const [side, color] of [[-1, '#573616'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .62 - .11, x + side * .62 + .11, y + k * .41 - .085, y + k * .41 + .085, 0, .125);
-			}
-		}
-		for (const x of cages) {
-			const triangles = [0, 1, 2, 3].map((i) => { const a = x - .45 + i * .3, k = i % 2 ? 1 : -1; return path(T.Path, [[a - .1, -.13 - k * .1], [a + .1, -.13 - k * .1], [a, -.13 + k * .1]]); });
-			sheet(front, round(T.Shape, x - .78, x + .78, -1.44, 1.14, .04), [round(T.Path, x - .7, x + .7, .2, 1.06, .03), round(T.Path, x - .7, x + .7, -1.36, -.46, .03), ...triangles], .06, nickel, .24, .015);
-			block(front, plastic, x - .7, x + .7, -.42, .16, .05, .15);
-			// Corpo da gaiola atravessando o painel, com as molas de contato nos lados.
-			for (const side of [-1, 1]) {
-				block(front, nickel, x + side * .76 - .02, x + side * .76 + .02, -1.44, 1.14, -.6, .2);
-				for (let i = 0; i < 9; i++) block(front, nickel, x + side * .81 - .02, x + side * .81 + .02, -1.3 + i * .27, -1.14 + i * .27, .02, .17);
-			}
-			for (const y of [-.91, .63]) {
-				put(front, new T.BoxGeometry(1.4, .88, 4), tunnel, x, y, -1.8);
-				block(front, plastic, x - .55, x + .55, y - .22, y + .1, -3.7, -2.4);
-				for (let i = 0; i < 10; i++) block(front, gold, x - .47 + i * .1, x - .43 + i * .1, y + .1, y + .12, -3.4, -2.42);
-				// Trava do módulo, uma lingueta com furo.
-				const tongue = sheet(front, path(T.Shape, [[x - .22, y > 0 ? .2 : -.62], [x + .22, y > 0 ? .2 : -.62], [x + .16, y > 0 ? .36 : -.46], [x - .16, y > 0 ? .36 : -.46]]), [circle(T.Path, x, y > 0 ? .27 : -.55, .05)], .03, nickel, .2, 0);
-				tongue.rotation.x = y > 0 ? .1 : -.1;
-			}
-		}
+		for (const one of nets) net(front, one);
+		for (const x of cages) cage(front, x);
 		put(front, new T.BoxGeometry(.86, .46, .9), hollow, -4.025, -1.24, -.46);
 		sheet(front, path(T.Shape, [[-4.47, -1], [-3.58, -1], [-3.58, -1.29], [-3.73, -1.48], [-4.32, -1.48], [-4.47, -1.29]]), [path(T.Path, [[-4.4, -1.06], [-3.65, -1.06], [-3.65, -1.27], [-3.77, -1.42], [-4.28, -1.42], [-4.4, -1.27]])], .5, nickel, .05, .012);
 		block(front, plastic, -4.24, -3.81, -1.26, -1.16, -.6, .01);
@@ -871,6 +899,116 @@
 		return all;
 	};
 
+	/* Datacom DM4050 24GX+6XS, modelado por uma foto da frente. A foto não mostra a traseira: ela fica como chapa lisa, só com o ponto de terra do manual. */
+	const datacom4050 = (T) => {
+		const W = 44.7, H = 4.33, DEPTH = 22.95, REAR_Z = FRONT - DEPTH, all = new T.Group(), front = new T.Group();
+		const {std, round, path, put, block, sheet, zinc, pin, plastic, pinned, hollow, dull, panel, net, cage, esd, laser, white, ink} = datacomKit(T, W, H, 120), paint = std(ink, .62, .25);
+		const giga = [-4.5, 4.64].flatMap((x) => Array.from({length: 6}, (none, i) => x + 1.45 * (i + .5))), ten = [15.4, 17.26, 19.13], jacks = {x0: -6.65, x1: -4.93, jacks: [-5.79]};
+		const vents = [...Array.from({length: 24}, (none, i) => [-7.56 + i * 1.2287, -6.6 + i * 1.2287, 1.47, 1.76]), [-7.56, -7.28, .2, 1.18], [13.87, 14.13, .06, 1.17], [13.87, 14.13, -1.17, -.06]];
+		const word = (p, text, x, y, size = .21, align = 'center') => p.text(text, x, y, size, white, align, false, '"Segoe UI", "Noto Sans", Arial');
+
+		/* ----- portas ----- */
+		panel(front, [
+			round(T.Path, jacks.x0, jacks.x1, -1.47, 1.18, .04), ...[-4.5, 4.64].map((x) => round(T.Path, x, x + 8.7, -1.46, 1.16, .04)), ...ten.map((x) => round(T.Path, x - .8, x + .8, -1.46, 1.16, .04)),
+			...vents.map(([x0, x1, y0, y1]) => round(T.Path, x0, x1, y0, y1, .04)), round(T.Path, -7.44, -6.82, -1.44, -.02, .06)
+		], (p) => {
+			p.text('DATACOM', 20.14, 1.24, .34, white, 'left', false, '"Segoe UI Light", "Segoe UI", Arial');
+			word(p, 'DM4050', 20.14, .86, .27, 'left');
+			word(p, '24GX+6XS', 20.14, .5, .27, 'left');
+			word(p, 'PWR', -6.62, -1.74);
+			word(p, 'ALARM', -5.32, -1.66, .18);
+			word(p, 'FAIL', -5.32, -1.86, .18);
+			giga.forEach((x, i) => word(p, String(i * 2 + 1), x, -1.66, .23));
+			ten.forEach((x, i) => word(p, String(i * 2 + 1), x, -1.66, .23));
+			for (const [x0, x1, x, text] of [[-4.5, 13.34, 4.42, 'GE'], [14.6, 19.93, 17.26, '10GE']]) { p.rect(x0, x1, -1.905, -1.88, white); p.rect(x - .32, x + .32, -2, -1.79, ink); word(p, text, x, -1.893, .2); }
+			// Nomes das duas portas de gerência, de pé ao lado do conector.
+			for (const [text, y] of [['MGMT', .56], ['CONSOLE', -.86]]) {
+				const {c} = p;
+				c.save();
+				c.translate((-4.73 + W / 2) * 120, (H / 2 - y) * 120);
+				c.rotate(-Math.PI / 2);
+				c.font = '22px "Segoe UI", Arial, sans-serif';
+				c.textAlign = 'center';
+				c.textBaseline = 'middle';
+				c.fillStyle = white;
+				c.fillText(text, 0, 0);
+				c.restore();
+			}
+			esd(p, 21.55);
+			laser(p, 20.62);
+		}, -7.95, W / 2 - .12);
+		net(front, jacks);
+		for (const x of giga) cage(front, x, .715, false);
+		for (const x of ten) cage(front, x);
+		for (const [x0, x1, y0, y1] of vents) {
+			sheet(front, round(T.Shape, x0 - .035, x1 + .035, y0 - .035, y1 + .035, .06), [round(T.Path, x0, x1, y0, y1, .04)], .1, pinned, .012, 0);
+			block(front, dull, x0 - .1, x1 + .1, y0 - .1, y1 + .1, -.4, -.35); // sem isto, apareciam por dentro as gaiolas
+		}
+		for (const x of [-7.12, -5.83]) { block(front, plastic, x - .11, x + .11, -1.85, -1.63, -.02, .015); block(front, std('#a9ab9f', .35), x - .07, x + .07, -1.81, -1.67, 0, .04); }
+		// USB em pé.
+		sheet(front, round(T.Shape, -7.47, -6.79, -1.47, .01, .08), [round(T.Path, -7.39, -6.87, -1.39, -.07, .04)], .9, zinc, .1, .015);
+		put(front, new T.BoxGeometry(.54, 1.34, 1.2), hollow, -7.13, -.73, -.58);
+		block(front, std('#e4e6e4', .5), -7.28, -7.12, -1.28, -.18, -1, -.05);
+		block(front, zinc, -7.97, W / 2 - .1, 2, 2.1, -.3, .16);
+
+		/* ----- fontes: módulos removíveis, presos por dois parafusos recartilhados ----- */
+		for (const [x0, x1] of [[-22.05, -15.27], [-14.87, -8.09]]) {
+			const x = (x0 + x1) / 2, wide = x1 - x0, bay = new T.Group(), low = -2.02;
+			const p = painter(T, wide, H, 150), say = (text, y, size) => p.text(text, 0, y, size, white, 'center', false, 'Arial');
+			p.rect(-wide / 2, wide / 2, -H / 2, H / 2, ink);
+			p.path([[-.5, .98], [.5, .98], [0, 1.86]], ink, white);
+			p.path([[.07, 1.6], [-.15, 1.3], [-.02, 1.31], [-.1, 1.08], [.14, 1.36], [.01, 1.36]], white);
+			say('PSU85', .47, .38);
+			say('~100-240V 50/60Hz  0,9A', -.04, .37);
+			say('⎓48/60V 2,3/1,9A', -.51, .37);
+			say('ON', -1.74, .25);
+			// Os dois cantos de baixo são vazados.
+			const plate = new T.ShapeGeometry(path(T.Shape, [[-wide / 2, 2.08], [-wide / 2, -1.45], [-2.3, -1.45], [-2.3, low], [2.3, low], [2.3, -1.45], [wide / 2, -1.45], [wide / 2, 2.08]])), {position, uv} = plate.attributes;
+			for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / wide + .5, position.getY(i) / H + .5);
+			put(bay, plate, std('#fff', .62, .25, {map: p.map()}), 0, 0, .06);
+			block(bay, dull, -wide / 2, wide / 2, -2.08, -1.3, -1.4, -.4);
+			block(bay, plastic, -.1, .1, -1.45, -1.07, .03, .07);
+			for (const side of [-1, 1]) {
+				const knob = put(bay, new T.CylinderGeometry(.38, .38, .75, 40), zinc, side * 2.8, 1.47, .46);
+				knob.rotation.x = Math.PI / 2;
+				put(bay, new T.CylinderGeometry(.33, .38, .05, 40), zinc, side * 2.8, 1.47, .86).rotation.x = Math.PI / 2;
+				for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12, rib = put(bay, new T.BoxGeometry(.03, .03, .6), pinned, side * 2.8 + .38 * Math.cos(a), 1.47 + .38 * Math.sin(a), .46); rib.rotation.z = a; }
+			}
+			bay.position.x = x;
+			front.add(bay);
+		}
+		// Trilhos claros entre as fontes, mais largos embaixo.
+		for (const x of [-22.17, -15.07, -8.02]) { block(front, zinc, x - .1, x + .1, -2.05, 2.08, -.3, .12); if (x > -22) block(front, zinc, x - (x < -10 ? .27 : .12), x + (x < -10 ? .27 : .12), -2.05, -1.4, -.3, .13); }
+		front.position.z = FRONT;
+		all.add(front);
+
+		/* ----- gabinete ----- */
+		sheet(all, round(T.Shape, -W / 2, W / 2, -2.08, H / 2, .1), [round(T.Path, -W / 2 + .1, W / 2 - .1, -1.99, H / 2 - .1, .05)], DEPTH + .1, paint, FRONT + .16, .02);
+		block(all, zinc, -W / 2 + .1, W / 2 - .1, -2.165, -2.08, REAR_Z, FRONT + .15);
+		for (let x = -7.8; x < 22; x += .72) block(all, plastic, x, x + .46, -2.15, -2.09, FRONT + .1, FRONT + .165);
+		put(all, new T.BoxGeometry(W - .3, H - .4, DEPTH - .2), new T.MeshBasicMaterial({color: '#060607', side: T.BackSide}), 0, 0, FRONT - DEPTH / 2);
+		const back = new T.Group();
+		put(back, new T.PlaneGeometry(W - .1, H - .15), paint);
+		block(back, zinc, 19.2, 20.6, -.7, .7, 0, .03);
+		put(back, new T.CylinderGeometry(.32, .32, .3, 6), pin, 19.9, 0, .16).rotation.x = Math.PI / 2;
+		back.rotation.y = Math.PI;
+		back.position.z = REAR_Z;
+		all.add(back);
+		// Furos de ventilação na lateral das fontes.
+		const sides = painter(T, DEPTH, H, 90);
+		for (let j = 0; j < 5; j++) for (let i = 0; i < 24; i++) sides.dot(-9.4 + i * .72 + (j % 2 ? .36 : 0), 1.2 - j * .56, .15, '#040405');
+		put(all, new T.PlaneGeometry(DEPTH, H), std('#fff', .7, 0, {map: sides.map(), transparent: true}), -W / 2 - .012, 0, FRONT - DEPTH / 2).rotation.y = -Math.PI / 2;
+		// Abas de fixação no rack, com dois furos ovais cada.
+		for (const side of [-1, 1]) {
+			const at = (x) => side * x, [a, b] = [at(22.4), at(24.1)].sort((m, n) => m - n), [c, d] = [at(22.85), at(23.8)].sort((m, n) => m - n);
+			sheet(all, round(T.Shape, a, b, -2, 2, .35), [1.4, -1.4].map((y) => round(T.Path, c, d, y - .32, y + .32, .3)), .15, zinc, FRONT - .1, .02);
+			block(all, zinc, ...[at(22.36), at(22.5)].sort((m, n) => m - n), -1.9, 1.9, FRONT - 3.4, FRONT - .15);
+		}
+		for (const x of [-20.5, -7, 7.5, 21]) put(all, new T.CylinderGeometry(.24, .28, .06, 24), pinned, x, H / 2 + .02, FRONT - .55);
+		return all;
+	};
+	const MAKERS = {datacom, datacom4050};
+
 	/* Estúdio para os modelos com metal: reflexos de luz suave e sombra no chão. */
 	const studio = (T, renderer, scene, bounds) => {
 		const room = new T.Scene(), glow = (light, w, h, x, y, z) => { const mesh = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({color: new T.Color(light, light, light), side: T.DoubleSide})); mesh.position.set(x, y, z); mesh.lookAt(0, 0, 0); room.add(mesh); };
@@ -927,7 +1065,7 @@
 			const url = (path) => new URL(path, location.href).href, lib = url(this.lib);
 			const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
 			if (this.dead) return;
-			let device = this.model.make ? datacom(T) : this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+			let device = this.model.make ? MAKERS[this.model.make](T) : this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
 			if (this.model.print) adapt(T, device, this.model);
 			if (CHASSIS[this.name]) device = chassis(T, device, CHASSIS[this.name]);
 			this.device = device;
