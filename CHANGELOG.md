@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.97** — Ao desenhar ou editar uma rota, o mapa sugere o equipamento e a porta do outro lado, lidos do LLDP. Um clique preenche.
 - **1.96** — Aviso nas rotas em que as portas escolhidas não batem com a ligação real, lida do LLDP: **Conferir portas** na lista e, no painel da rota, onde cada porta está ligada de verdade.
 - **1.95** — **Ligada em** também leva até o host que só tem o mesmo nome no Zabbix, sem item com o nome do sistema.
 - **1.94** — A porta mostra em **Ligada em** o equipamento e a porta do outro lado, lidos do LLDP. Um clique leva até lá. Precisa de um item com os vizinhos no Zabbix (veja o guia).

@@ -832,6 +832,8 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 18px 0; }
 .bb-device-head strong { font-size: 16px; overflow-wrap: anywhere; }
 .bb-device-uses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 16px; }
+.bb-link-tip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; overflow-wrap: anywhere; }
+.bb-link-tip > span { flex: 1 1 200px; }
 .bb-wrong p { margin: 6px 0 0; line-height: 18px; overflow-wrap: anywhere; }
 #bbmap .bb-wrong .btn-link { display: inline; font-weight: bold; }
 .bb-entry-check, #bbmap .bb-wrong .bb-tip-title { color: var(--bb-warn); }

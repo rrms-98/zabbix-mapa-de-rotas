@@ -4514,10 +4514,12 @@
 					a.refresh();
 					b.refresh();
 					sync();
+					suggest();
 				};
-				const a = this.endPicker(link, 'a', true, change), b = this.endPicker(link, 'b', true, change);
+				const a = this.endPicker(link, 'a', true, change), b = this.endPicker(link, 'b', true, change), tips = el('div', {role: 'status'});
+				const suggest = this.linkTips(link, {a, b}, tips);
 				const card = folds.add(link, () => 'Par de portas ' + (links.indexOf(link) + 1), () => ['a', 'b'].map((side) => this.endText(link[side])).filter(Boolean).join('  ↔  '),
-					el('div', {class: 'bb-sides'}, a, b), remove);
+					el('div', {}, el('div', {class: 'bb-sides'}, a, b), tips), remove);
 				card.sync = () => {
 					remove.textContent = filled(link) ? 'Remover vínculo' : 'Cancelar';
 					remove.hidden = !filled(link) && links.length === 1;
@@ -4534,6 +4536,43 @@
 			[...links].forEach((link) => open(link));
 			if (!links.length) open({});
 			return el('div', {}, el('div', {class: 'bb-fold-all'}, folds.all), list, add);
+		}
+
+		/* Pelo LLDP, a porta de um lado diz qual é a do outro: oferece o preenchimento, sem trocar nada sozinho. */
+		linkTips(link, pickers, box) {
+			const portOf = (side) => pickers[side].ports?.find(({port}) => port === link[side]?.port), wanted = {};
+			let turn = 0;
+			const use = (other, host, peer) => {
+				wanted[other] = peer;
+				pickers[other].set({hostid: host.hostid, host_name: host.name});
+			};
+			const suggest = async () => {
+				const mine = ++turn, ends = ['a', 'b'].filter((side) => link[side]?.keys && portOf(side));
+				await Promise.all(ends.map((side) => this.readWires(link[side].hostid)));
+				if (mine !== turn) return;
+				box.replaceChildren(...ends.flatMap((side) => {
+					const other = side === 'a' ? 'b' : 'a', end = link[other], port = portOf(side);
+					// Lado sem acesso, ou com as portas ainda carregando: espera.
+					if (!port || link[side].keep !== undefined || end?.keep !== undefined || end?.keys && !portOf(other)) return [];
+					const found = (this.wires.get(String(link[side].hostid))?.list || []).filter((one) => one.hosts.length && one.peer && one.age < DAY && samePort(port, one.port));
+					const same = found.filter(({hosts}) => hosts.some(({hostid}) => String(hostid) === String(end?.hostid)));
+					if (!found.length || end?.keys && same.length && !same.every(({peer}) => otherPort(portOf(other), peer))) return [];
+					const one = same[0] || found[0], host = one.hosts.find(({hostid}) => String(hostid) === String(end?.hostid)) || one.hosts.find((host) => this.placeOf(host.hostid)) || one.hosts[0];
+					return [el('div', {class: 'bb-link-tip'}, el('span', {}, `Pelo LLDP, o lado ${side.toUpperCase()} está ligado em `, el('b', {}, host.name), `, ${one.peer}.`),
+						button(`${end?.keys ? 'Trocar o' : 'Usar no'} lado ${other.toUpperCase()}`, () => use(other, host, one.peer), ''))];
+				}));
+			};
+			for (const side of ['a', 'b']) {
+				pickers[side].onport = suggest;
+				pickers[side].onports = () => {
+					const peer = wanted[side], port = peer && pickers[side].ports.find((one) => samePort(one, peer));
+					delete wanted[side];
+					if (port) { pickers[side].choose(port); return; }
+					if (peer) this.message(`A porta ${peer} não está entre as monitoradas deste host. Escolha na lista.`, true);
+					suggest();
+				};
+			}
+			return suggest;
 		}
 
 		/* Escolha de host e porta. Grava direto em link[side]. */
@@ -4643,6 +4682,7 @@
 				if (with_port && end.keep === undefined) pickPort(end);
 			};
 			box.refresh = () => { if (!link[side]) draw(); };
+			box.set = (end) => { link[side] = end; draw(); onchange(); };
 			draw();
 			return box;
 		}
