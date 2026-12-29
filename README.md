@@ -25,7 +25,7 @@ Módulo de frontend para provedores e equipes de NOC. Ele desenha o traçado rea
 
 ## Principais recursos
 
-| | |
+| Área | O que oferece |
 |---|---|
 | **Mapa da rede** | Importa KMZ/KML, desenha rotas e pontos, separa rotas que passam no mesmo caminho e oferece nove mapas de fundo. |
 | **Estado ao vivo** | Tráfego, uso, potência RX/TX e alertas dos dois lados, atualizados a cada 30 segundos. |
