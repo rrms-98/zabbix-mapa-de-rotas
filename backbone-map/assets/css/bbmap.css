@@ -657,6 +657,17 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 #bbmap .bb-device-hosts button:hover { color: var(--bb-link); }
 #bbmap .bb-device-hosts button[aria-pressed=true] { border-bottom-color: var(--bb-link); font-weight: bold; }
 .bb-device-hosts i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bb-rack-names { position: absolute; inset: 0 0 44px; overflow: hidden; pointer-events: none; }
+#bbmap .bb-rack-names button { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 2px; width: 220px; min-height: 0; height: auto; margin: 0; padding: 4px 8px; background: none; border: 0; color: #1f2c33; font: inherit; line-height: 18px; text-align: left; cursor: pointer; pointer-events: auto; }
+#bbmap .bb-rack-names button[hidden] { display: none; }
+#bbmap[color-scheme=dark] .bb-rack-names button, [color-scheme=dark] #bbmap .bb-rack-names button { color: #f2f2f2; }
+.bb-rack-names strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-rack-names span { display: flex; align-items: center; gap: 6px; }
+.bb-rack-names i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+#bbmap .bb-rack-names button:hover strong { text-decoration: underline; }
+.bb-device-hosts .bb-svg { width: 16px; height: 16px; }
+.bb-hosts-u { display: flex; align-items: center; gap: 10px; color: var(--bb-muted); }
+#bbmap .bb-hosts-u input { width: 80px; }
 .bb-hosts > div + div { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--bb-line); }
 .bb-hosts-near { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .bb-device-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 4px; }

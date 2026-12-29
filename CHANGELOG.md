@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.81** — Rack em 3D com todos os equipamentos do ponto, e a posição (U) de cada um no cadastro.
 - **1.80** — Botão **Editar ponto** na janela do equipamento.
 - **1.79** — Datacom DM4050 24GX+6XS em 3D.
 - **1.78** — Um ponto pode ter vários equipamentos: número no mapa, cor do pior estado e um botão para cada um na janela do 3D.

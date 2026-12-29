@@ -74,10 +74,13 @@ Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rot
 ![Equipamento em 3D](imagens/equipamento-3d.webp)
 
 - Se o local tiver mais de um equipamento, a janela abre no que estiver em pior estado. Troque pelos nomes no topo.
+- **Rack**, no topo, mostra todos os equipamentos do local juntos. Clique em um para abrir. Eles entram empilhados na ordem do cadastro; para ficar igual ao rack real, informe a **Posição no rack (U)** em **Editar ponto**. Equipamento sem desenho 3D aparece como uma caixa cinza com o nome.
 - Arraste para girar e use **Frente** e **Traseira** para trocar a face.
 - Clique em uma porta, fonte ou ventilador para ver os dados.
 - As abas trazem as portas, VLANs, fontes, ventiladores, sensores e alertas.
 - Se uma fonte aparecer com o conector errado, clique nela e escolha **AC** ou **DC**.
+
+![Rack em 3D com dois equipamentos](imagens/rack-3d.webp)
 
 Veja os [modelos suportados](referencia.md#equipamentos-em-3d).
 

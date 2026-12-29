@@ -89,6 +89,7 @@
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		services: '<path d="M3 14C5 4 15 4 17 14" stroke-dasharray="3 2.6"/><circle cx="3" cy="15.5" r="1.6"/><circle cx="17" cy="15.5" r="1.6"/>',
 		traffic: '<path d="M6 4v12M2.8 12.8 6 16l3.200-3.200M14 16V4M10.800 7.200 14 4l3.200 3.200"/>',
+		rack: '<path d="M4 2v16M16 2v16M4 5h12v3H4M4 11h12v3H4"/>',
 		device: '<rect x="2" y="6.500" width="16" height="7"/><path d="M5 10h.01M8 10h.01M11 10h4"/>',
 		eye: '<path d="M2 10s3-5.500 8-5.500S18 10 18 10s-3 5.500-8 5.500S2 10 2 10z"/><circle cx="10" cy="10" r="2.4"/>',
 		hidden: '<path d="M3.500 7.500C2.500 8.800 2 10 2 10s3 5.500 8 5.500c1.200 0 2.300-.3 3.200-.8M7.500 4.800A8 8 0 0 1 10 4.500c5 0 8 5.500 8 5.500s-.8 1.500-2.300 3M3.500 3.500l13 13"/>',
@@ -3031,44 +3032,29 @@
 			return el('button', {type: 'button', class: 'bb-host-link bb-end-host', title: 'Ver o equipamento em 3D', onclick: () => this.openDevice(hostid, name)}, el('span', {}, name), icon('device'));
 		}
 
-		openDevice(hostid, name) {
-			this.closeDevice?.();
-			const before = document.activeElement, edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
-			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = null, closed = false, side = 'front', tab = null;
-			const opened = new Map();
-			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
-			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema'], ['unknown', 'Sem dado']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + (key === 'unknown' ? '#aab0b5' : STATES[key].color)}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
-			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
-			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
-			const time = el('span', {class: 'bb-muted'});
-			// Outros equipamentos do mesmo local: um botão para cada um.
-			const place = this.placeOf(hostid), hosts = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
-			const drawHosts = () => {
-				const focus = hosts.contains(document.activeElement) && document.activeElement.dataset.host;
-				hosts.replaceChildren(...this.hostStates(this.objects.get(place.objectid) || place).filter(({host_name}) => host_name).map((one) => {
-					const on = String(one.hostid) === String(hostid), {label, color} = STATES[one.state];
-					return el('button', {type: 'button', 'data-host': one.hostid, 'aria-pressed': String(on), title: one.state === 'ok' ? 'Sem alertas' : label, onclick: () => {
-						if (on) return;
-						this.openDevice(one.hostid, one.host_name);
-						this.root.querySelector(`.bb-device-hosts [data-host="${one.hostid}"]`)?.focus({preventScroll: true});
-					}}, el('i', {style: 'background:' + color}), one.host_name);
-				}));
-				hosts.hidden = hosts.children.length < 2;
-				if (focus) hosts.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
+		/* Equipamentos de um local no topo da janela: o rack e um botão para cada um. "current": o host aberto, ou nada no rack. */
+		hostsBar(place, current = null) {
+			const bar = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
+			const tab = (key, on, title, open, ...content) => el('button', {type: 'button', 'data-host': key, 'aria-pressed': String(on), title, onclick: () => {
+				if (on) return;
+				open();
+				this.root.querySelector(`.bb-device-hosts [data-host="${key}"]`)?.focus({preventScroll: true});
+			}}, ...content);
+			bar.refresh = () => {
+				const focus = bar.contains(document.activeElement) && document.activeElement.dataset.host, now = this.objects.get(place.objectid) || place;
+				const list = this.hostStates(now).filter(({host_name}) => host_name);
+				bar.replaceChildren(tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), 'Rack'),
+					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), one.host_name)));
+				bar.hidden = list.length < 2;
+				if (focus) bar.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
 			};
-			if (place) drawHosts();
-			// O painel do ponto fica atrás desta janela: a edição dele começa daqui também.
-			const point = place || [...this.objects.values()].find((object) => object.type === POINT && this.hostsOf(object).some((host) => String(host.hostid) === String(hostid)));
-			const change = edit && point && this.mode === 'view' && button('Editar ponto', () => {
-				const now = this.objects.get(point.objectid);
-				close();
-				if (now) this.objectForm(clone(now));
-			});
-			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste ponto';
-			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), change, faces,
-					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				place && hosts, sums, tabs, stage, info);
+			bar.refresh();
+			return bar;
+		}
+
+		/* Fundo escuro, teclado e fechamento das janelas do equipamento e do rack. */
+		deviceWindow(node, onclose) {
+			const before = document.activeElement;
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
@@ -3079,33 +3065,35 @@
 				else if (!e.shiftKey && e.target === last) { e.preventDefault(); all[0].focus(); }
 			});
 			const close = this.closeDevice = () => {
-				closed = true;
 				this.closeDevice = null;
-				clearInterval(timer);
-				view?.close();
+				onclose();
 				back.remove();
 				if (before?.isConnected) before.focus({preventScroll: true});
 			};
+			return {back, close};
+		}
 
+		/* Lê o que o Zabbix informou de um equipamento: a situação de cada peça do desenho. "get" devolve {data, model, unit} de agora. */
+		deviceReader(hostid, get) {
+			const {MODELS, isPort} = BbDevice;
 			const ports = () => {
-				const found = new Map(), drawn = new Set(BbDevice.slots(MODELS[model]).map(({id}) => id));
+				const {data, model, unit} = get(), found = new Map(), drawn = new Set(BbDevice.slots(MODELS[model]).map(({id}) => id));
 				for (const port of data.ports) {
 					const at = BbDevice.portOf(port, MODELS[model]);
 					if (at && at.unit === unit && drawn.has(at.id)) found.set(at.id, port);
 				}
 				return found;
 			};
-			const units = () => [...new Set(data.ports.map((port) => BbDevice.portOf(port, MODELS[model])).filter(Boolean).map((at) => at.unit))].sort((a, b) => a - b);
-			const label = (port) => portName(port, port), note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
+			const units = () => [...new Set(get().data.ports.map((port) => BbDevice.portOf(port, MODELS[get().model])).filter(Boolean).map((at) => at.unit))].sort((a, b) => a - b);
 			// Rotas e serviços ligados a esta porta.
 			const uses = (port) => [...this.objects.values()].filter(({links}) => links?.some((link) => ['a', 'b'].some((one) => String(link[one]?.hostid) === String(hostid)
-				&& link[one].keys && Object.values(link[one].keys).length && (link[one].port === port.port || portName(link[one]) === label(port)))));
-			const count = (kind) => MODELS[model].parts.filter((part) => part.type === kind).length;
-			const itemsOf = (slot) => BbDevice.partItems(data.parts, slot.type, slot.n, count(slot.type));
+				&& link[one].keys && Object.values(link[one].keys).length && (link[one].port === port.port || portName(link[one]) === portName(port, port)))));
+			const count = (kind) => MODELS[get().model].parts.filter((part) => part.type === kind).length;
+			const itemsOf = (slot) => BbDevice.partItems(get().data.parts, slot.type, slot.n, count(slot.type));
 
 			const states = () => {
 				const all = new Map(), found = ports();
-				for (const slot of BbDevice.slots(MODELS[model])) {
+				for (const slot of BbDevice.slots(MODELS[get().model])) {
 					if (!isPort(slot.type)) {
 						const {items} = itemsOf(slot);
 						// Entrada de reserva sem energia tem dado: o LED dela fica apagado, não cinza.
@@ -3120,6 +3108,130 @@
 			};
 			// Uso das portas que têm tráfego agora, para os LEDs. Sem a velocidade não há uso: conta como pouco.
 			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
+			return {ports, units, uses, count, itemsOf, states, traffic};
+		}
+
+		/* Os equipamentos de um ponto juntos, no rack em 3D. Um clique abre o equipamento sozinho. */
+		openRack(place) {
+			this.closeDevice?.();
+			const {MODELS} = BbDevice, list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
+			let view = null, closed = false, side = 'front', items = [];
+			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
+			const legend = el('div', {class: 'bb-device-legend'}, el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para abrir. Arraste para girar.'));
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
+			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
+			const change = this.config.can_edit && this.mode === 'view' && button('Editar ponto', () => {
+				const now = this.objects.get(place.objectid);
+				close();
+				if (now) this.objectForm(clone(now));
+			});
+			const node = el('div', {class: 'bb-device bb-device-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
+				hosts, el('div', {class: 'bb-device-stage'}, box, names, state, legend));
+			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); });
+			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
+			const stateNow = (hostid) => this.hostStates(this.objects.get(place.objectid) || place).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
+
+			// Poucos pedidos por vez, para não pesar no servidor. Um host que falha não impede os outros.
+			const read = async () => {
+				const queue = [...list], work = async () => {
+					for (let host; !closed && (host = queue.shift());) {
+						try { facts.set(host.hostid, await this.request('bbmap.device', {hostid: host.hostid})); }
+						catch (e) { facts.delete(host.hostid); }
+					}
+				};
+				await Promise.all([work(), work(), work(), work()]);
+			};
+			const modelOf = (hostid) => {
+				const data = facts.get(hostid);
+				return [data && BbDevice.guess(data.about), data?.model, this.devices[hostid]].find((name) => name in MODELS) || null;
+			};
+			const reader = ({hostid, model, unit}) => this.deviceReader(hostid, () => ({data: facts.get(hostid), model, unit}));
+			const paint = () => {
+				if (closed) return;
+				hosts.refresh();
+				const seen = [...facts.values()][0];
+				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
+				names.replaceChildren(...items.map(({key, hostid, name}) => {
+					const {state, problems} = stateNow(hostid);
+					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Abrir ' + name, onclick: () => open(key)}, el('strong', {}, name),
+						el('span', {}, el('i', {style: 'background:' + STATES[state].color}), problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
+				}));
+				if (!view?.ready) return;
+				for (const item of items) {
+					const data = facts.get(item.hostid), color = STATES[stateNow(item.hostid).state].color;
+					if (!data || !item.model) { view.show(item.key, {states: new Map(), color}); continue; }
+					const {states, traffic, itemsOf} = reader(item), supply = (slot) => data.supply?.[`${item.unit}:${slot.id}`] || BbDevice.supplyOf(itemsOf(slot).items);
+					view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(MODELS[item.model]).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
+				}
+				view.draw();
+			};
+			const place3d = (spots) => {
+				for (const {key, x, y, shown} of spots) {
+					const label = names.querySelector(`[data-key="${CSS.escape(key)}"]`);
+					if (!label) continue;
+					label.hidden = !shown;
+					label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translateY(-50%)`;
+				}
+			};
+			const timer = setInterval(async () => {
+				if (document.hidden || !view?.ready) return;
+				await read();
+				paint();
+			}, REFRESH);
+			this.root.append(back);
+			node.focus();
+			read().then(() => {
+				if (closed) return;
+				// Pilha: cada unidade é um equipamento no rack.
+				items = list.flatMap((host) => {
+					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
+					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, u: host.u && host.u + i, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
+				});
+				view = new BbDevice.Rack(box, items, this.config.device, {pick: (key) => key && open(key), hover: () => {}, blink: () => this.anim.enabled, place: place3d});
+				paint();
+				return view.load((part) => { state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
+					if (closed) return;
+					view.ready = true;
+					state.hidden = true;
+					if (side === 'back') view.face('back', false);
+					paint();
+				});
+			}).catch((e) => {
+				console.error(e);
+				if (!closed) state.textContent = 'Não foi possível abrir o rack em 3D neste navegador. Abra cada equipamento pelo nome, no topo.';
+			});
+		}
+
+		openDevice(hostid, name, first = null) {
+			this.closeDevice?.();
+			const edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
+			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = first, closed = false, side = 'front', tab = null;
+			const opened = new Map();
+			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
+			const legend = el('div', {class: 'bb-device-legend'}, [['ok', 'No ar'], ['high', 'Uso alto ou alerta'], ['down', 'Com problema'], ['unknown', 'Sem dado']].map(([key, text]) => el('span', {}, el('i', {style: 'background:' + (key === 'unknown' ? '#aab0b5' : STATES[key].color)}), text)), el('span', {class: 'bb-device-tip'}, 'Clique numa peça. Arraste para girar.'));
+			const stage = el('div', {class: 'bb-device-stage'}, box, state, legend, hint), sums = el('div', {class: 'bb-device-sums'}), tabs = el('div', {class: 'bb-device-tabs'}), info = el('div', {class: 'bb-device-info'}), extra = el('div', {class: 'bb-device-extra'});
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
+			const time = el('span', {class: 'bb-muted'});
+			// Outros equipamentos do mesmo local: um botão para cada um.
+			const place = this.placeOf(hostid), hosts = place && this.hostsBar(place, hostid), drawHosts = () => hosts.refresh();
+			// O painel do ponto fica atrás desta janela: a edição dele começa daqui também.
+			const point = place || [...this.objects.values()].find((object) => object.type === POINT && this.hostsOf(object).some((host) => String(host.hostid) === String(hostid)));
+			const change = edit && point && this.mode === 'view' && button('Editar ponto', () => {
+				const now = this.objects.get(point.objectid);
+				close();
+				if (now) this.objectForm(clone(now));
+			});
+			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste ponto';
+			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), change, faces,
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
+				place && hosts, sums, tabs, stage, info);
+			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); });
+
+			const {ports, units, uses, count, itemsOf, states, traffic} = this.deviceReader(hostid, () => ({data, model, unit}));
+			const label = (port) => portName(port, port), note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
 			// Interfaces VLAN (Vlanif102, Vlan 10): não têm lugar no desenho, só na lista.
 			const vlans = () => data.ports.map((port) => ({id: 'vlan:' + port.port, port, n: label(port).match(/^(?:l3[-_ ]?)?vlan(?:-?if|-?interface)?[ ._-]*(\d+)/i)?.[1]}))
 				.filter(({n}) => n !== undefined).sort((a, b) => a.n - b.n);
@@ -3598,8 +3710,9 @@
 					else if (!row.a && rows.length > 1) rows.splice(rows.indexOf(row), 1);
 					draw();
 				}, true, rows.length > 1 ? `Equipamento ${i + 1}` : 'Host deste ponto'),
+					row.a && rows.length > 1 && el('label', {class: 'bb-hosts-u'}, 'Posição no rack (U)', el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: row.u || '', placeholder: 'Opcional', oninput: (e) => { row.u = e.target.value; }})),
 					!row.a && rows.length > 1 && button('Cancelar', () => { rows.splice(rows.indexOf(row), 1); draw(); }, 'btn-link'))),
-				...[full && button('+ Outro equipamento', () => { rows.push({}); draw(); box.querySelector('input')?.focus(); }, 'btn-link'),
+				...[full && button('+ Outro equipamento', () => { rows.push({}); draw(); box.querySelector('.bb-end input')?.focus(); }, 'btn-link'),
 					near.length > 0 && el('div', {class: 'bb-hosts-near'}, el('span', {class: 'bb-muted'}, 'Das rotas que terminam aqui:'),
 						near.map((host) => button('+ ' + host.host_name, () => {
 							const empty = rows.find(({a}) => !a);
@@ -3633,7 +3746,7 @@
 				content.push(el('h5', {}, 'Portas vinculadas'), this.linkEditor(object.links));
 			}
 			else if (object.type === POINT) {
-				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}}));
+				host = this.hostsOf(object).map((one) => ({a: {hostid: one.hostid, host_name: one.host_name || 'Host sem acesso'}, u: one.u ? String(one.u) : ''}));
 				content.push(this.field('Pasta', grp), this.hostsEditor(object, host));
 			}
 			else content.push(this.field('Pasta', grp));
@@ -3651,7 +3764,7 @@
 			};
 			const cancel = () => { close(); this.select(object.objectid || null); };
 			// Rota nova ou juntada ainda não existe em lugar nenhum: sempre conta como não salva.
-			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host?.map(({a}) => a?.hostid).filter(Boolean), name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
+			const values = () => JSON.stringify([object.geom, object.links.filter((link) => link.a || link.b), host?.filter(({a}) => a).map(({a, u}) => [a.hostid, u || '']), name.value, grp.value, descr.value, color.value, width.value, layer.select.value, fiber.value]);
 			const before = values();
 			this.enter('form', null, cancel, () => !object.objectid || values() !== before);
 			const save = button('Salvar', async () => {
@@ -3661,11 +3774,18 @@
 				const fiberKm = fiber.value.trim() ? decimal(fiber.value) : null;
 				if (fiber.value.trim() && !(fiberKm > 0)) { fiber.focus(); this.message('Escreva o comprimento da fibra em km, por exemplo 68,2.', true); return; }
 				if (object.links.some((link) => [link.a, link.b].some((end) => end?.ref && !Number.isFinite(end.ref.rx)))) { this.message('Escreva a potência normal em dBm, por exemplo -18,5, ou desligue o aviso.', true); return; }
+				const racked = (host || []).filter(({a, u}) => a && u?.trim()), rack = {};
+				for (const {a, u} of host?.filter(({a}) => a).length > 1 ? racked : []) {
+					const at = Number(u);
+					if (!Number.isInteger(at) || at < 1 || at > 60) { this.message(`A posição de ${a.host_name} no rack vai de 1 a 60.`, true); return; }
+					if (Object.values(rack).includes(at)) { this.message(`O U ${at} está em dois equipamentos.`, true); return; }
+					rack[a.hostid] = at;
+				}
 				save.disabled = true;
 				const {leave} = this, [hostid = null, ...others] = (host || []).map(({a}) => a?.hostid).filter(Boolean);
 				this.leave = null;
 				try {
-					const data = {...object, info: object.type === POINT ? {hosts: others} : object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
+					const data = {...object, info: object.type === POINT ? {hosts: others, rack} : object.type === LINE ? {fiber_m: fiberKm && Math.round(fiberKm * 1000)} : {}, name: name.value, grp: grp.value, descr: descr.value, color: color.value, width: +width.value,
 						hostid, links: object.links.filter((link) => link.a || link.b), layerid: await layer.get()};
 					const result = await this.edit(replaced.length ? 'replace_objects' : 'save_objects', {objects: [data], objectids: replaced});
 					this.lastLayer = data.layerid;
@@ -4390,9 +4510,9 @@
 					const {host, ...rest} = value;
 					return {...rest, hostid: hosts[host]};
 				};
-				const objects = data.objects.map(({host, hosts: more, ...object}) => {
+				const objects = data.objects.map(({host, hosts: more, rack, ...object}) => {
 					const [hostid = null, ...others] = [host, ...(more || [])].map((name) => hosts[name]).filter(Boolean);
-					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...(others.length && {info: {...object.info, hosts: others}}),
+					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...(others.length && {info: {...object.info, hosts: others, rack: Object.fromEntries(Object.entries(rack || {}).filter(([name]) => hosts[name]).map(([name, u]) => [hosts[name], u]))}}),
 					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)};
 				});
 				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; }, saved);

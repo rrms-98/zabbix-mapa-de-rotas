@@ -1056,39 +1056,60 @@
 		return [[x + link, mid, form, 'link'], [x + traffic, mid, form, 'traffic']];
 	};
 
+	/* Biblioteca 3D, carregada só quando alguém abre um equipamento. */
+	const library = async (lib) => {
+		const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
+		return {T, GLTFLoader, OrbitControls};
+	};
+	const full = (path) => new URL(path, location.href).href;
+
+	/* O equipamento de um modelo, pronto para entrar na cena. */
+	const create = async ({T, GLTFLoader}, model, name, models, progress) => {
+		let device = model.make ? MAKERS[model.make](T) : model.size ? build(T, model) : (await new GLTFLoader().loadAsync(full(models + (model.file || name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+		if (model.print) adapt(T, device, model);
+		if (CHASSIS[name]) device = chassis(T, device, CHASSIS[name]);
+		// As luzes e a câmera que vêm no arquivo são da página da Huawei.
+		const extra = [];
+		device.traverse((node) => (node.isLight || node.isCamera) && extra.push(node));
+		for (const node of extra) node.removeFromParent();
+		return device;
+	};
+
+	const lights = (T, scene) => {
+		scene.add(new T.HemisphereLight('#ffffff', '#999999', 2.2));
+		for (const z of [3, -3]) {
+			const light = new T.DirectionalLight('#ffffff', 2);
+			light.position.set(z / 3, 2, z);
+			scene.add(light);
+		}
+	};
+
 	class View {
 		constructor(box, model, name, {lib, models}, on) {
 			Object.assign(this, {box, model, name, lib, models, on, dead: false, slots: new Map()});
 		}
 
 		async load(progress) {
-			const url = (path) => new URL(path, location.href).href, lib = url(this.lib);
-			const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
+			const kit = await library(full(this.lib)), {T} = kit;
 			if (this.dead) return;
-			let device = this.model.make ? MAKERS[this.model.make](T) : this.model.size ? build(T, this.model) : (await new GLTFLoader().loadAsync(url(this.models + (this.model.file || this.name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
-			if (this.model.print) adapt(T, device, this.model);
-			if (CHASSIS[this.name]) device = chassis(T, device, CHASSIS[this.name]);
-			this.device = device;
+			const device = this.device = await create(kit, this.model, this.name, this.models, progress);
 			this.T = T;
 			if (this.dead) { this.free(); return; }
 			this.renderer = new T.WebGLRenderer({antialias: true, alpha: true});
 			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 			this.scene = new T.Scene();
-			// As luzes e a câmera que vêm no arquivo são da página da Huawei.
-			const extra = [];
-			device.traverse((node) => (node.isLight || node.isCamera) && extra.push(node));
-			for (const node of extra) node.removeFromParent();
-			this.scene.add(device, new T.HemisphereLight('#ffffff', '#999999', 2.2));
-			for (const z of [3, -3]) {
-				const light = new T.DirectionalLight('#ffffff', 2);
-				light.position.set(z / 3, 2, z);
-				this.scene.add(light);
-			}
+			this.scene.add(device);
+			lights(T, this.scene);
 			const bounds = new T.Box3().setFromObject(device);
 			this.center = bounds.getCenter(new T.Vector3());
 			this.size = bounds.getSize(new T.Vector3());
 			if (this.model.make) this.room = studio(T, this.renderer, this.scene, bounds);
 			for (const slot of slots(this.model)) this.addSlot(slot);
+			this.look(kit);
+		}
+
+		/* Câmera, giro e mouse. */
+		look({T, OrbitControls}) {
 			this.camera = new T.PerspectiveCamera(this.model.lens ?? 20, 2, 1, 2000);
 			const canvas = this.renderer.domElement;
 			this.box.append(canvas);
@@ -1373,6 +1394,198 @@
 		}
 	}
 
+	const RACK_U = 4.445, RACK_X = 25;
+
+	/* Onde cada equipamento fica. items: [{size: altura em U, u: posição ou nada}], do primeiro para o último.
+	   Sem posição nenhuma, o primeiro fica em cima. Vão grande encolhe para uma linha só. Devolve as linhas de baixo para cima. */
+	const stack = (items) => {
+		const taken = new Map(), fits = (u, size) => Array.from({length: size}, (none, i) => u + i).every((one) => !taken.has(one));
+		const put = (item, u) => { for (let i = 0; i < item.size; i++) taken.set(u + i, item); };
+		const known = items.some(({u}) => u), rest = [];
+		for (const item of items) if (item.u && fits(item.u, item.size)) put(item, item.u); else rest.push(item);
+		// Os outros vão para cima do mais alto, mantendo a ordem.
+		let top = Math.max(0, ...taken.keys()) + 1;
+		for (const item of rest.reverse()) { put(item, top); top += item.size; }
+		const rows = [], all = [...taken.keys()].sort((a, b) => a - b);
+		all.forEach((u, i) => {
+			const gap = i ? u - all[i - 1] - 1 : 0;
+			if (gap > 2) rows.push({gap});
+			else for (let k = gap; k > 0; k--) rows.push({u: u - k});
+			rows.push({u, item: taken.get(u)});
+		});
+		return {rows, known};
+	};
+
+	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
+	   items: [{key, name, model: nome em MODELS ou nada, u}] */
+	class Rack extends View {
+		constructor(box, items, paths, on) {
+			super(box, {lens: 14, tilt: .1}, 'rack', paths, on);
+			this.items = items;
+			this.units = new Map();
+		}
+
+		async load(progress) {
+			const kit = await library(full(this.lib)), {T} = kit, parts = this.items.map(() => 0);
+			if (this.dead) return;
+			this.T = T;
+			this.scene = new T.Scene();
+			const made = await Promise.all(this.items.map(async (item, i) => {
+				const model = MODELS[item.model], done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
+				const device = model ? await create(kit, model, item.model, this.models, done) : this.plain(item);
+				done(1);
+				return device;
+			}));
+			if (this.dead) { for (const device of made) this.scene.add(device); this.free(); return; }
+			this.renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+			lights(T, this.scene);
+
+			const placed = this.items.map((item, i) => {
+				const model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), device = made[i], group = new T.Group();
+				// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
+				Object.assign(unit, {T, device, scene: group, draw: () => this.draw()});
+				group.add(device);
+				const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
+				for (const slot of slots(model)) unit.addSlot(slot);
+				this.units.set(item.key, unit);
+				return {...item, unit, group, bounds, wide: size.x, deep: size.z, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)),
+					face: Math.max(...model.blocks.map(({box}) => box[4])), depth: 0};
+			});
+			const {rows, known} = stack(placed), base = RACK_U;
+			for (const one of placed) {
+				const row = rows.findIndex(({item}) => item === one), {min, max} = one.bounds, front = Number.isFinite(one.face) ? one.face : max.z;
+				one.group.position.set(-(min.x + max.x) / 2, base + row * RACK_U + .04 - min.y, -front);
+				one.depth = front - min.z;
+				one.group.updateMatrixWorld(true);
+				this.scene.add(one.group);
+				this.frameOf(one, base + row * RACK_U);
+			}
+			this.deep = Math.max(...placed.map(({depth}) => depth)) + 5;
+			this.frame3d(rows, known, this.deep);
+
+			const bounds = new T.Box3().setFromObject(this.scene);
+			this.center = bounds.getCenter(new T.Vector3());
+			this.size = bounds.getSize(new T.Vector3());
+			if (placed.some(({model}) => MODELS[model]?.make)) this.room = studio(T, this.renderer, this.scene, bounds);
+			this.look(kit);
+		}
+
+		/* Equipamento sem desenho: caixa cinza com o nome e uma luz na cor do estado. */
+		plain({name}) {
+			const {T} = this, {std, put, block} = tools(T), all = new T.Group(), p = painter(T, 44, 4.3, 40);
+			p.rect(-22, 22, -2.15, 2.15, '#8b9196');
+			p.text(name, -19.4, 0, 1.3, '#fff', 'left', true);
+			block(all, std('#7d8388', .7), -22, 22, -2.15, 2.15, -30, 0);
+			put(all, new T.PlaneGeometry(44, 4.3), std('#fff', .7, 0, {map: p.map()}), 0, 0, .02);
+			all.userData.light = put(all, new T.CircleGeometry(.5, 32), new T.MeshBasicMaterial({color: '#aab0b5', toneMapped: false}), -20.6, 0, .04);
+			return all;
+		}
+
+		/* Área que recebe o mouse, contorno e, se for mais estreito que o rack, uma bandeja. */
+		frameOf(one, y) {
+			const {T} = this, {block, std} = tools(T), high = one.size * RACK_U, half = Math.max(one.wide / 2, 22.4), box = new T.BoxGeometry(half * 2, high - .1, one.depth + 1.2);
+			const hit = new T.Mesh(box, new T.MeshBasicMaterial({visible: false}));
+			hit.position.set(0, y + high / 2, .6 - one.depth / 2);
+			hit.userData.id = one.key;
+			const edge = new T.LineSegments(new T.EdgesGeometry(box), new T.LineBasicMaterial({color: COLORS.select}));
+			edge.visible = false;
+			hit.add(edge);
+			this.scene.add(hit);
+			Object.assign(one.unit, {hit, edge, high: y + high / 2});
+			if (one.wide > 40) return;
+			const steel = std('#7f868b', .65, .2);
+			block(this.scene, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
+			for (const side of [-1, 1]) block(this.scene, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
+		}
+
+		/* Quatro colunas com furos, e o número de cada U quando as posições foram informadas. Uma linha vazia em cima e outra embaixo. */
+		frame3d(rows, known, depth) {
+			const {T} = this, {std, put, block} = tools(T), high = (rows.length + 2) * RACK_U, dark = std('#4b5054', .7, .1), lines = [{}, ...rows, {}];
+			for (const back of [false, true]) for (const side of [-1, 1]) {
+				const z = back ? -depth : -.3, a = side * 22.5, b = side * RACK_X, p = painter(T, 2.5, high, 40);
+				p.rect(-1.25, 1.25, -high / 2, high / 2, '#b4babe');
+				lines.forEach((row, i) => {
+					const y = -high / 2 + i * RACK_U, x = (back ? -side : side) * -.35;
+					for (const k of [.64, 2.22, 3.81]) p.rect(x - .24, x + .24, y + k - .24, y + k + .24, '#2a2d30');
+					if (i) p.rect(-1.25, 1.25, y - .02, y + .02, '#8d9498');
+					if (row.gap) p.text('⋮', (back ? -side : side) * .65, y + RACK_U / 2, 1.5, '#2a2d30', 'center', true);
+					else if (known && row.u) p.text(String(row.u), (back ? -side : side) * .65, y + RACK_U / 2, .95, '#2a2d30', 'center', true);
+				});
+				block(this.scene, dark, Math.min(a, b), Math.max(a, b), 0, high, back ? z : z - 1.6, back ? z + 1.6 : z);
+				const face = put(this.scene, new T.PlaneGeometry(2.5, high), std('#fff', .7, .1, {map: p.map()}), (a + b) / 2, high / 2, z + (back ? -.02 : .02));
+				if (back) face.rotation.y = Math.PI;
+			}
+			for (const side of [-1, 1]) for (const y of [.5, high - .5]) block(this.scene, dark, side * 24.6 - .4, side * 24.6 + .4, y - .5, y + .5, -depth, -.3);
+			for (const z of [-1.1, -depth + .8]) for (const y of [.5, high - .5]) block(this.scene, dark, -RACK_X, RACK_X, y - .5, y + .5, z - .5, z + .5);
+		}
+
+		/* now: {states, traffic, dc, color} de um equipamento. */
+		show(key, {states, traffic, dc, color}) {
+			const unit = this.units.get(key);
+			if (!unit) return;
+			if (unit.device.userData.light) { unit.device.userData.light.material.color.set(color); this.draw(); return; }
+			if (dc) {
+				// A troca do conector mede o desenho no zero.
+				const at = unit.scene.position.clone();
+				unit.scene.position.set(0, 0, 0);
+				unit.scene.updateMatrixWorld(true);
+				unit.supply(dc);
+				unit.scene.position.copy(at);
+				unit.scene.updateMatrixWorld(true);
+			}
+			unit.paint(states, null, traffic);
+		}
+
+		outline() {
+			for (const [key, {edge}] of this.units) edge.visible = key === this.over;
+			this.draw();
+		}
+
+		at(e) {
+			const {T} = this, area = this.renderer.domElement.getBoundingClientRect(), ray = this.ray ??= new T.Raycaster();
+			ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
+			return ray.intersectObjects([...this.units.values()].map(({hit}) => hit), false)[0]?.object.userData.id ?? null;
+		}
+
+		resize() {
+			const {clientWidth: w, clientHeight: h} = this.box;
+			if (!w || !h) return;
+			// À direita fica o espaço dos nomes.
+			const names = this.names = w >= 760 ? 240 : 0, half = Math.tan(this.camera.fov * Math.PI / 360), before = this.far;
+			this.renderer.setSize(w, h, false);
+			this.camera.aspect = w / h;
+			this.camera.setViewOffset(w, h, names / 2, 0, w, h);
+			this.far = Math.max(this.size.x / 2 / (half * (w - names) / h), (this.size.y + this.size.z * this.model.tilt * 2) / 2 / half) * 1.1 + this.size.z / 2;
+			this.controls.minDistance = this.size.z / 2 + 20;
+			this.controls.maxDistance = this.far * 2;
+			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
+			if (before && !this.posed) this.camera.position.sub(this.controls.target).multiplyScalar(this.far / before).add(this.controls.target);
+			else this.face(this.side || 'front', false);
+			this.controls.update();
+			this.draw();
+		}
+
+		/* Depois de cada desenho, diz onde fica o nome de cada equipamento: à direita dele, de frente ou de trás. */
+		draw() {
+			this.frame ??= requestAnimationFrame(() => {
+				this.frame = null;
+				if (this.dead || !this.camera) return;
+				this.renderer.render(this.scene, this.camera);
+				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, front = this.camera.position.z > this.center.z;
+				this.on.place([...this.units].map(([key, {high}]) => {
+					const [x, y] = [-1, 1].map((side) => new T.Vector3(side * (RACK_X + .6), high, front ? 0 : -this.deep).project(this.camera)).map((point) => [(point.x + 1) / 2 * w, (1 - point.y) / 2 * h]).sort((a, b) => b[0] - a[0])[0];
+					return {key, x, y, shown: !!this.names};
+				}));
+			});
+		}
+
+		close() {
+			for (const unit of this.units.values()) { unit.dead = true; clearTimeout(unit.timer); }
+			super.close();
+		}
+	}
+
 	const guess = (text) => Object.keys(MODELS).find((name) => MODELS[name].match.test(text || '')) || null;
 
 	/* O que mais importa do equipamento: CPU, memória, temperatura e tempo ligado. Os nomes mudam de um template para outro.
@@ -1414,5 +1627,5 @@
 		return result;
 	};
 
-	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

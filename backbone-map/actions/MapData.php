@@ -70,11 +70,12 @@ class MapData extends Base {
 
 			if (!empty($info['hosts'])) {
 				$object['hosts'] = array_map(
-					static fn($hostid): array => ['hostid' => (string) $hostid, 'host_name' => $hosts[$hostid]['name'] ?? null],
+					static fn($hostid): array => ['hostid' => (string) $hostid, 'host_name' => $hosts[$hostid]['name'] ?? null,
+						'u' => $info['rack'][$hostid] ?? null],
 					array_values(array_filter([$object['hostid'], ...$info['hosts']]))
 				);
 			}
-			unset($info['hosts']);
+			unset($info['hosts'], $info['rack']);
 
 			$object['info'] = (object) $info;
 			$object['type'] = (int) $object['type'];

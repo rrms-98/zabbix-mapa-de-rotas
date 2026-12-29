@@ -149,6 +149,23 @@ class Store {
 			$result['hosts'] = array_values(array_unique(array_map([self::class, 'id'], $hosts))) ?: null;
 		}
 
+		// Posição de cada equipamento no rack: [hostid => U de baixo].
+		if (array_key_exists('rack', $info)) {
+			$rack = $info['rack'] ?? [];
+
+			if (!is_array($rack) || count($rack) > self::MAX_HOSTS) {
+				throw new Exception('Posição no rack inválida.');
+			}
+			foreach ($rack as $hostid => $unit) {
+				self::id($hostid);
+
+				if (!is_int($unit) || $unit < 1 || $unit > 60) {
+					throw new Exception('Posição no rack inválida.');
+				}
+			}
+			$result['rack'] = $rack ?: null;
+		}
+
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
 		if (array_key_exists('kind', $info)) {
 			if (!in_array($info['kind'], ['l2vc', 'vpls', 'vpn', 'trans'], true)) {
