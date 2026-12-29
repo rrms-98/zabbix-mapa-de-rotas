@@ -104,6 +104,10 @@ Ao clicar numa porta, no rack ou no equipamento, a linha **Ligada em** mostra o 
 - Com a porta sem link, a linha vira **Estava ligada em** enquanto a última leitura ainda valer.
 - Vizinho que não está no Zabbix aparece só com o nome.
 
+O mapa também confere as rotas com duas portas vinculadas. Se uma delas estiver ligada em outro equipamento ou em outra porta, a rota mostra **Conferir portas** na lista, e o painel dela diz onde a porta está ligada de verdade.
+
+O aviso não aparece quando não dá para ter certeza: porta sem LLDP, VLAN ou agregação, vizinho fora do Zabbix ou nomes de porta que não dá para comparar.
+
 O módulo lê estes itens de cada host:
 
 | Chave | Tipo | Conteúdo |

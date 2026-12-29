@@ -5,10 +5,11 @@ namespace Modules\BackboneMap\Actions;
 use API;
 
 /**
- * O que está ligado em cada porta de um host, lido dos vizinhos LLDP que o Zabbix coleta.
+ * O que está ligado em cada porta de um host (hostid) ou de vários (hostids), lido dos vizinhos LLDP que o Zabbix coleta.
  */
 class MapLinks extends Base {
 
+	private const MAX_HOSTS = 200;
 	private const NEIGHBORS = 'lldp.neighbors';
 	// Itens que guardam o nome configurado no equipamento. É por ele que os vizinhos o anunciam.
 	private const NAMES = ['lldp.local.name', 'system.name', 'huawei.system.name', 'system.hostname'];
@@ -18,7 +19,8 @@ class MapLinks extends Base {
 	}
 
 	protected function checkInput(): bool {
-		$ret = $this->validateInput(['hostid' => 'required|db hosts.hostid']);
+		$ret = $this->validateInput(['hostid' => 'db hosts.hostid', 'hostids' => 'array_db hosts.hostid'])
+			&& ($this->hasInput('hostid') || $this->hasInput('hostids'));
 
 		if (!$ret) {
 			$this->json(['error' => 'Parâmetros inválidos.']);
@@ -35,13 +37,25 @@ class MapLinks extends Base {
 			'monitored' => true
 		]) ?: [];
 
-		$links = self::resolve($this->getInput('hostid'), $items, time());
+		$hostids = $this->hasInput('hostid')
+			? [$this->getInput('hostid')]
+			: array_slice(array_unique($this->getInput('hostids')), 0, self::MAX_HOSTS);
+		$wires = [];
+
+		foreach ($hostids as $hostid) {
+			$wires[$hostid] = self::resolve((string) $hostid, $items, time());
+		}
 
 		// Host sem item com o nome do sistema: ainda pode estar cadastrado com o mesmo nome que ele anuncia.
-		$missing = array_unique(array_column(array_filter($links, static fn(array $link): bool => !$link['hosts']), 'name'));
+		$missing = array_unique(array_column(array_filter(array_merge(...array_values($wires)), static fn(array $link): bool => !$link['hosts']), 'name'));
 		$hosts = $missing ? API::Host()->get(['output' => ['hostid', 'name'], 'filter' => ['name' => array_values($missing)]]) ?: [] : [];
 
-		$this->json(['links' => self::fill($links, $hosts)]);
+		foreach ($wires as &$links) {
+			$links = self::fill($links, $hosts);
+		}
+		unset($links);
+
+		$this->json($this->hasInput('hostid') ? ['links' => reset($wires)] : ['wires' => (object) $wires]);
 	}
 
 	public static function fill(array $links, array $hosts): array {

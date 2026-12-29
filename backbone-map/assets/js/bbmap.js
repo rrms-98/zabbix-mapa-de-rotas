@@ -302,6 +302,14 @@
 		return [portName(port, port), portLabel(port.label || '').replace(/\s*\([\s\S]*$/, '')].some((one) => one && plain(one) === plain(name));
 	};
 
+	// Só afirma que a porta é outra quando as duas têm número de posição (0/0/1): há nomes que não dá para comparar.
+	const otherPort = (port, name) => {
+		const at = (text) => String(text || '').match(/\d+(?:\/\d+)+$/)?.[0], mine = at(portName(port, port));
+		return !!mine && !!at(name) && mine !== at(name);
+	};
+
+	const CHECK = 'As portas desta rota não batem com a ligação real';
+	const DAY = 86400;
 	const WIRES_AGE = 300000; // de quanto em quanto tempo relê quem está ligado em cada porta
 	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
 	const UPTIME_AGE = 300000; // de quanto em quanto tempo o painel relê a disponibilidade da rota
@@ -328,6 +336,7 @@
 			this.config = config;
 			this.layers = [];
 			this.objects = new Map();
+			this.routesRead = 0; // quando as portas das rotas foram conferidas com o LLDP
 			this.wires = new Map(); // hostid -> quem está ligado em cada porta
 			this.shapes = new Map();
 			this.status = {};
@@ -669,6 +678,7 @@
 				this.objects = new Map(data.objects.map((object) => [object.objectid, object]));
 				this.groups = (data.groups || []).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', {numeric: true}));
 				this.sharedPaths = new Map();
+				this.routesRead = 0;
 				this.uptimes = new Map(); // as portas vinculadas podem ter mudado
 				this.drawAll();
 				this.renderTree();
@@ -701,6 +711,7 @@
 					if (this.selected) this.showDetails(this.selected);
 					else if (this.lag) this.showLag(this.lag);
 				}
+				this.readRoutes();
 			}
 			catch (e) {
 				this.info.textContent = 'Sem atualização';
@@ -1918,20 +1929,20 @@
 		}
 
 		/* Rota sem problema: uma linha só, com o uso à direita. Os botões tomam o lugar do uso com o mouse em cima. */
-		slimRow({name, color, label, info, util, note = '', on, faded, onclick, side = []}) {
+		slimRow({name, color, label, info, util, note = '', check = '', on, faded, onclick, side = []}) {
 			const use = util === undefined ? '' : `${Math.round(util)}%`;
 			return el('div', {class: 'bb-entry bb-slim' + (on ? ' bb-on' : '') + (faded ? ' bb-hidden' : ''), style: `--state: ${color}`},
-				el('button', {type: 'button', class: 'bb-entry-main', title: [name, info, use && 'Uso: ' + use].filter(Boolean).join('\n'), 'aria-label': [name, label, info, use && 'uso ' + use].filter(Boolean).join(', '), onclick},
-					el('span', {class: 'bb-entry-name'}, name), el('span', {class: 'bb-entry-num'}, note || use)),
+				el('button', {type: 'button', class: 'bb-entry-main', title: [name, info, use && 'Uso: ' + use, check && CHECK].filter(Boolean).join('\n'), 'aria-label': [name, label, info, use && 'uso ' + use].filter(Boolean).join(', '), onclick},
+					el('span', {class: 'bb-entry-name'}, name), el('span', {class: 'bb-entry-num' + (check ? ' bb-entry-check' : '')}, check || note || use)),
 				side.some(Boolean) && el('div', {class: 'bb-entry-tools'}, side));
 		}
 
 		/* Linha da lista: bolinha com a cor do estado, nome, uma linha de detalhes e, à direita, os botões. */
-		row({name, color, state = '', label = '', bad = false, badge = null, info = '', util, on = false, faded = false, title = name, onclick, side = []}) {
+		row({name, color, state = '', label = '', bad = false, badge = null, check = '', info = '', util, on = false, faded = false, title = name, onclick, side = []}) {
 			return el('div', {'data-state': state, class: 'bb-entry' + (on ? ' bb-on' : '') + (faded ? ' bb-hidden' : ''), style: `--state: ${color}`},
 				el('button', {type: 'button', class: 'bb-entry-main', title, 'aria-label': [name, label, info].filter(Boolean).join(', '), onclick},
 					el('span', {class: 'bb-entry-name'}, badge, name),
-					(bad || info) && el('span', {class: 'bb-entry-info'}, bad && el('b', {}, label), info && el('span', {}, info)),
+					(bad || info || check) && el('span', {class: 'bb-entry-info'}, bad && el('b', {}, label), info && el('span', {}, info), check && el('span', {class: 'bb-entry-check', title: CHECK}, check)),
 					util !== undefined && el('span', {class: 'bb-entry-use', title: `Uso: ${util.toLocaleString('pt-BR')}%`}, el('i', {style: `width: ${Math.min(100, Math.max(1, util))}%; background: ${util >= 80 ? STATES.high.color : STATES.ok.color}`}))),
 				side);
 		}
@@ -1944,7 +1955,7 @@
 			const flow = ends.map((end) => BbService.flow(end)).find(Boolean), utils = ends.map(({util}) => util).filter((util) => util !== undefined);
 			return this[slim ? 'slimRow' : 'row']({name: object.name, state: this.stateOf(id) || '', color: state?.color || object.color, label: state?.label || 'Sem porta vinculada', bad: bad && !titled, note: bad && !titled ? state.label : '', faded, side,
 				info: [km(object.length_m), flow].filter(Boolean).join(' · '), util: utils.length ? Math.max(...utils) : undefined,
-				on: id === this.selected || this.multi.has(id), onclick: () => this.onObjectClick(id, true)});
+				check: this.wrongWires(object).length ? 'Conferir portas' : '', on: id === this.selected || this.multi.has(id), onclick: () => this.onObjectClick(id, true)});
 		}
 
 		/* Pontos e áreas ficam numa linha simples, abaixo da rota ou dentro da pasta. */
@@ -2332,6 +2343,8 @@
 			// O mesmo alerta pode vir das duas pontas: aparece uma vez só, do mais grave para o menos grave.
 			const alerts = [...new Map(ends.flatMap(({now}) => now?.problems || []).map((one) => [one.name, one])).values()].sort((a, b) => b.severity - a.severity);
 			if (alerts.length) content.push(el('div', {class: 'bb-route-alerts'}, el('div', {class: 'bb-tip-title'}, 'Alertas', el('span', {}, String(alerts.length))), this.alertLines(alerts)));
+			const wrong = this.wrongWires(object);
+			if (wrong.length) content.push(this.wrongCard(wrong));
 			// Cada par de portas na sua linha: lado A à esquerda e lado B à direita.
 			for (const index of new Set(ends.map((end) => end.index))) {
 				const pair = ends.filter((end) => end.index === index);
@@ -4107,6 +4120,48 @@
 			next.wait = this.request('bbmap.links', {hostid}).then(({links}) => { next.list = links || []; }, () => { next.time = 0; });
 			this.wires.set(key, next);
 			return next.wait;
+		}
+
+		/* Vizinhos de todos os hosts das rotas, num pedido só, para conferir as portas escolhidas no mapa. */
+		async readRoutes() {
+			if (Date.now() - this.routesRead < WIRES_AGE) return;
+			const ids = [...new Set(this.lines.flatMap(({links}) => links.flatMap((link) => link.a?.hostid && link.b?.hostid ? [link.a.hostid, link.b.hostid] : [])).map(String))].slice(0, 200);
+			if (!ids.length) return;
+			const time = this.routesRead = Date.now();
+			let wires;
+			try { ({wires} = await this.request('bbmap.links', Object.fromEntries(ids.map((id, i) => [`hostids[${i}]`, id])))); }
+			catch (e) { return; }
+			for (const [id, list] of Object.entries(wires || {})) this.wires.set(id, {time, list, wait: Promise.resolve()});
+			if (this.mode !== 'view') return;
+			this.renderTree();
+			if (this.selected && this.wrongWires(this.objects.get(this.selected)).length) this.showDetails(this.selected);
+		}
+
+		/* Portas da rota que, pelo LLDP, estão ligadas em outro lugar. Na dúvida, não avisa. */
+		wrongWires(object) {
+			if (object?.type !== LINE) return [];
+			return object.links.flatMap((link, index) => {
+				if (!link.a?.hostid || !link.b?.hostid) return [];
+				const now = this.status[object.objectid]?.links?.[index], port = (side) => ({port: link[side].port, label: now?.[side]?.label});
+				const sides = [['a', 'b'], ['b', 'a']].map(([side, other]) => {
+					const found = (this.wires.get(String(link[side].hostid))?.list || []).filter((one) => one.age < DAY && samePort(port(side), one.port));
+					const there = found.filter(({hosts}) => hosts.some(({hostid}) => String(hostid) === String(link[other].hostid)));
+					return {side, port: port(side), found, right: there.some(({peer}) => samePort(port(other), peer)),
+						// O vizinho que não está no Zabbix pode ser o mesmo equipamento com outro nome.
+						wrong: found.length > 0 && (there.length ? there.every(({peer}) => otherPort(port(other), peer)) : found.every(({hosts}) => hosts.length))};
+				});
+				return sides.some(({right}) => right) ? [] : sides.filter(({wrong}) => wrong).map((one) => ({...one, index, end: link[one.side]}));
+			});
+		}
+
+		wrongCard(wrong) {
+			return el('div', {class: 'bb-route-alerts bb-wrong'}, el('div', {class: 'bb-tip-title'}, 'Portas diferentes da ligação real'),
+				wrong.map(({side, end, port, found: [one]}) => {
+					const host = one.hosts.find((host) => this.placeOf(host.hostid)) || one.hosts[0];
+					return el('p', {}, el('span', {class: 'bb-muted'}, `Lado ${side.toUpperCase()}: `), `${end.host_name}, ${portName(end, port)}, está ligada em `,
+						button(host.name, () => this.openDevice(host.hostid, host.name, null, one.peer), 'btn-link'), one.peer && `, ${one.peer}`, '.');
+				}),
+				el('p', {class: 'bb-muted'}, 'Informação do LLDP. ' + (this.config.can_edit ? 'Se a ligação estiver certa, troque as portas em Editar.' : 'Avise quem edita o mapa.')));
 		}
 
 		wireRow(hostid, port, go) {
