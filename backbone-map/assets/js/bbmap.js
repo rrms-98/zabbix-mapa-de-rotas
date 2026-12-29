@@ -286,6 +286,7 @@
 		return name || (/^\d+$/.test(port) ? 'Porta ' + port : port);
 	};
 
+	const SLACK = 3; // pixels além da borda de uma linha que contam como clique nela
 	const REACH = 16; // pixels em volta de um ponto que contam como clique nele
 
 	/* Dica que não sai da área do mapa quando o mouse está perto da borda. */
@@ -817,11 +818,12 @@
 					rows.some(({flow}) => flow) && el('div', {}, `Tráfego visto de ${names[view]}`), more <= 0 && el('div', {}, 'Clique para escolher um serviço')));
 		}
 
-		onBundleClick({ids, line}, latlng) {
+		/* A etiqueta é só do grupo; a linha pode ter rotas e outros serviços no mesmo lugar. */
+		onBundleClick({ids, line}, latlng, around = true) {
 			if (this.mode !== 'view') return;
 			line.closeTooltip();
 			this.clickedObject = true;
-			this.openChoice(ids, latlng, 'serviços aqui');
+			this.openChoice(around ? [...new Set([...ids, ...this.linesAt(latlng)])] : ids, latlng);
 		}
 
 		byName(ids) {
@@ -852,19 +854,37 @@
 		}
 
 		onShapeClick(id, latlng) {
-			const ids = this.mode === 'view' && this.objects.get(id).type === LINE ? this.lanes.at(id, latlng) : [id];
+			const ids = this.mode === 'view' && [LINE, SERVICE].includes(this.objects.get(id).type) ? this.linesAt(latlng, id) : [id];
 			if (ids.length < 2) {
-				const {type, hostid, host_name: name} = this.objects.get(id), view = this.mode === 'view';
-				this.onObjectClick(id);
+				const [one] = ids, {type, hostid, host_name: name} = this.objects.get(one), view = this.mode === 'view';
+				this.onObjectClick(one);
 				// Host com o equipamento já conhecido: o clique no mapa abre o 3D direto.
 				if (view && type === POINT && hostid && name && this.devices[hostid]) this.openDevice(hostid, name);
 				return;
 			}
 			this.clickedObject = true;
-			this.openChoice(ids, latlng, 'rotas passam aqui');
+			this.openChoice(ids, latlng);
 		}
 
-		openChoice(ids, latlng, title) {
+		/* Tudo o que passa no ponto clicado, inclusive o que está por baixo: rotas, serviços e os serviços de uma linha agrupada.
+		   Só quando não há nada bem debaixo do mouse vale a linha que recebeu o clique. */
+		linesAt(latlng, id) {
+			const at = this.map.latLngToLayerPoint(latlng), found = new Set();
+			const under = (line) => line.options.interactive && line.closestLayerPoint(at)?.distance <= line.options.weight / 2 + SLACK;
+			for (const [one, shape] of this.shapes) {
+				const {type} = this.objects.get(one);
+				if (type === LINE ? under(shape) : type === SERVICE && shape.getLayers().some(under)) found.add(one);
+			}
+			for (const {line, ids} of this.bundles) if (under(line)) ids.forEach((one) => found.add(one));
+			if (!found.size && id) found.add(id);
+			// Faixas lado a lado: valem também as que ficaram mais longe do mouse.
+			for (const one of [...found]) if (this.objects.get(one).type === LINE) this.lanes.at(one, latlng).forEach((other) => found.add(other));
+			return [...found];
+		}
+
+		openChoice(ids, latlng) {
+			const services = ids.filter((id) => this.objects.get(id).type === SERVICE).length;
+			const title = !services ? 'rotas passam aqui' : services === ids.length ? 'serviços aqui' : 'rotas e serviços aqui';
 			this.choice = {ids: this.byName(ids), title, popup: L.popup({className: 'bb-choice', maxHeight: 260, minWidth: 200, maxWidth: 320})};
 			this.drawChoice();
 			this.choice.popup.setLatLng(latlng).openOn(this.map);
@@ -2331,7 +2351,7 @@
 				mark.on('click', () => {
 					if (!group) { this.onObjectClick(id); return; }
 					mark.closeTooltip();
-					this.onBundleClick(group, at);
+					this.onBundleClick(group, at, false);
 					this.clickedObject = false; // o clique na etiqueta não chega ao mapa
 				});
 				mark.bindTooltip(new CardTip({className: 'bb-card-tip', opacity: 1, direction: 'right', offset: [12, 0]}).setContent(() => group ? this.bundleTip(group) : this.tooltip(id, arc)));
