@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.91** — O rack abre em perspectiva, de porta fechada, com um resumo ao lado: tráfego total, temperatura e energia do local, alertas, espaço livre e a situação de cada equipamento. Em **Sensores do local**, escolha os hosts que medem o ambiente.
 - **1.90** — Botão **Mover equipamentos** à vista no rack: arraste com o mouse e veja o U ao lado do cursor. Os equipamentos aparecem com as orelhas parafusadas nos trilhos.
 - **1.89** — Topo do rack e do equipamento em uma linha só, com as configurações na engrenagem. Sobra mais altura para o desenho e os dados.
 - **1.88** — Dados da porta no rack com desenho novo: medidor de uso, valores grandes e gráficos com degradê. O rack fica com a frente virada para os dados e a porta abre mais.

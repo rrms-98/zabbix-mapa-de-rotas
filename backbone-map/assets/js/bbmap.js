@@ -3146,6 +3146,148 @@
 			return {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old};
 		}
 
+		/* Resumo do rack, no espaço ao lado do desenho: totais, tráfego somado, sensores do local, equipamentos e alertas.
+		   "facts" é o que o Zabbix informou de cada host; "space" diz os U ocupados; "zoom" aproxima de um host. */
+		rackOverview(place, list, facts, {space, zoom}) {
+			const now = () => this.objects.get(place.objectid) || place, edit = this.config.can_edit && this.mode === 'view';
+			const HOUR = 3600000, sums = el('div', {class: 'bb-over-sums'}), chart = el('section', {class: 'bb-part-card bb-flow'}), ambient = el('section', {class: 'bb-part-card'}), alerts = el('section', {class: 'bb-part-card'}), table = el('section', {class: 'bb-part-card'});
+			const node = el('aside', {class: 'bb-rack-part bb-rack-over', hidden: true, 'aria-label': 'Resumo do rack'}, sums, chart, el('div', {class: 'bb-over-pair'}, ambient, alerts), table);
+			let sensors = null, failed = false, editing = false, past = null, asked = 0;
+			const curves = new Map(); // temperatura das últimas 24 horas de cada sensor
+			const list_ = (key, ids) => Object.fromEntries(ids.map((id, i) => [`${key}[${i}]`, id]));
+			// Tráfego somado das portas físicas de um equipamento.
+			const flowOf = (data) => {
+				const ports = (data?.ports || []).filter(({physical}) => physical), sum = (role) => {
+					const all = ports.map(({bps}) => bps?.[role]).filter(Number.isFinite);
+					return all.length ? all.reduce((a, b) => a + b, 0) : null;
+				};
+				return {in: sum('in'), out: sum('out'), ports: ports.length, up: ports.filter(({state}) => state === 'ok' || state === 'high').length};
+			};
+			const total = () => {
+				const all = list.map(({hostid}) => flowOf(facts.get(hostid))), sum = (key) => all.map((one) => one[key]).filter(Number.isFinite).reduce((a, b) => (a ?? 0) + b, null);
+				return {in: sum('in'), out: sum('out'), ports: sum('ports'), up: sum('up')};
+			};
+			const plot = new TrafficChart(async () => {
+				if (!past || Date.now() - asked > 300000) {
+					past = (await this.request('bbmap.rack', list_('traffic', list.map(({hostid}) => hostid)))).traffic;
+					asked = Date.now();
+				}
+				// A hora em andamento ainda não tem média: a linha termina no valor de agora.
+				const to = Math.floor(Date.now() / 1000), rate = total(), end = (role) => past[role].length && rate[role] !== null ? [...past[role], [Math.max(to, past.to), rate[role], rate[role], rate[role]]] : past[role];
+				return {from: past.from, to: Math.max(to, past.to), in: end('in'), out: end('out')};
+			}, {height: 156, ranges: false, rich: true});
+			plot.hours = 24;
+			chart.append(el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Tráfego total do rack'), el('span', {class: 'bb-muted', title: 'O tráfego entre dois equipamentos deste rack conta nos dois.'}, 'Soma das portas físicas · últimas 24 h, média por hora')), el('div', {class: 'bb-part-top'}, plot.top), plot.body);
+
+			const card = (title, ...more) => el('div', {class: 'bb-part-bar'}, el('h5', {}, title), ...more);
+			const curveOf = (itemid) => {
+				const saved = curves.get(itemid);
+				if (saved && Date.now() - saved.time < HOUR / 6) return saved.data;
+				curves.set(itemid, {time: Date.now(), data: saved?.data});
+				this.request('bbmap.history', {in: itemid, hours: 24}).then((data) => { curves.set(itemid, {time: Date.now(), data}); drawAmbient(); }, () => {});
+				return saved?.data;
+			};
+			const KIND = {temp: 'Temperatura', humid: 'Umidade', mains: 'Energia', volt: 'Tensão', charge: 'Carga', time: 'Autonomia'};
+			const drawAmbient = () => {
+				if (editing) return;
+				const hosts = now().env || [], found = sensors || [], named = new Set(found.map(({hostid}) => hostid)).size > 1;
+				ambient.hidden = !hosts.length && !edit;
+				const read = (one) => {
+					const [, value, unit] = /^(-?[\d.,]+) (\S+)$/.exec(one.value) || [null, one.value, ''];
+					const text = el('strong', {}, value, unit && el('small', {}, ' ' + unit)), name = one.name.replace(/_/g, ' '), about = [named && one.host_name, one.old && 'dado antigo'].filter(Boolean).join(' · ');
+					if (one.kind !== 'temp') return el('div', {class: 'bb-over-read' + (one.bad ? ' bb-over-bad' : ''), title: one.host_name}, el('span', {class: 'bb-muted'}, name), text, about && el('small', {class: 'bb-muted'}, about));
+					const curve = !one.old && curveOf(one.itemid), points = curve?.in || [], line = BbSpark.node();
+					if (points.length > 1) BbSpark.draw(line, points, curve.from, curve.to, true);
+					const edge = (pick, at) => Math.round(pick(...points.map((p) => p[at]))) + '°';
+					return el('div', {class: 'bb-over-read bb-over-temp' + (one.bad ? ' bb-over-bad' : ''), title: one.host_name}, el('span', {class: 'bb-muted'}, name), text,
+						el('small', {class: 'bb-muted'}, [points.length > 1 && `24 h: ${edge(Math.min, 3)} a ${edge(Math.max, 2)}`, about].filter(Boolean).join(' · ') || '\u00a0'), line);
+				};
+				const pick = edit && button(hosts.length ? 'Trocar sensores' : 'Escolher sensores', editSensors, 'btn-link');
+				ambient.replaceChildren(card('Ambiente e energia', hosts.length > 0 && pick), ...found.length ? [el('div', {class: 'bb-over-reads'}, found.map(read))]
+					: [el('p', {class: 'bb-muted'}, !hosts.length ? 'Escolha o host que mede a temperatura e a energia deste local. Pode ser também um nobreak, um retificador ou uma bateria.' : failed ? 'Não foi possível ler os sensores agora.' : sensors ? 'Os hosts escolhidos não têm temperatura, umidade, tensão nem carga com dados.' : 'Carregando…'), !hosts.length && pick].filter(Boolean));
+			};
+			// Só vale para todos depois de salvar.
+			const editSensors = () => {
+				editing = true;
+				ambient.hidden = false;
+				const rows = (now().env || []).map((host) => ({a: {hostid: host.hostid, host_name: host.host_name || 'Host sem acesso'}})), box = el('div', {class: 'bb-over-hosts'});
+				const end = () => { editing = false; draw(); };
+				const drawRows = () => {
+					if (!rows.length) rows.push({});
+					box.replaceChildren(...rows.map((row) => this.endPicker(row, 'a', false, () => {
+						if (row.a && rows.some((one) => one !== row && one.a?.hostid === row.a.hostid)) delete row.a;
+						if (!row.a && rows.length > 1) rows.splice(rows.indexOf(row), 1);
+						drawRows();
+					}, false, 'Host do sensor')), ...rows.every(({a}) => a) && rows.length < 6 ? [button('+ Outro host', () => { rows.push({}); drawRows(); box.querySelector('.bb-end input')?.focus(); }, 'btn-link')] : []);
+				};
+				const save = button('Salvar', async () => {
+					save.disabled = true;
+					const env = rows.filter(({a}) => a).map(({a}) => ({hostid: String(a.hostid), host_name: a.host_name}));
+					try {
+						await this.edit('save_info', {objectid: place.objectid, info: {env: env.map(({hostid}) => hostid)}});
+						const object = now();
+						if (env.length) object.env = env; else delete object.env;
+						sensors = null;
+						end();
+						this.message('Sensores salvos.');
+						await read();
+						draw();
+					}
+					catch (e) { save.disabled = false; this.message(e.message, true); }
+				}, '');
+				drawRows();
+				ambient.replaceChildren(card('Sensores do local'), box, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', end)));
+				ambient.scrollIntoView({block: 'nearest'});
+				ambient.querySelector('input')?.focus({preventScroll: true});
+			};
+			const read = async () => {
+				const ids = (now().env || []).map(({hostid}) => hostid);
+				if (!ids.length) { sensors = null; warned = []; return; }
+				try {
+					const data = await this.request('bbmap.rack', list_('sensors', ids));
+					sensors = data.sensors;
+					warned = data.alerts;
+					failed = false;
+				}
+				catch (e) { sensors = null; failed = true; }
+			};
+			let warned = []; // alertas dos hosts dos sensores
+			const drawAlerts = () => {
+				const known = new Set(list.map(({hostid}) => String(hostid))), all = [...list.flatMap(({hostid, host_name}) => (facts.get(hostid)?.alerts || []).map((one) => ({...one, hostid, host_name}))),
+					...warned.filter(({hostid}) => !known.has(hostid)).map((one) => ({...one, hostid: null, host_name: now().env?.find(({hostid}) => hostid === one.hostid)?.host_name}))].sort((a, b) => b.severity - a.severity || a.age - b.age);
+				const SHOWN = 5;
+				alerts.replaceChildren(card('Alertas abertos', all.length > 0 && el('span', {class: 'bb-muted'}, String(all.length))), ...all.length ? all.slice(0, SHOWN).map((one) => el('div', {class: 'bb-over-alert', style: '--level: ' + one.color}, el('span', {}, one.name), el('small', {class: 'bb-muted'}, `${one.level} · ${one.host_name || 'Sensor'} · há ${span(one.age)}`)))
+					: [el('p', {class: 'bb-muted'}, facts.size ? 'Nenhum alerta aberto neste local.' : 'O Zabbix não respondeu. A próxima leitura é automática.')], ...all.length > SHOWN ? [el('p', {class: 'bb-muted'}, `E mais ${all.length - SHOWN}. Abra o equipamento para ver todos.`)] : []);
+				return all;
+			};
+			const draw = () => {
+				const rate = total(), used = space(), open = drawAlerts(), silent = list.length - facts.size;
+				const cell = (title, value, more, color) => el('div', {}, el('span', {class: 'bb-muted'}, title), el('strong', {}, color && el('i', {style: 'background:' + color}), value), el('small', {class: 'bb-muted'}, more));
+				sums.replaceChildren(cell('Equipamentos', String(list.length), silent ? plural(silent, 'sem resposta', 'sem resposta') : 'todos com dados'),
+					cell('Alertas', String(open.length), open.length ? 'mais grave: ' + open[0].level : 'tudo normal', open.length ? open[0].color : STATES.ok.color),
+					rate.ports ? cell('Portas com link', String(rate.up), `de ${rate.ports} portas`) : cell('Portas com link', '–', 'sem dado'),
+					used ? cell('Espaço no rack', `${used.free} U`, `livres de ${used.size} U`) : cell('Espaço no rack', '–', ''));
+				const flows = rate.in !== null || rate.out !== null;
+				chart.hidden = !flows;
+				if (flows) {
+					const text = (role) => rate[role] === null ? '–' : TrafficChart.bps(rate[role]);
+					plot.show('traffic', {in: 1, out: 1}, {in: text('in'), out: text('out')});
+				}
+				drawAmbient();
+				const held = table.contains(document.activeElement) && document.activeElement.dataset.host, value = (vital) => vital ? el('span', {class: vital.level === 'down' || vital.level === 'high' ? 'bb-over-' + vital.level : ''}, vital.value) : el('span', {class: 'bb-muted'}, '–');
+				table.replaceChildren(card('Equipamentos', el('span', {class: 'bb-muted'}, 'Clique para aproximar')), el('table', {class: 'bb-over-table'},
+					el('thead', {}, el('tr', {}, ['Nome', 'Temperatura', 'CPU', 'Memória', '↓ Download', '↑ Upload'].map((text) => el('th', {}, text)))),
+					el('tbody', {}, list.map((host) => {
+						const data = facts.get(host.hostid), flow = flowOf(data), vitals = data ? BbDevice.vitals(data.parts) : [], vital = (title) => value(vitals.find((one) => one.title === title)), state = this.hostStates(now()).find(({hostid}) => hostid === host.hostid)?.state || 'unknown';
+						const name = el('button', {type: 'button', title: 'Aproximar de ' + host.host_name}, el('i', {style: 'background:' + STATES[state].color}), el('span', {}, host.host_name));
+						name.dataset.host = host.hostid;
+						return el('tr', {onclick: () => zoom(host.hostid)}, el('td', {}, name), ...['Temperatura', 'CPU', 'Memória'].map((title) => el('td', {}, vital(title))), ...['in', 'out'].map((role) => el('td', {}, flow[role] === null ? el('span', {class: 'bb-muted'}, '–') : TrafficChart.bps(flow[role]))));
+					}))));
+				if (held) table.querySelector(`[data-host="${CSS.escape(held)}"]`)?.focus({preventScroll: true});
+			};
+			return {node, read, draw, editSensors, get editing() { return editing; }, cancel: () => { editing = false; draw(); }};
+		}
+
 		/* Os equipamentos de um ponto juntos, no rack em 3D. Um clique abre o equipamento sozinho. */
 		openRack(place) {
 			this.closeDevice?.();
@@ -3159,6 +3301,17 @@
 			let frame = {...BbDevice.RACK, ...place.info?.frame};
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; if (part) setPart(null); view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
+			const over = this.rackOverview(place, list, facts, {
+				space: () => {
+					if (!view?.ready) return null;
+					const {size} = view.frameNow;
+					return {size, free: size - view.inside().reduce((sum, block) => sum + block.size, 0)};
+				},
+				zoom: (hostid) => {
+					const item = items.find((one) => one.hostid === hostid);
+					if (view?.ready && item) { node.focus({preventScroll: true}); zoom(item.key); }
+				}
+			});
 			const edit = this.config.can_edit && this.mode === 'view', change = () => {
 				const now = this.objects.get(place.objectid);
 				close();
@@ -3167,7 +3320,7 @@
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
-				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, aside));
+				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, over.node, aside));
 			const unsaved = () => {
 				if (!sorting?.dirty()) return false;
 				this.message('Salve ou cancele a organização do rack antes de sair.', true);
@@ -3179,6 +3332,7 @@
 				if (unsaved()) return true;
 				if (sorting) { sorting.end(); return true; }
 				if (!setup.hidden) { closeSetup(); return true; }
+				if (over.editing) { over.cancel(); node.focus({preventScroll: true}); return true; }
 				if (part) { setPart(null); return true; }
 				if (view?.near) { zoom(); return true; }
 				return false;
@@ -3198,6 +3352,7 @@
 					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}}))
 				].filter(Boolean), saved = edit && !sorting ? [
 					tool('sort', 'Organizar', () => arrange()),
+					tool('sensors', 'Sensores do local', () => { gear.close(); if (!setup.hidden) closeSetup(); if (view.near) zoom(); over.editSensors(); }),
 					tool('setup', 'Configurar o rack', () => { gear.close(); setup.hidden ? openSetup() : closeSetup(); }),
 					tool('edit', 'Editar local', change)
 				] : [];
@@ -3205,7 +3360,7 @@
 				gear.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
 				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), edit && button('Mudar o U', () => arrange(item.hostid)), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
-					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [edit && button('Mover equipamentos', () => arrange()), items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
+					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [edit && button('Mover equipamentos', () => arrange()), items.some(({u}) => u == null) ? el('span', {}, 'Equipamento sem U informado fica em posição automática.') : el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
 			};
@@ -3220,6 +3375,8 @@
 			const zoom = (key = null) => {
 				part = null;
 				aside.hidden = true;
+				// Antes de mexer a câmera: ela conta com o espaço que o resumo ocupa.
+				over.node.hidden = !!key || !!sorting;
 				view.mark(null, null);
 				view.zoom(key);
 			};
@@ -3330,6 +3487,9 @@
 			/* Organizar: arrastar no desenho ou escrever o U na lista. Só vale para todos depois de salvar. */
 			const openSorter = () => {
 				if (view.near) zoom();
+				if (over.editing) over.cancel();
+				over.node.hidden = true;
+				const shut = !view.opened;
 				view.set({opened: true});
 				const before = new Map([...view.blocks].map(([hostid, {u}]) => [hostid, u])), start = view.seats(), tall = view.frameNow.size;
 				// Quem estava em posição automática passa a ter um U, para não sair do lugar quando outro se mexe.
@@ -3421,6 +3581,8 @@
 				const end = () => {
 					sorting = null;
 					view.sorting = false;
+					if (shut) view.set({opened: false});
+					over.node.hidden = false;
 					sorter.hidden = true;
 					sorter.replaceChildren();
 					hosts.hidden = false;
@@ -3464,7 +3626,7 @@
 						catch (e) { facts.delete(host.hostid); }
 					}
 				};
-				await Promise.all([work(), work(), work(), work()]);
+				await Promise.all([work(), work(), work(), work(), over.read()]);
 			};
 			const modelOf = (hostid) => {
 				const data = facts.get(hostid);
@@ -3474,6 +3636,7 @@
 			const paint = () => {
 				if (closed) return;
 				hosts.refresh();
+				over.draw();
 				const seen = [...facts.values()][0];
 				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
 				names.replaceChildren(...items.filter(({piece}) => !piece || piece.name).map(({key, hostid, name, piece}) => {
@@ -3526,8 +3689,9 @@
 					}
 					else if (key || view.near) zoom(key);
 				};
+				over.node.hidden = false;
 				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what),
-					cover: () => !aside.hidden && getComputedStyle(aside).position === 'absolute' ? aside.offsetWidth : 0,
+					cover: () => { const shown = [aside, over.node].find((one) => !one.hidden); return shown && getComputedStyle(shown).position === 'absolute' ? shown.offsetWidth : 0; },
 					hover: (key, e) => {
 						const still = items.find((one) => one.key === key && one.piece);
 						const held = view.held, moving = sorting && (held ? items.find(({hostid}) => hostid === held.hostid) : key !== 'door' && items.find((one) => one.key === key));
@@ -4837,7 +5001,7 @@
 				try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
 				if (data?.format !== 'bbmap-backup' || !Array.isArray(data.layers) || !Array.isArray(data.objects)) throw new Error('Este arquivo não é um backup do Mapa de rotas.');
 				if (data.version !== 1) throw new Error('Este backup é de uma versão mais nova do módulo. Atualize o módulo antes.');
-				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.hosts || []), ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).concat((data.groups || []).flatMap(({lag}) => [lag?.a?.host, lag?.b?.host])).filter(Boolean))];
+				const names = [...new Set(data.objects.flatMap((object) => [object.host, ...(object.hosts || []), ...(object.env || []), ...(object.links || []).flatMap((link) => [link.a?.host, link.b?.host])]).concat((data.groups || []).flatMap(({lag}) => [lag?.a?.host, lag?.b?.host])).filter(Boolean))];
 				hosts = names.length ? (await this.edit('find_hosts', {hosts: names})).hosts : {};
 				data.lost = names.filter((name) => !hosts[name]);
 			}
@@ -4875,9 +5039,9 @@
 					const {host, ...rest} = value;
 					return {...rest, hostid: hosts[host]};
 				};
-				const objects = data.objects.map(({host, hosts: more, rack, ...object}) => {
+				const objects = data.objects.map(({host, hosts: more, rack, env, ...object}) => {
 					const [hostid = null, ...others] = [host, ...(more || [])].map((name) => hosts[name]).filter(Boolean);
-					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...((others.length || rack) && {info: {...object.info, hosts: others, rack: Object.fromEntries(Object.entries(rack || {}).filter(([name]) => hosts[name]).map(([name, u]) => [hosts[name], u]))}}),
+					return {...object, layerid: object.type === SERVICE ? '0' : ids[object.layerid], hostid, ...((others.length || rack || env) && {info: {...object.info, env: (env || []).map((name) => hosts[name]).filter(Boolean), hosts: others, rack: Object.fromEntries(Object.entries(rack || {}).filter(([name]) => hosts[name]).map(([name, u]) => [hosts[name], u]))}}),
 					links: (object.links || []).map((link) => ({a: end(link.a), b: end(link.b)})).filter((link) => object.type === SERVICE || link.a || link.b)};
 				});
 				await this.saveBatches(objects, (done) => { progress.textContent = `Gravando ${done} de ${objects.length}…`; }, saved);

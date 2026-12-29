@@ -53,6 +53,7 @@
 
 	class TrafficChart {
 		static RANGES = RANGES;
+		static bps = bps;
 
 		/* Arco de 0 a 100% com o valor no meio. */
 		static gauge(percent, color, text, more) {
@@ -288,12 +289,14 @@
 	}
 
 	/* Miniatura do tráfego para o cartão: só o desenho, sem eixo. Falha na coleta aparece como espaço vazio. */
-	const spark = (node, points, from, to) => {
-		const width = 120, height = 30, top = Math.max(...points.map((p) => p[1]), 1);
+	/* tight: a escala é a faixa dos valores, e não a partir do zero (temperatura). */
+	const spark = (node, points, from, to, tight = false) => {
+		const all = points.map((p) => p[1]), low = tight ? Math.min(...all) - 1 : 0;
+		const width = 120, height = 30, top = tight ? Math.max(...all, low + 4) : Math.max(...all, 1);
 		const steps = points.slice(1).map((p, i) => p[0] - points[i][0]).sort((a, b) => a - b);
 		const gap = 3 * (steps[steps.length >> 1] || 0), pieces = [];
 		points.forEach((p, i) => { i && p[0] - points[i - 1][0] <= gap ? pieces[pieces.length - 1].push(p) : pieces.push([p]); });
-		const x = (p) => ((p[0] - from) / (to - from) * width).toFixed(1), y = (p) => (height - 1 - p[1] / top * (height - 4)).toFixed(1);
+		const x = (p) => ((p[0] - from) / (to - from) * width).toFixed(1), y = (p) => (height - 1 - (p[1] - low) / (top - low) * (height - 4)).toFixed(1);
 		node.replaceChildren(...pieces.filter((piece) => piece.length > 1).flatMap((piece) => {
 			const line = 'M' + piece.map((p) => `${x(p)},${y(p)}`).join('L');
 			return [svg('path', {class: 'bb-spark-area', d: `${line}L${x(piece[piece.length - 1])},${height}L${x(piece[0])},${height}Z`}), svg('path', {class: 'bb-spark-line', d: line})];

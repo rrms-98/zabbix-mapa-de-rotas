@@ -149,6 +149,16 @@ class Store {
 			$result['hosts'] = array_values(array_unique(array_map([self::class, 'id'], $hosts))) ?: null;
 		}
 
+		// Hosts dos sensores do local (temperatura, energia, bateria), que aparecem no resumo do rack.
+		if (array_key_exists('env', $info)) {
+			$env = $info['env'] ?? [];
+
+			if (!is_array($env) || count($env) > 6) {
+				throw new Exception('Um local aceita até 6 hosts de sensores.');
+			}
+			$result['env'] = array_values(array_unique(array_map([self::class, 'id'], $env))) ?: null;
+		}
+
 		// Posição de cada equipamento no rack: [hostid => U de baixo, ou 0 fora do rack].
 		if (array_key_exists('rack', $info)) {
 			$rack = $info['rack'] ?? [];

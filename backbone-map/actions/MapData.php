@@ -32,7 +32,8 @@ class MapData extends Base {
 			if ($object['hostid']) {
 				$hostids[$object['hostid']] = true;
 			}
-			$hostids += array_fill_keys($infos[$object['objectid']]['hosts'] ?? [], true);
+			$hostids += array_fill_keys($infos[$object['objectid']]['hosts'] ?? [], true)
+				+ array_fill_keys($infos[$object['objectid']]['env'] ?? [], true);
 			foreach ($object['links'] as $link) {
 				foreach ($link as $end) {
 					$hostids[$end['hostid']] = true;
@@ -78,7 +79,12 @@ class MapData extends Base {
 			elseif ($object['hostid'] && isset($info['rack'][$object['hostid']])) {
 				$object['u'] = $info['rack'][$object['hostid']];
 			}
-			unset($info['hosts'], $info['rack']);
+			if (!empty($info['env'])) {
+				$object['env'] = array_map(
+					static fn($hostid): array => ['hostid' => (string) $hostid, 'host_name' => $hosts[$hostid]['name'] ?? null], $info['env']
+				);
+			}
+			unset($info['hosts'], $info['rack'], $info['env']);
 
 			$object['info'] = (object) $info;
 			$object['type'] = (int) $object['type'];

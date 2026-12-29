@@ -1491,7 +1491,8 @@
 			this.items = items;
 			this.frameNow = {...RACK, ...frame};
 			this.units = new Map();
-			this.opened = true; // porta do lado que está sendo visto
+			this.opened = false; // porta do lado que está sendo visto
+			this.lent = false; // aberta só para ver um equipamento de perto
 			this.bare = {doors: false, sides: false}; // tirados só nesta tela
 			this.near = null;
 		}
@@ -1825,7 +1826,7 @@
 		parts() { return {doors: !!this.doors?.[this.side || 'front'], sides: !!this.walls?.userData.on, opened: this.opened, bare: this.bare, near: this.near}; }
 
 		set(change) {
-			if ('opened' in change) this.opened = change.opened;
+			if ('opened' in change) { this.opened = change.opened; this.lent = false; }
 			Object.assign(this.bare, change.bare);
 			this.dress(true);
 			this.on.change();
@@ -1856,9 +1857,10 @@
 		at(e) {
 			const {T} = this, area = this.renderer.domElement.getBoundingClientRect(), ray = this.ray ??= new T.Raycaster();
 			ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
-			// Porta fechada e lateral ficam na frente dos equipamentos também para o mouse.
+			// Lateral e porta aberta ficam na frente dos equipamentos também para o mouse. Pela porta fechada se escolhe o equipamento que está atrás dela.
 			const doors = this.bare.doors ? [] : Object.values(this.doors).map((door) => door.userData.hit), walls = this.walls?.visible ? this.walls.children : [];
-			return ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit).filter(Boolean), ...doors, ...walls], false)[0]?.object.userData.id ?? null;
+			const hits = ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit).filter(Boolean), ...doors, ...walls], false).map(({object}) => object.userData.id ?? null);
+			return (hits[0] === 'door' && !this.opened && this.units.has(hits[1]) ? hits[1] : hits[0]) ?? null;
 		}
 
 		/* Porta, fonte ou ventilador de um equipamento embaixo do mouse. */
@@ -1882,7 +1884,7 @@
 		zoom(key = null) {
 			this.near = this.units.has(key) ? key : null;
 			// Com a porta fechada não daria para ver nada de perto.
-			if (this.near && !this.opened) { this.opened = true; this.dress(true); }
+			if (this.near ? !this.opened : this.lent) { this.opened = this.lent = !!this.near; this.dress(true); }
 			this.outline();
 			this.face(this.side || 'front');
 			this.on.change();
@@ -1892,18 +1894,25 @@
 			const {clientWidth: w, clientHeight: h} = this.box;
 			if (!w || !h) return;
 			const before = this.far, half = this.half = Math.tan(this.camera.fov * Math.PI / 360);
-			this.names = w >= 960 ? 340 : w >= 640 ? 230 : 0; // à direita fica o espaço dos nomes
-			this.box.parentNode?.style.setProperty('--names', this.names - 4 + 'px');
 			this.renderer.setSize(w, h, false);
 			this.camera.aspect = w / h;
-			this.far = Math.max(this.high * 1.08 / 2 / half, 55 / (half * (w - this.names) / h)) + this.deep / 2;
+			this.fit();
 			this.controls.minDistance = 40;
-			this.controls.maxDistance = this.far * 1.6;
 			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
-			if (before && !this.posed) this.shift((this.near ? this.on.cover() : this.names) / 2);
+			if (before && !this.posed) this.shift((this.on.cover() + (this.near ? 0 : this.names)) / 2);
 			else this.face(this.side || 'front', false);
 			this.controls.update();
 			this.draw();
+		}
+
+		/* Distância para o rack inteiro caber no espaço que sobra ao lado do resumo e dos nomes. */
+		fit() {
+			const {clientWidth: w, clientHeight: h} = this.box, cover = this.near ? 0 : this.on.cover(), free = w - cover;
+			this.names = cover ? free >= 620 ? 300 : free >= 440 ? 210 : 0 : w >= 960 ? 340 : w >= 640 ? 230 : 0; // à direita fica o espaço dos nomes
+			this.box.parentNode?.style.setProperty('--names', this.names - 4 + 'px');
+			this.box.parentNode?.classList.toggle('bb-tight', cover > 0 && this.names < 300);
+			this.far = Math.max(this.high * 1.08 / 2 / this.half, 55 / (this.half * (free - this.names) / h)) + this.deep / 2;
+			this.controls.maxDistance = this.far * 1.6;
 		}
 
 		/* Desloca a imagem para a esquerda. */
@@ -1918,17 +1927,18 @@
 			this.side = side;
 			this.posed = true;
 			// Visto de lado, a porta abre mais para não ficar na frente do equipamento.
-			const wide = !!this.near && this.on.cover() > 0, swing = wide !== !!this.wide;
+			const wide = !this.near || this.on.cover() > 0, swing = wide !== !!this.wide;
 			this.wide = wide;
 			if ((turned || swing) && this.shell) this.dress(smooth);
 			if (!this.far) return;
+			this.fit();
 			cancelAnimationFrame(this.turning);
-			const {T} = this, unit = this.units.get(this.near), back = side === 'back', cover = unit ? this.on.cover() : 0, from = this.controls.target.clone();
+			const {T} = this, unit = this.units.get(this.near), back = side === 'back', cover = this.on.cover(), from = this.controls.target.clone();
 			const start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(from)), slide = this.moved ?? 0;
 			const to = unit ? new T.Vector3(0, unit.high, back ? -unit.deep : 0) : this.center;
 			// Com os dados de uma peça ao lado, o equipamento fica no espaço que sobra, com a frente virada para eles.
 			const free = (this.box.clientWidth - cover) / this.box.clientHeight;
-			const end = {theta: (back ? Math.PI : 0) + (!unit ? .32 : cover ? -.42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (unit ? cover : this.names) / 2};
+			const end = {theta: (back ? Math.PI : 0) + (!unit ? -.2 : cover ? -.42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (cover + (unit ? 0 : this.names)) / 2};
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				const mix = (a, b) => a + (b - a) * k;

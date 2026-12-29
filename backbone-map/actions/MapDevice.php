@@ -121,7 +121,7 @@ class MapDevice extends Base {
 
 		$result = [];
 		foreach ($ports as $name => $port) {
-			$result[] = ['port' => (string) $name, 'label' => $port['label']] + self::portState($port['items'], $items, $values, $problems);
+			$result[] = ['port' => (string) $name, 'label' => $port['label'], 'physical' => MapPorts::physical($port['label'])] + self::portState($port['items'], $items, $values, $problems);
 		}
 
 		$list = [];
@@ -290,7 +290,7 @@ class MapDevice extends Base {
 	}
 
 	/** Nome e cor da gravidade como estão configurados no Zabbix. */
-	private static function severity(int $severity): array {
+	public static function severity(int $severity): array {
 		return [
 			'severity' => $severity,
 			'level' => CSeverityHelper::getName($severity),
@@ -374,6 +374,11 @@ class MapDevice extends Base {
 			}
 			elseif ($role !== 'status') {
 				$result[$role] = convertUnits(['value' => $values[$itemid]['lastvalue'], 'units' => $items[$itemid]['units']]);
+
+				// O número puro, para somar as portas. Leitura velha não entra na soma.
+				if ($role !== 'speed' && time() - (int) $values[$itemid]['lastclock'] <= self::STALE_TRAFFIC) {
+					$result['bps'][$role] = $raw[$role];
+				}
 			}
 		}
 
@@ -401,7 +406,7 @@ class MapDevice extends Base {
 	}
 
 	/** Valor como texto, já com o nome do mapa de valores (ex.: "normal"). */
-	private static function text(array $item, string $value): string {
+	public static function text(array $item, string $value): string {
 		foreach ($item['valuemap']['mappings'] ?? [] as $mapping) {
 			// 0: igual. Os outros tipos (faixa, expressão) ficam com o número.
 			if ((int) $mapping['type'] === 0 && $mapping['value'] === $value) {
