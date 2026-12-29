@@ -30,6 +30,7 @@ install.sh                 instalador
 | `bbmap.data` | `MapData` | Camadas, rotas, pontos e serviços | Todos |
 | `bbmap.status` | `MapStatus` | Estado atual das portas e dos hosts | Todos |
 | `bbmap.history` | `MapHistory` | Série do gráfico | Todos |
+| `bbmap.links` | `MapLinks` | O que está ligado em cada porta de um host, pelo LLDP | Todos |
 | `bbmap.rack` | `MapRack` | Resumo do rack: tráfego somado e sensores do local | Todos |
 | `bbmap.outages` | `MapOutages` | Quedas e disponibilidade | Todos |
 | `bbmap.device` | `MapDevice` | Portas, peças e alertas de um equipamento | Todos |

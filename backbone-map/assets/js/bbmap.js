@@ -296,6 +296,13 @@
 		return name || (/^\d+$/.test(port) ? 'Porta ' + port : port);
 	};
 
+	// O nome que a porta tem no equipamento, sem a descrição, comparado com o nome que veio do LLDP.
+	const samePort = (port, name) => {
+		const plain = (text) => String(text).replace(/^port[a]?\s+(?=\d)/i, '').replace(/\s+/g, '').toLowerCase(); // 'Porta 13' é a porta 13 do LLDP
+		return [portName(port, port), portLabel(port.label || '').replace(/\s*\([\s\S]*$/, '')].some((one) => one && plain(one) === plain(name));
+	};
+
+	const WIRES_AGE = 300000; // de quanto em quanto tempo relê quem está ligado em cada porta
 	const SAME = 1; // pixels: linhas com distância igual até o mouse, uma em cima da outra
 	const UPTIME_AGE = 300000; // de quanto em quanto tempo o painel relê a disponibilidade da rota
 	const ORDER = ['down', 'high', 'unknown', 'ok']; // do pior para o melhor
@@ -321,6 +328,7 @@
 			this.config = config;
 			this.layers = [];
 			this.objects = new Map();
+			this.wires = new Map(); // hostid -> quem está ligado em cada porta
 			this.shapes = new Map();
 			this.status = {};
 			this.selected = null;
@@ -3387,7 +3395,17 @@
 				hint.hidden = true;
 				view.mark(next.key, next.id);
 				drawPart();
+				this.readWires(items.find(({key}) => key === next.key).hostid).then(() => { if (!closed && part === next) drawPart(); });
 				if (moved) view.zoom(next.key);
+			};
+			// O outro lado da ligação: aqui mesmo, se estiver neste rack; senão, na janela dele.
+			const goPeer = (host, peer) => {
+				for (const item of items) {
+					if (item.hostid !== host.hostid || !item.model || !facts.get(item.hostid)) continue;
+					const [id] = [...reader(item).ports()].find(([, port]) => samePort(port, peer)) || [];
+					if (id) { setPart({key: item.key, id}); return; }
+				}
+				this.openDevice(host.hostid, host.name, null, peer);
 			};
 			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 210 : 110, ranges: false, rich: true});
 			const drawPart = () => {
@@ -3421,7 +3439,7 @@
 					const power = (kind, role, value, usual) => { const chart = chartOf(kind); chart.show('light', {[role]: ids[kind]}, {[role]: value}, usual); return el('div', {class: 'bb-part-card bb-flow'}, chart.top, chart.body); };
 					const gauge = port.util !== undefined ? [el('span', {class: 'bb-muted'}, 'Uso da porta'), TrafficChart.gauge(port.util, STATES[port.util >= 80 ? 'high' : 'ok'].color, port.util.toLocaleString('pt-BR') + '%', port.speed ? 'de ' + port.speed : '')]
 						: port.speed && [el('span', {class: 'bb-muted'}, 'Velocidade'), el('b', {}, port.speed)];
-					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)),
+					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)), this.wireRow(item.hostid, port, goPeer),
 						(gauge || flow) && el('div', {class: 'bb-part-top bb-flow'}, gauge && el('div', {class: 'bb-part-card bb-part-use'}, ...gauge), traffic && traffic.top),
 						flow && el('section', {class: 'bb-part-card bb-flow'}, el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Tráfego'), ranges), traffic.body),
 						light && el('section', {class: 'bb-part-light'}, el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Potência óptica'), !flow && ranges), el('div', {class: 'bb-part-pair'}, ids.rx && power('rx', 'in', port.rx, normal), ids.tx && power('tx', 'out', port.tx, null))),
@@ -3723,7 +3741,7 @@
 			});
 		}
 
-		openDevice(hostid, name, first = null) {
+		openDevice(hostid, name, first = null, goal = null) {
 			this.closeDevice?.();
 			const edit = this.config.can_edit, {MODELS, PARTS, isPort} = BbDevice;
 			let data = null, model = this.devices[hostid] in MODELS ? this.devices[hostid] : null, known = null, view = null, chosen = null, unit = first, closed = false, side = 'front', tab = null;
@@ -3791,6 +3809,7 @@
 						[['↓ Download', port.in], ['↑ Upload', port.out], ['Potência RX', port.rx], ['Potência TX', port.tx]].filter(([, value]) => value).map(([title, value]) => cell(title, value)),
 						port.util !== undefined ? cell('Uso', use(port), port.speed && 'de ' + port.speed) : port.speed && cell('Velocidade', port.speed)),
 					brief(port.problems, Object.values(port.itemids)),
+					this.wireRow(hostid, port, (host, peer) => this.openDevice(host.hostid, host.name, null, peer)),
 					used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
 					(flow.length > 0 || light.length > 0) && el('div', {class: 'bb-links'}, flow.length > 0 && el('a', {href: url(flow), target: '_blank'}, 'Gráfico de tráfego'), light.length > 0 && el('a', {href: url(light), target: '_blank'}, 'Gráfico da potência'))];
 			};
@@ -4026,6 +4045,26 @@
 				if (!save || !edit) return;
 				this.edit('save_device', {hostid: String(hostid), model: value}).then(() => { this.devices[hostid] = value; }).catch((e) => this.message(e.message, true));
 			};
+			// Veio do outro lado da ligação: já abre com a porta escolhida.
+			const reach = () => {
+				if (!goal || !model) return false;
+				const slots = BbDevice.slots(MODELS[model]), before = unit;
+				for (const one of units()) {
+					unit = one;
+					const [id] = [...ports()].find(([, port]) => samePort(port, goal)) || [];
+					if (!id) continue;
+					goal = null;
+					chosen = id;
+					tab = 'view';
+					side = slots.find((slot) => slot.id === id)?.side || 'front';
+					faces.set(side);
+					if (view?.ready) view.face(side);
+					return true;
+				}
+				goal = null;
+				unit = before;
+				return false;
+			};
 			const load = async () => {
 				try {
 					// O histórico só é pedido com a aba aberta, para não pesar no servidor.
@@ -4038,8 +4077,9 @@
 					if (first) {
 						known = BbDevice.guess(data.about);
 						const found = known || (data.model in MODELS ? data.model : null);
-						if (found && found !== model) { setModel(found, found !== data.model); return; }
+						if (found && found !== model) { setModel(found, found !== data.model); reach() && draw(); return; }
 					}
+					reach();
 					draw();
 				}
 				catch (e) {
@@ -4056,6 +4096,27 @@
 			node.focus();
 			show();
 			load();
+			this.readWires(hostid).then(() => { if (!closed && data) draw(); });
+		}
+
+		/* Quem está ligado em cada porta, lido do LLDP. Muda pouco: vale por alguns minutos. */
+		readWires(hostid) {
+			const key = String(hostid), saved = this.wires.get(key);
+			if (saved && Date.now() - saved.time < WIRES_AGE) return saved.wait;
+			const next = {time: Date.now(), list: saved?.list || []};
+			next.wait = this.request('bbmap.links', {hostid}).then(({links}) => { next.list = links || []; }, () => { next.time = 0; });
+			this.wires.set(key, next);
+			return next.wait;
+		}
+
+		wireRow(hostid, port, go) {
+			const found = (this.wires.get(String(hostid))?.list || []).filter((one) => samePort(port, one.port));
+			return found.length > 0 && el('div', {class: 'bb-device-uses bb-wire'}, el('span', {class: 'bb-muted'}, port.state === 'down' ? 'Estava ligada em' : 'Ligada em'), found.map((one) => {
+				// O mesmo equipamento pode estar cadastrado duas vezes: vale o que está no mapa.
+				const host = one.hosts.find((host) => this.placeOf(host.hostid)) || one.hosts[0];
+				const more = [!one.own && 'informado pelo outro lado', one.age > 7200 && 'visto há ' + span(one.age)].filter(Boolean).join(' · ');
+				return el('span', {}, host ? el('button', {type: 'button', class: 'btn-link', title: 'Ir para a porta do outro lado', onclick: () => go(host, one.peer)}, host.name) : el('strong', {}, one.name), one.peer && one.peer !== one.name && el('span', {}, one.peer), more && el('small', {class: 'bb-muted'}, more));
+			}));
 		}
 
 		/* O enlace desenhado: lado A ligado ao lado B, e os valores dos dois frente a frente. */

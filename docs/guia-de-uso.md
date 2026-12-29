@@ -95,6 +95,22 @@ Clique em um local do mapa para abrir o rack, ou no nome do host no painel da ro
 
 Veja os [modelos suportados](referencia.md#equipamentos-em-3d).
 
+### O que está ligado em cada porta
+
+Ao clicar numa porta, no rack ou no equipamento, a linha **Ligada em** mostra o equipamento e a porta do outro lado. Clique no nome para ir até lá, já com a porta escolhida.
+
+- A informação vem do **LLDP**, que precisa estar ligado nas portas dos equipamentos e coletado pelo Zabbix.
+- Basta um dos lados informar. Quando só o vizinho informa, aparece **informado pelo outro lado**.
+- Com a porta sem link, a linha vira **Estava ligada em** enquanto a última leitura ainda valer.
+- Vizinho que não está no Zabbix aparece só com o nome.
+
+O módulo lê estes itens de cada host:
+
+| Chave | Tipo | Conteúdo |
+|---|---|---|
+| `lldp.neighbors` | Texto | Lista em JSON: `[{"port": "100GE0/0/1", "name": "SW-EXEMPLO-02", "peer": "100GE0/0/2"}]`, com a porta daqui, o nome do vizinho e a porta dele |
+| `lldp.local.name` ou `system.name` | Caractere | Nome configurado no equipamento (`sysName`), usado para achar o host do vizinho |
+
 ## Serviços
 
 Na aba **Serviços**, clique em **Novo serviço** e escolha o tipo:
