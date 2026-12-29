@@ -51,6 +51,10 @@
 		node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
 		return node;
 	};
+	/* Medidor e linha de alerta, iguais no resumo do rack e nos dados da porta. */
+	const meter = (title, vital) => el('span', {class: 'bb-over-meter' + (vital?.level === 'down' || vital?.level === 'high' ? ' bb-over-' + vital.level : ''), title: vital?.note || ''}, el('span', {class: 'bb-muted'}, title), el('b', {}, vital ? vital.value : '–'),
+		el('span', {class: 'bb-over-bar'}, vital?.share > 0 && el('i', {style: `width:${Math.min(100, vital.share)}%`})));
+	const alertRow = (one) => el('span', {class: 'bb-over-alert'}, el('i', {style: 'background:' + one.color}), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)));
 	const button = (label, onclick, cls = 'btn-alt') => el('button', {type: 'button', class: cls, onclick}, label);
 	const km = (m) => m >= 1000 ? (m / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 2}) + ' km' : Math.round(m) + ' m';
 	const lengthOf = (parts) => parts.reduce((sum, part) => {
@@ -3202,7 +3206,6 @@
 
 			const card = (title, ...more) => el('div', {class: 'bb-over-top'}, el('h5', {}, title), ...more);
 			// Um alerta em uma linha: a bolinha tem a cor da gravidade.
-			const alertRow = (one) => el('span', {class: 'bb-over-alert'}, el('i', {style: 'background:' + one.color}), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)));
 			const curveOf = (itemid) => {
 				const saved = curves.get(itemid);
 				if (saved && Date.now() - saved.time < HOUR / 6) return saved.data;
@@ -3277,8 +3280,6 @@
 			let warned = []; // alertas dos hosts dos sensores
 			const alertsOf = (hostid) => [...facts.get(hostid)?.alerts || []].sort((a, b) => b.severity - a.severity || a.age - b.age);
 			// Valor com uma barra fina embaixo, quando se sabe o quanto ele é do máximo.
-			const meter = (title, vital) => el('span', {class: 'bb-over-meter' + (vital?.level === 'down' || vital?.level === 'high' ? ' bb-over-' + vital.level : ''), title: vital?.note || ''}, el('span', {class: 'bb-muted'}, title), el('b', {}, vital ? vital.value : '–'),
-				el('span', {class: 'bb-over-bar'}, vital?.share > 0 && el('i', {style: `width:${Math.min(100, vital.share)}%`})));
 			const draw = () => {
 				const known = new Set(list.map(({hostid}) => String(hostid))), rate = total(), used = space(), count = list.reduce((sum, {hostid}) => sum + alertsOf(hostid).length, 0) + warned.filter(({hostid}) => !known.has(hostid)).length;
 				const fact = (value, text) => el('span', {}, el('b', {}, value), ' ' + text);
@@ -3420,7 +3421,7 @@
 				}
 				this.openDevice(host.hostid, host.name, null, peer);
 			};
-			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 210 : 110, ranges: false, rich: true});
+			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 196 : 110, ranges: false, rich: true});
 			const drawPart = () => {
 				if (!part) return;
 				const item = items.find(({key}) => key === part.key), data = facts.get(item.hostid), slot = BbDevice.slots(MODELS[item.model]).find(({id}) => id === part.id);
@@ -3428,12 +3429,12 @@
 				const {ports, uses, itemsOf, titleOf, note, old} = reader(item), focus = aside.contains(document.activeElement) && document.activeElement, scroll = aside.scrollTop;
 				const alerts = (ids) => {
 					const found = data.alerts.filter(({items}) => items.some(({itemid}) => ids.includes(itemid)));
-					return found.length > 0 && el('div', {class: 'bb-device-brief'}, found.map((one) => el('div', {}, el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)))));
+					return found.length > 0 && el('div', {class: 'bb-part-alerts'}, found.map(alertRow));
 				};
 				const head = (title, now, text) => el('div', {class: 'bb-part-head'},
-					el('div', {}, el('strong', {}, title), now && el('span', {class: 'bb-chip', style: '--chip: ' + now.color}, now.label), el('span', {class: 'bb-muted'}, [text, item.name].filter(Boolean).join(' · '))),
+					el('div', {}, el('strong', {}, title), now && el('span', {class: 'bb-part-state', style: '--chip: ' + now.color}, now.label), el('span', {class: 'bb-muted'}, [text, item.name].filter(Boolean).join(' · '))),
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar os dados', 'aria-label': 'Fechar os dados', onclick: () => setPart(null)}, icon('stop')));
-				const block = (title, ...content) => el('section', {class: 'bb-part-card'}, el('h5', {}, title), ...content);
+				const block = (title, ...content) => el('section', {}, title && el('div', {class: 'bb-over-top'}, el('h5', {}, title)), ...content);
 				const portPart = () => {
 					const port = ports().get(slot.id);
 					if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
@@ -3449,21 +3450,21 @@
 					const traffic = flow && chartOf('traffic');
 					traffic?.show('traffic', {in: ids.in, out: ids.out}, port);
 					// Cada potência no próprio quadro: RX e TX têm escalas diferentes.
-					const power = (kind, role, value, usual) => { const chart = chartOf(kind); chart.show('light', {[role]: ids[kind]}, {[role]: value}, usual); return el('div', {class: 'bb-part-card bb-flow'}, chart.top, chart.body); };
-					const gauge = port.util !== undefined ? [el('span', {class: 'bb-muted'}, 'Uso da porta'), TrafficChart.gauge(port.util, STATES[port.util >= 80 ? 'high' : 'ok'].color, port.util.toLocaleString('pt-BR') + '%', port.speed ? 'de ' + port.speed : '')]
-						: port.speed && [el('span', {class: 'bb-muted'}, 'Velocidade'), el('b', {}, port.speed)];
-					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)), this.wireRow(item.hostid, port, goPeer),
-						(gauge || flow) && el('div', {class: 'bb-part-top bb-flow'}, gauge && el('div', {class: 'bb-part-card bb-part-use'}, ...gauge), traffic && traffic.top),
-						flow && el('section', {class: 'bb-part-card bb-flow'}, el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Tráfego'), ranges), traffic.body),
-						light && el('section', {class: 'bb-part-light'}, el('div', {class: 'bb-part-bar'}, el('h5', {}, 'Potência óptica'), !flow && ranges), el('div', {class: 'bb-part-pair'}, ids.rx && power('rx', 'in', port.rx, normal), ids.tx && power('tx', 'out', port.tx, null))),
-						used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
+					const power = (kind, role, value, usual) => { const chart = chartOf(kind); chart.show('light', {[role]: ids[kind]}, {[role]: value}, usual); return el('div', {class: 'bb-flow'}, chart.top, chart.body); };
+					const use = port.util !== undefined ? meter('Uso da porta', {value: port.util.toLocaleString('pt-BR') + ' %', share: port.util, level: port.util >= 80 ? 'high' : 'ok'}) : port.speed && meter('Velocidade', {value: port.speed});
+					const wire = this.wireRow(item.hostid, port, goPeer);
+					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)),
+						(flow || use) && el('section', {class: 'bb-flow'}, el('div', {class: 'bb-over-top'}, el('h5', {}, 'Tráfego'), flow && ranges),
+							el('div', {class: 'bb-part-now'}, traffic && traffic.top, use && el('div', {class: 'bb-part-use'}, use, port.util !== undefined && port.speed && el('small', {class: 'bb-muted'}, 'de ' + port.speed))), traffic && traffic.body),
+						light && el('section', {}, el('div', {class: 'bb-over-top'}, el('h5', {}, 'Potência óptica'), !flow && ranges), el('div', {class: 'bb-part-pair'}, ids.rx && power('rx', 'in', port.rx, normal), ids.tx && power('tx', 'out', port.tx, null))),
+						(wire || used.length > 0) && block('Ligação', wire, used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); })))),
 						shown.length > 0 && el('div', {class: 'bb-links'}, flow && el('a', {href: link([ids.in, ids.out]), target: '_blank'}, 'Tráfego no Zabbix'), light && el('a', {href: link([ids.rx, ids.tx]), target: '_blank'}, 'Potência no Zabbix'))];
 				};
 				const piecePart = () => {
 					const {items: own, shared} = itemsOf(slot), health = BbDevice.partHealth(slot, own), table = (list) => el('dl', {class: 'bb-device-items'}, list.map((one) => el('div', {}, el('dt', {}, one.name), el('dd', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)))));
 					return [head(titleOf(slot), health && {color: STATES[health].color, label: health === 'ok' ? 'Normal' : 'Com problema'}), alerts(own.map(({itemid}) => itemid)),
 						slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
-						own.length ? el('section', {class: 'bb-part-card'}, table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
+						own.length ? block('Leituras', table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
 						shared.length > 0 && block('Sem número no nome do item', table(shared))];
 				};
 				aside.replaceChildren(...(BbDevice.isPort(slot.type) ? portPart() : piecePart()).filter(Boolean));

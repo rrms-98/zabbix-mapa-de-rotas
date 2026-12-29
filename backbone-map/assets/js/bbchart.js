@@ -55,16 +55,6 @@
 		static RANGES = RANGES;
 		static bps = bps;
 
-		/* Arco de 0 a 100% com o valor no meio. */
-		static gauge(percent, color, text, more) {
-			const id = 'bb-gauge-' + ++count, arc = 'M22.4,97.6A53,53 0 1 1 97.6,97.6', part = Math.min(100, Math.max(1, percent));
-			const stop = (offset, opacity) => svg('stop', {offset, style: `stop-color:${color};stop-opacity:${opacity}`});
-			return svg('svg', {class: 'bb-gauge', viewBox: '0 0 120 112', role: 'img', 'aria-label': `Uso da porta: ${text} ${more}`},
-				svg('defs', {}, svg('linearGradient', {id, gradientUnits: 'userSpaceOnUse', x1: 7, x2: 113, y1: 0, y2: 0}, stop(0, .45), stop(1, 1))),
-				svg('path', {class: 'bb-gauge-back', d: arc}), svg('path', {d: arc, pathLength: 100, stroke: `url(#${id})`, 'stroke-dasharray': `${part} 200`}),
-				svg('text', {class: 'bb-gauge-now', x: 60, y: 66}, text), svg('text', {class: 'bb-gauge-more', x: 60, y: 84}, more));
-		}
-
 		/* ranges: false deixa a escolha do período para quem usa, com setHours().
 		   rich: desenho do painel do rack, com os valores do eixo ao lado, linha suave e só as séries que existem. "top" e "body" podem ir para lugares separados. */
 		constructor(load, {height = 158, ranges = true, rich = false} = {}) {
