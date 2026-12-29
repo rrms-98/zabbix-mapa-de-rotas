@@ -74,7 +74,12 @@ Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rot
 ![Equipamento em 3D](imagens/equipamento-3d.webp)
 
 - Se o local tiver mais de um equipamento, a janela abre no que estiver em pior estado. Troque pelos nomes no topo.
-- **Rack**, no topo, mostra todos os equipamentos do local juntos. Clique em um para abrir. Eles entram empilhados na ordem do cadastro; para ficar igual ao rack real, informe a **Posição no rack (U)** em **Editar ponto**. Equipamento sem desenho 3D aparece como uma caixa cinza com o nome.
+- **Rack**, no topo, mostra o armário do local com todos os equipamentos:
+  - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver as portas e os alertas dele. **Esc** volta ao rack inteiro.
+  - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
+  - **Configurar o rack** muda o tamanho (de 4 a 60 U), o modelo (fechado ou aberto), as portas e as laterais, para todos. Só aparece para quem pode editar o mapa. O padrão é um rack fechado de 44 U.
+  - Para cada equipamento ficar no lugar certo, informe a **Posição no rack (U)** em **Editar ponto**. Sem ela, a posição é automática, de cima para baixo.
+  - Equipamento sem desenho 3D aparece como uma caixa cinza.
 - Arraste para girar e use **Frente** e **Traseira** para trocar a face.
 - Clique em uma porta, fonte ou ventilador para ver os dados.
 - As abas trazem as portas, VLANs, fontes, ventiladores, sensores e alertas.

@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 29/12/2026
 
+- **1.82** — Rack inteiro em 3D, com tamanho em U, portas e laterais configuráveis. Clicar num equipamento aproxima a câmera.
 - **1.81** — Rack em 3D com todos os equipamentos do ponto, e a posição (U) de cada um no cadastro.
 - **1.80** — Botão **Editar ponto** na janela do equipamento.
 - **1.79** — Datacom DM4050 24GX+6XS em 3D.

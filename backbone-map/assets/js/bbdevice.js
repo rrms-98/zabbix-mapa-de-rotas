@@ -1394,35 +1394,44 @@
 		}
 	}
 
-	const RACK_U = 4.445, RACK_X = 25;
+	const RACK_U = 4.445, RACK = {size: 44, kind: 'closed', front: 'glass', back: 'mesh', sides: true};
+	// Armário de 60 cm: o centro é o zero em x, os trilhos da frente ficam no zero em z e o primeiro U começa em cima da base.
+	const CASE = {half: 30, base: 9, top: 6, front: 8, rail: 22.5};
 
-	/* Onde cada equipamento fica. items: [{size: altura em U, u: posição ou nada}], do primeiro para o último.
-	   Sem posição nenhuma, o primeiro fica em cima. Vão grande encolhe para uma linha só. Devolve as linhas de baixo para cima. */
-	const stack = (items) => {
-		const taken = new Map(), fits = (u, size) => Array.from({length: size}, (none, i) => u + i).every((one) => !taken.has(one));
-		const put = (item, u) => { for (let i = 0; i < item.size; i++) taken.set(u + i, item); };
-		const known = items.some(({u}) => u), rest = [];
-		for (const item of items) if (item.u && fits(item.u, item.size)) put(item, item.u); else rest.push(item);
-		// Os outros vão para cima do mais alto, mantendo a ordem.
-		let top = Math.max(0, ...taken.keys()) + 1;
-		for (const item of rest.reverse()) { put(item, top); top += item.size; }
-		const rows = [], all = [...taken.keys()].sort((a, b) => a - b);
-		all.forEach((u, i) => {
-			const gap = i ? u - all[i - 1] - 1 : 0;
-			if (gap > 2) rows.push({gap});
-			else for (let k = gap; k > 0; k--) rows.push({u: u - k});
-			rows.push({u, item: taken.get(u)});
-		});
-		return {rows, known};
+	/* U de baixo de cada equipamento: Map(item => U), ou null se não couber. items: [{size: altura em U, u: posição ou nada}].
+	   Quem não tem posição, ou está em cima de outro, entra de cima para baixo, na ordem. */
+	const stack = (items, size) => {
+		const taken = new Set(), spots = new Map(), fits = (u, high) => u > 0 && u + high - 1 <= size && !Array.from({length: high}, (none, i) => u + i).some((one) => taken.has(one));
+		const put = (item, u) => { spots.set(item, u); for (let i = 0; i < item.size; i++) taken.add(u + i); };
+		for (const item of items) {
+			if (item.u && item.u + item.size - 1 > size) return null;
+			if (item.u && fits(item.u, item.size)) put(item, item.u);
+		}
+		let from = size > 12 ? size - 2 : size;
+		for (const item of items) {
+			if (spots.has(item)) continue;
+			let u = from - item.size + 1;
+			while (u > 0 && !fits(u, item.size)) u--;
+			// Acabou o espaço embaixo: tenta o que sobrou em cima.
+			if (u < 1) for (u = size; u > 0 && !fits(u, item.size);) u--;
+			if (u < 1) return null;
+			put(item, u);
+			from = u - 1;
+		}
+		return spots;
 	};
 
 	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
-	   items: [{key, name, model: nome em MODELS ou nada, u}] */
+	   items: [{key, name, model: nome em MODELS ou nada, u}]. frame: como RACK. */
 	class Rack extends View {
-		constructor(box, items, paths, on) {
-			super(box, {lens: 14, tilt: .1}, 'rack', paths, on);
+		constructor(box, items, frame, paths, on) {
+			super(box, {lens: 14}, 'rack', paths, on);
 			this.items = items;
+			this.frameNow = {...RACK, ...frame};
 			this.units = new Map();
+			this.opened = true; // porta do lado que está sendo visto
+			this.bare = {doors: false, sides: false}; // tirados só nesta tela
+			this.near = null;
 		}
 
 		async load(progress) {
@@ -1441,7 +1450,7 @@
 			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 			lights(T, this.scene);
 
-			const placed = this.items.map((item, i) => {
+			this.placed = this.items.map((item, i) => {
 				const model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), device = made[i], group = new T.Group();
 				// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
 				Object.assign(unit, {T, device, scene: group, draw: () => this.draw()});
@@ -1449,26 +1458,45 @@
 				const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
 				for (const slot of slots(model)) unit.addSlot(slot);
 				this.units.set(item.key, unit);
-				return {...item, unit, group, bounds, wide: size.x, deep: size.z, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)),
-					face: Math.max(...model.blocks.map(({box}) => box[4])), depth: 0};
+				this.scene.add(group);
+				const face = Math.max(...model.blocks.map(({box}) => box[4])), front = Number.isFinite(face) ? face : bounds.max.z;
+				return {key: item.key, u: item.u, unit, group, bounds, front, wide: size.x, size: Math.max(1, Math.ceil((size.y - .5) / RACK_U)), depth: front - bounds.min.z};
 			});
-			const {rows, known} = stack(placed), base = RACK_U;
-			for (const one of placed) {
-				const row = rows.findIndex(({item}) => item === one), {min, max} = one.bounds, front = Number.isFinite(one.face) ? one.face : max.z;
-				one.group.position.set(-(min.x + max.x) / 2, base + row * RACK_U + .04 - min.y, -front);
-				one.depth = front - min.z;
-				one.group.updateMatrixWorld(true);
-				this.scene.add(one.group);
-				this.frameOf(one, base + row * RACK_U);
-			}
-			this.deep = Math.max(...placed.map(({depth}) => depth)) + 5;
-			this.frame3d(rows, known, this.deep);
-
-			const bounds = new T.Box3().setFromObject(this.scene);
-			this.center = bounds.getCenter(new T.Vector3());
-			this.size = bounds.getSize(new T.Vector3());
-			if (placed.some(({model}) => MODELS[model]?.make)) this.room = studio(T, this.renderer, this.scene, bounds);
+			// Cadastro maior que o rack: ele cresce para mostrar tudo.
+			while (!stack(this.placed, this.frameNow.size)) this.frameNow.size++;
+			this.arrange(this.frameNow);
+			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
 			this.look(kit);
+		}
+
+		/* Monta o rack com este tamanho e estas portas e põe os equipamentos no lugar. Devolve false se não couberem. */
+		arrange(frame) {
+			const {T} = this, spots = stack(this.placed, frame.size);
+			if (!spots) return false;
+			this.frameNow = {...frame};
+			if (this.shell) { this.shell.removeFromParent(); this.drop(this.shell); }
+			this.shell = new T.Group();
+			this.scene.add(this.shell);
+			this.deep = Math.max(80, Math.max(...this.placed.map(({depth}) => depth)) + 28);
+			this.high = CASE.base + frame.size * RACK_U + CASE.top;
+			for (const [one, u] of spots) {
+				const y = CASE.base + (u - 1) * RACK_U, {min, max} = one.bounds;
+				one.group.position.set(-(min.x + max.x) / 2, y + .04 - min.y, -one.front);
+				one.group.updateMatrixWorld(true);
+				this.frameOf(one, y);
+			}
+			this.cabinet(frame);
+			this.dress();
+			this.center = new T.Vector3(0, this.high / 2, CASE.front - this.deep / 2);
+			if (this.camera) { this.far = null; this.resize(); }
+			return true;
+		}
+
+		drop(group) {
+			group.traverse((node) => {
+				node.geometry?.dispose();
+				for (const material of [node.material || []].flat()) { material.map?.dispose(); material.dispose(); }
+			});
 		}
 
 		/* Equipamento sem desenho: caixa cinza com o nome e uma luz na cor do estado. */
@@ -1484,40 +1512,129 @@
 
 		/* Área que recebe o mouse, contorno e, se for mais estreito que o rack, uma bandeja. */
 		frameOf(one, y) {
-			const {T} = this, {block, std} = tools(T), high = one.size * RACK_U, half = Math.max(one.wide / 2, 22.4), box = new T.BoxGeometry(half * 2, high - .1, one.depth + 1.2);
+			const {T} = this, {block, std} = tools(T), high = one.size * RACK_U, box = new T.BoxGeometry(45, high - .1, one.depth + 1.2);
 			const hit = new T.Mesh(box, new T.MeshBasicMaterial({visible: false}));
 			hit.position.set(0, y + high / 2, .6 - one.depth / 2);
 			hit.userData.id = one.key;
 			const edge = new T.LineSegments(new T.EdgesGeometry(box), new T.LineBasicMaterial({color: COLORS.select}));
 			edge.visible = false;
 			hit.add(edge);
-			this.scene.add(hit);
-			Object.assign(one.unit, {hit, edge, high: y + high / 2});
+			this.shell.add(hit);
+			hit.updateMatrixWorld(true);
+			Object.assign(one.unit, {hit, edge, high: y + high / 2, deep: one.depth});
 			if (one.wide > 40) return;
 			const steel = std('#7f868b', .65, .2);
-			block(this.scene, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
-			for (const side of [-1, 1]) block(this.scene, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
+			block(this.shell, steel, -22.4, 22.4, y - .12, y + .02, -one.depth, .1);
+			for (const side of [-1, 1]) block(this.shell, steel, Math.min(side * 22.4, side * 24.2), Math.max(side * 22.4, side * 24.2), y + .1, y + 1.2, -.25, -.08);
 		}
 
-		/* Quatro colunas com furos, e o número de cada U quando as posições foram informadas. Uma linha vazia em cima e outra embaixo. */
-		frame3d(rows, known, depth) {
-			const {T} = this, {std, put, block} = tools(T), high = (rows.length + 2) * RACK_U, dark = std('#4b5054', .7, .1), lines = [{}, ...rows, {}];
-			for (const back of [false, true]) for (const side of [-1, 1]) {
-				const z = back ? -depth : -.3, a = side * 22.5, b = side * RACK_X, p = painter(T, 2.5, high, 40);
-				p.rect(-1.25, 1.25, -high / 2, high / 2, '#b4babe');
-				lines.forEach((row, i) => {
-					const y = -high / 2 + i * RACK_U, x = (back ? -side : side) * -.35;
-					for (const k of [.64, 2.22, 3.81]) p.rect(x - .24, x + .24, y + k - .24, y + k + .24, '#2a2d30');
-					if (i) p.rect(-1.25, 1.25, y - .02, y + .02, '#8d9498');
-					if (row.gap) p.text('⋮', (back ? -side : side) * .65, y + RACK_U / 2, 1.5, '#2a2d30', 'center', true);
-					else if (known && row.u) p.text(String(row.u), (back ? -side : side) * .65, y + RACK_U / 2, .95, '#2a2d30', 'center', true);
-				});
-				block(this.scene, dark, Math.min(a, b), Math.max(a, b), 0, high, back ? z : z - 1.6, back ? z + 1.6 : z);
-				const face = put(this.scene, new T.PlaneGeometry(2.5, high), std('#fff', .7, .1, {map: p.map()}), (a + b) / 2, high / 2, z + (back ? -.02 : .02));
-				if (back) face.rotation.y = Math.PI;
+		/* Trilhos numerados, estrutura e, no armário fechado, laterais e portas. */
+		cabinet({size, kind, front, back, sides}) {
+			const {T, shell, high, deep} = this, {std, put, block} = tools(T), {half, base, rail} = CASE, inner = size * RACK_U;
+			const black = std('#26282b', .6, .3), dark = std('#3a3d40', .7, .2), S = Math.min(40, 8000 / inner), zs = [0, 28 - deep], closed = kind === 'closed', edge = closed ? half : 26;
+			zs.forEach((z, behind) => {
+				for (const side of [-1, 1]) {
+					const p = painter(T, 2.5, inner, S), out = behind ? -side : side;
+					p.rect(-1.25, 1.25, -inner / 2, inner / 2, '#aab0b4');
+					for (let i = 0; i < size; i++) {
+						const y = -inner / 2 + i * RACK_U;
+						for (const k of [.64, 2.22, 3.81]) p.rect(out * -.4 - .24, out * -.4 + .24, y + k - .24, y + k + .24, '#1f2224');
+						if (i) p.rect(-1.25, 1.25, y - .03, y + .03, '#7d8489');
+						p.text(String(i + 1), out * .6, y + RACK_U / 2, .95, '#1f2224', 'center', true);
+					}
+					const x = side * (rail + 1.25), face = put(shell, new T.PlaneGeometry(2.5, inner), std('#fff', .7, .1, {map: p.map()}), x, base + inner / 2, z + (behind ? -.32 : -.28));
+					if (behind) face.rotation.y = Math.PI;
+					block(shell, dark, x - 1.25, x + 1.25, base, base + inner, behind ? z - .3 : z - 1.8, behind ? z + 1.5 : z - .3);
+				}
+			});
+			// Colunas e quadros de cima e de baixo.
+			const near = closed ? CASE.front - 1 : -.4, away = closed ? CASE.front - deep + 1 : 27.8 - deep;
+			for (const side of [-1, 1]) for (const z of [near, away]) block(shell, black, Math.min(side * edge, side * (edge - 3)), Math.max(side * edge, side * (edge - 3)), 2, high, z === near ? z - 3 : z, z === near ? z : z + 3);
+			block(shell, black, -edge, edge, 2, base - .3, away, near);
+			for (const side of [-1, 1]) for (const z of [near - 5, away + 5]) put(shell, new T.CylinderGeometry(2, 2.4, 2, 20), dark, side * (edge - 5), 1, z);
+			if (!closed) {
+				for (const side of [-1, 1]) block(shell, black, Math.min(side * edge, side * (edge - 3)), Math.max(side * edge, side * (edge - 3)), high - 3, high, away, near);
+				for (const z of [near - 3, away]) block(shell, black, -edge, edge, high - 3, high, z, z + 3);
+				this.doors = {};
+				this.walls = null;
+				return;
 			}
-			for (const side of [-1, 1]) for (const y of [.5, high - .5]) block(this.scene, dark, side * 24.6 - .4, side * 24.6 + .4, y - .5, y + .5, -depth, -.3);
-			for (const z of [-1.1, -depth + .8]) for (const y of [.5, high - .5]) block(this.scene, dark, -RACK_X, RACK_X, y - .5, y + .5, z - .5, z + .5);
+			block(shell, black, -half, half, high - CASE.top + .3, high, away, near);
+			// Entre os trilhos e as laterais, a chapa que fecha a frente.
+			for (const side of [-1, 1]) block(shell, dark, Math.min(side * 25, side * 29.5), Math.max(side * 25, side * 29.5), base, base + inner, -1.6, -1.2);
+
+			this.walls = new T.Group();
+			for (const side of [-1, 1]) {
+				const wall = block(this.walls, black, side * half - .3, side * half + .3, 3, high - 1, away + 2.5, near - 2.5);
+				wall.userData.id = null;
+				for (const y of [high * .35, high * .65]) block(this.walls, dark, side * (half + .3) - .15, side * (half + .3) + .15, y - 2, y + 2, near - 12, near - 9);
+			}
+			this.walls.userData.on = sides;
+			shell.add(this.walls);
+
+			// A porta gira na dobradiça: o grupo fica nela e a folha vai para dentro do vão.
+			this.doors = {};
+			for (const [face, type] of [['front', front], ['back', back]]) {
+				if (type === 'none') continue;
+				const door = new T.Group(), k = face === 'front' ? 1 : -1, w = half * 2 - .4, low = 2.5, tall = high - 3, bar = type === 'glass' ? 3.4 : 2.6;
+				const part = (material, x0, x1, y0, y1, z0 = 0, z1 = 1.6) => block(door, material, k > 0 ? x0 : -x1, k > 0 ? x1 : -x0, y0, y1, k > 0 ? z0 : -z1, k > 0 ? z1 : -z0);
+				part(black, 0, bar, low, low + tall);
+				part(black, w - bar, w, low, low + tall);
+				part(black, bar, w - bar, low, low + bar);
+				part(black, bar, w - bar, low + tall - bar, low + tall);
+				part(std('#9aa1a6', .35, .7), w - 2.2, w - 1.1, high * .5 - 6, high * .5 + 6, 1.6, 2.6);
+				let skin;
+				if (type === 'glass') skin = std('#8fa3ad', .08, .1, {transparent: true, opacity: .2, side: T.DoubleSide, depthWrite: false});
+				else {
+					const canvas = document.createElement('canvas'), c = canvas.getContext('2d');
+					canvas.width = canvas.height = 64;
+					c.fillStyle = '#26282b';
+					c.fillRect(0, 0, 64, 64);
+					c.globalCompositeOperation = 'destination-out';
+					for (const [x, y] of [[16, 16], [48, 16], [0, 48], [32, 48], [64, 48]]) { c.beginPath(); c.arc(x, y, 11, 0, 7); c.fill(); }
+					const map = new T.CanvasTexture(canvas);
+					map.wrapS = map.wrapT = T.RepeatWrapping;
+					map.repeat.set((w - bar * 2) / 2.4, (tall - bar * 2) / 2.4);
+					map.colorSpace = T.SRGBColorSpace;
+					map.anisotropy = 8;
+					skin = std('#fff', .6, .3, {map, transparent: true, side: T.DoubleSide, depthWrite: false});
+				}
+				put(door, new T.PlaneGeometry(w - bar * 2, tall - bar * 2), skin, k * w / 2, low + tall / 2, k * .8);
+				const hit = put(door, new T.BoxGeometry(w, tall, 2), new T.MeshBasicMaterial({visible: false}), k * w / 2, low + tall / 2, k * .8);
+				hit.userData.id = 'door';
+				door.position.set(k * -(half - .2), 0, k > 0 ? near : away);
+				door.userData.hit = hit;
+				shell.add(door);
+				this.doors[face] = door;
+			}
+		}
+
+		/* Mostra ou esconde portas e laterais e abre só a porta do lado que está sendo visto. */
+		dress(smooth = false) {
+			if (this.walls) this.walls.visible = this.walls.userData.on && !this.bare.sides;
+			const moves = Object.entries(this.doors).map(([face, door]) => {
+				door.visible = !this.bare.doors;
+				return {door, from: door.rotation.y, to: this.opened && face === (this.side || 'front') ? -1.95 : 0};
+			}).filter(({from, to}) => from !== to);
+			cancelAnimationFrame(this.swinging);
+			const put = (k) => { for (const {door, from, to} of moves) door.rotation.y = from + (to - from) * k; this.shell.updateMatrixWorld(true); this.draw(); };
+			if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { put(1); return; }
+			const began = performance.now(), step = (now) => {
+				const k = Math.min(1, Math.max(0, now - began) / 600);
+				put(1 - (1 - k) ** 3);
+				if (k < 1) this.swinging = requestAnimationFrame(step);
+			};
+			this.swinging = requestAnimationFrame(step);
+		}
+
+		/* O que há para tirar e como está: {doors, sides, opened}. "doors" vale para o lado que está sendo visto. */
+		parts() { return {doors: !!this.doors?.[this.side || 'front'], sides: !!this.walls?.userData.on, opened: this.opened, bare: this.bare, near: this.near}; }
+
+		set(change) {
+			if ('opened' in change) this.opened = change.opened;
+			Object.assign(this.bare, change.bare);
+			this.dress(true);
+			this.on.change();
 		}
 
 		/* now: {states, traffic, dc, color} de um equipamento. */
@@ -1538,50 +1655,106 @@
 		}
 
 		outline() {
-			for (const [key, {edge}] of this.units) edge.visible = key === this.over;
+			for (const [key, {edge}] of this.units) if (edge) edge.visible = key === this.over || key === this.near;
 			this.draw();
 		}
 
 		at(e) {
 			const {T} = this, area = this.renderer.domElement.getBoundingClientRect(), ray = this.ray ??= new T.Raycaster();
 			ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
-			return ray.intersectObjects([...this.units.values()].map(({hit}) => hit), false)[0]?.object.userData.id ?? null;
+			// Porta fechada e lateral ficam na frente dos equipamentos também para o mouse.
+			const doors = this.bare.doors ? [] : Object.values(this.doors).map((door) => door.userData.hit), walls = this.walls?.visible ? this.walls.children : [];
+			return ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit), ...doors, ...walls], false)[0]?.object.userData.id ?? null;
+		}
+
+		/* Aproxima de um equipamento, ou volta ao rack inteiro sem "key". */
+		zoom(key = null) {
+			this.near = this.units.has(key) ? key : null;
+			// Com a porta fechada não daria para ver nada de perto.
+			if (this.near && !this.opened) { this.opened = true; this.dress(true); }
+			this.outline();
+			this.face(this.side || 'front');
+			this.on.change();
 		}
 
 		resize() {
 			const {clientWidth: w, clientHeight: h} = this.box;
 			if (!w || !h) return;
-			// À direita fica o espaço dos nomes.
-			const names = this.names = w >= 760 ? 240 : 0, half = Math.tan(this.camera.fov * Math.PI / 360), before = this.far;
+			const before = this.far, half = this.half = Math.tan(this.camera.fov * Math.PI / 360);
+			this.names = w >= 960 ? 340 : w >= 640 ? 230 : 0; // à direita fica o espaço dos nomes
+			this.box.parentNode?.style.setProperty('--names', this.names - 4 + 'px');
 			this.renderer.setSize(w, h, false);
 			this.camera.aspect = w / h;
-			this.camera.setViewOffset(w, h, names / 2, 0, w, h);
-			this.far = Math.max(this.size.x / 2 / (half * (w - names) / h), (this.size.y + this.size.z * this.model.tilt * 2) / 2 / half) * 1.1 + this.size.z / 2;
-			this.controls.minDistance = this.size.z / 2 + 20;
-			this.controls.maxDistance = this.far * 2;
+			this.far = Math.max(this.high * 1.08 / 2 / half, 55 / (half * (w - this.names) / h)) + this.deep / 2;
+			this.controls.minDistance = 40;
+			this.controls.maxDistance = this.far * 1.6;
 			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
-			if (before && !this.posed) this.camera.position.sub(this.controls.target).multiplyScalar(this.far / before).add(this.controls.target);
+			if (before && !this.posed) this.shift(this.near ? 0 : this.names / 2);
 			else this.face(this.side || 'front', false);
 			this.controls.update();
 			this.draw();
 		}
 
-		/* Depois de cada desenho, diz onde fica o nome de cada equipamento: à direita dele, de frente ou de trás. */
+		/* Desloca a imagem para a esquerda. */
+		shift(x) {
+			const {clientWidth: w, clientHeight: h} = this.box;
+			this.moved = x;
+			this.camera.setViewOffset(w, h, x, 0, w, h);
+		}
+
+		face(side, smooth = true) {
+			const turned = side !== (this.side || 'front');
+			this.side = side;
+			this.posed = true;
+			if (turned && this.shell) this.dress(smooth);
+			if (!this.far) return;
+			cancelAnimationFrame(this.turning);
+			const {T} = this, unit = this.units.get(this.near), back = side === 'back', from = this.controls.target.clone();
+			const start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(from)), slide = this.moved ?? 0;
+			const to = unit ? new T.Vector3(0, unit.high, back ? -unit.deep : 0) : this.center;
+			const end = {theta: (back ? Math.PI : 0) + (unit ? 0 : .32), phi: Math.PI / 2 - (unit ? .14 : .07), radius: unit ? Math.max(28 / (this.half * this.camera.aspect), 14 / this.half) : this.far, slide: unit ? 0 : this.names / 2};
+			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+			const put = (k) => {
+				const mix = (a, b) => a + (b - a) * k;
+				this.controls.target.lerpVectors(from, to, k);
+				this.shift(mix(slide, end.slide));
+				this.camera.position.setFromSpherical(new T.Spherical(mix(start.radius, end.radius), mix(start.phi, end.phi), start.theta + turn * k)).add(this.controls.target);
+				this.controls.update();
+				this.draw();
+			};
+			if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { put(1); return; }
+			const began = performance.now(), step = (now) => {
+				const k = Math.min(1, Math.max(0, now - began) / 700);
+				put(1 - (1 - k) ** 3);
+				if (k < 1) this.turning = requestAnimationFrame(step);
+			};
+			this.turning = requestAnimationFrame(step);
+		}
+
+		/* Depois de cada desenho, diz onde fica o nome de cada equipamento: à direita do rack, na altura dele. */
 		draw() {
 			this.frame ??= requestAnimationFrame(() => {
 				this.frame = null;
 				if (this.dead || !this.camera) return;
 				this.renderer.render(this.scene, this.camera);
-				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, front = this.camera.position.z > this.center.z;
-				this.on.place([...this.units].map(([key, {high}]) => {
-					const [x, y] = [-1, 1].map((side) => new T.Vector3(side * (RACK_X + .6), high, front ? 0 : -this.deep).project(this.camera)).map((point) => [(point.x + 1) / 2 * w, (1 - point.y) / 2 * h]).sort((a, b) => b[0] - a[0])[0];
-					return {key, x, y, shown: !!this.names};
-				}));
+				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, shown = !!this.names && !this.near;
+				const corners = [-1, 1].flatMap((side) => [CASE.front, CASE.front - this.deep].map((z) => [side * (CASE.half + 1.5), z]));
+				const spots = [...this.units].map(([key, {high}]) => {
+					const all = corners.map(([x, z]) => new T.Vector3(x, high, z).project(this.camera));
+					return {key, x: (Math.max(...all.map(({x}) => x)) + 1) / 2 * w, y: (1 - all.reduce((sum, {y}) => sum + y, 0) / 4) / 2 * h, shown};
+				}).sort((a, b) => a.y - b.y);
+				// Vizinhos no rack têm menos altura do que o texto: empurra para não encostarem.
+				const GAP = 22;
+				for (let i = 1; i < spots.length; i++) spots[i].y = Math.max(spots[i].y, spots[i - 1].y + GAP);
+				const over = spots.length ? spots[spots.length - 1].y - (h - GAP / 2) : 0;
+				if (over > 0) for (let i = spots.length - 1, limit = h - GAP / 2; i >= 0; i--, limit -= GAP) spots[i].y = Math.min(spots[i].y, limit);
+				this.on.place(spots);
 			});
 		}
 
 		close() {
 			for (const unit of this.units.values()) { unit.dead = true; clearTimeout(unit.timer); }
+			cancelAnimationFrame(this.swinging);
 			super.close();
 		}
 	}
@@ -1627,5 +1800,5 @@
 		return result;
 	};
 
-	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, stack, slots, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

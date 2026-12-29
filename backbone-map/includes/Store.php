@@ -166,6 +166,24 @@ class Store {
 			$result['rack'] = $rack ?: null;
 		}
 
+		// O rack do ponto: tamanho, modelo, portas e laterais.
+		if (array_key_exists('frame', $info)) {
+			$frame = $info['frame'];
+
+			if ($frame !== null) {
+				$doors = ['glass', 'mesh', 'none'];
+
+				if (!is_array($frame) || !is_int($frame['size'] ?? null) || $frame['size'] < 4 || $frame['size'] > 60
+						|| !in_array($frame['kind'] ?? null, ['closed', 'open'], true)
+						|| !in_array($frame['front'] ?? null, $doors, true) || !in_array($frame['back'] ?? null, $doors, true)
+						|| !is_bool($frame['sides'] ?? null)) {
+					throw new Exception('Rack inválido.');
+				}
+				$frame = array_intersect_key($frame, array_flip(['size', 'kind', 'front', 'back', 'sides']));
+			}
+			$result['frame'] = $frame;
+		}
+
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
 		if (array_key_exists('kind', $info)) {
 			if (!in_array($info['kind'], ['l2vc', 'vpls', 'vpn', 'trans'], true)) {

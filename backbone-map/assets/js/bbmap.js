@@ -3053,12 +3053,12 @@
 		}
 
 		/* Fundo escuro, teclado e fechamento das janelas do equipamento e do rack. */
-		deviceWindow(node, onclose) {
+		deviceWindow(node, onclose, onescape) {
 			const before = document.activeElement;
 			const back = el('div', {class: 'bb-device-back', onclick: (e) => { if (e.target === back) close(); }}, node);
 			// O que se faz aqui dentro não pode chegar aos atalhos do mapa.
 			back.addEventListener('keydown', (e) => {
-				if (e.key === 'Escape' && !this.root.querySelector('.bb-menu-pop')) { e.stopPropagation(); close(); }
+				if (e.key === 'Escape' && !this.root.querySelector('.bb-menu-pop')) { e.stopPropagation(); if (!onescape?.()) close(); }
 				if (e.key !== 'Tab') return;
 				const all = [...node.querySelectorAll('button, a, select, input')].filter((one) => !one.disabled && one.offsetParent), last = all[all.length - 1];
 				if (e.shiftKey && (e.target === all[0] || e.target === node)) { e.preventDefault(); last?.focus(); }
@@ -3117,10 +3117,11 @@
 			const {MODELS} = BbDevice, list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
 			let view = null, closed = false, side = 'front', items = [];
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
-			const legend = el('div', {class: 'bb-device-legend'}, el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para abrir. Arraste para girar.'));
-			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
+			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {class: 'bb-rack-tools'}), setup = el('div', {class: 'bb-rack-setup', hidden: true});
+			let frame = {...BbDevice.RACK, ...place.info?.frame};
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
-			const change = this.config.can_edit && this.mode === 'view' && button('Editar ponto', () => {
+			const edit = this.config.can_edit && this.mode === 'view', change = edit && button('Editar ponto', () => {
 				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
@@ -3128,9 +3129,72 @@
 			const node = el('div', {class: 'bb-device bb-device-full', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				hosts, el('div', {class: 'bb-device-stage'}, box, names, state, legend));
-			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); });
+				hosts, tools, setup, el('div', {class: 'bb-device-stage'}, box, names, state, legend));
+			// Esc desfaz um passo por vez: a configuração, a aproximação e só então a janela.
+			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
+				if (!setup.hidden) { closeSetup(); return true; }
+				if (view?.near) { view.zoom(); return true; }
+				return false;
+			});
 			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
+			// Embaixo: o equipamento de que a câmera se aproximou, ou a dica do que fazer.
+			const drawTools = () => {
+				if (!view?.ready) { tools.hidden = true; return; }
+				const {doors, sides, opened, bare, near} = view.parts(), focus = tools.contains(document.activeElement) && document.activeElement.dataset.key, item = near && items.find(({key}) => key === near);
+				const tool = (key, text, run) => { const node = button(text, run, 'btn-link'); node.dataset.key = key; return node; };
+				tools.replaceChildren(...[
+					doors && !bare.doors && tool('open', opened ? 'Fechar a porta' : 'Abrir a porta', () => view.set({opened: !opened})),
+					doors && tool('doors', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
+					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}})),
+					edit && tool('setup', 'Configurar o rack', () => { setup.hidden ? openSetup() : closeSetup(); })
+				].filter(Boolean));
+				tools.hidden = !tools.children.length;
+				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
+				legend.replaceChildren(...item ? [el('strong', {}, item.name), button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => view.zoom())]
+					: [items.some(({u}) => !u) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
+				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
+				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
+			};
+			const closeSetup = (back = true) => {
+				node.focus({preventScroll: true});
+				setup.hidden = true;
+				if (back) view.arrange(frame);
+				drawTools();
+			};
+			// Cada mudança já aparece no desenho; só vale para todos depois de salvar.
+			const openSetup = () => {
+				if (view.near) view.zoom();
+				const draft = {...frame}, size = el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: String(frame.size)});
+				const error = el('span', {class: 'bb-error-text', role: 'alert'});
+				const show = () => {
+					const at = Number(size.value), whole = Number.isInteger(at) && at >= 4 && at <= 60, fit = whole && view.arrange({...draft, size: at});
+					error.textContent = !whole ? 'O tamanho vai de 4 a 60 U.' : fit ? '' : 'Os equipamentos deste ponto não cabem nesse tamanho.';
+					if (fit) draft.size = at;
+					save.disabled = !fit;
+					doors.forEach((node) => { node.hidden = draft.kind !== 'closed'; });
+					drawTools();
+				};
+				const pick = (key, label, options) => this.field(label, BbUi.choices({kind: 'segments', label, value: String(draft[key]), options, onchange: (value) => { draft[key] = key === 'sides' ? value === 'true' : value; show(); }}));
+				const DOOR = {glass: 'Vidro', mesh: 'Tela', none: 'Sem porta'}, doors = [pick('front', 'Porta da frente', DOOR), pick('back', 'Porta de trás', DOOR), pick('sides', 'Laterais', {true: 'Com', false: 'Sem'})];
+				const save = button('Salvar', async () => {
+					save.disabled = true;
+					try {
+						await this.edit('save_info', {objectid: place.objectid, info: {frame: draft}});
+						const now = this.objects.get(place.objectid);
+						if (now) now.info = {...now.info, frame: draft};
+						frame = draft;
+						if (closed) return;
+						closeSetup(false);
+						this.message('Rack salvo.');
+					}
+					catch (e) { save.disabled = false; this.message(e.message, true); }
+				}, '');
+				size.addEventListener('input', show);
+				setup.replaceChildren(this.field('Tamanho (U)', size), pick('kind', 'Modelo', {closed: 'Fechado', open: 'Aberto'}), ...doors, el('div', {class: 'bb-rack-save'}, save, button('Cancelar', () => closeSetup()), error));
+				setup.hidden = false;
+				show();
+				size.focus();
+			};
 			const stateNow = (hostid) => this.hostStates(this.objects.get(place.objectid) || place).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
 
 			// Poucos pedidos por vez, para não pesar no servidor. Um host que falha não impede os outros.
@@ -3155,8 +3219,8 @@
 				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
 				names.replaceChildren(...items.map(({key, hostid, name}) => {
 					const {state, problems} = stateNow(hostid);
-					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Abrir ' + name, onclick: () => open(key)}, el('strong', {}, name),
-						el('span', {}, el('i', {style: 'background:' + STATES[state].color}), problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
+					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; node.focus({preventScroll: true}); view.zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name),
+						el('span', {}, problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
 				}));
 				if (!view?.ready) return;
 				for (const item of items) {
@@ -3189,13 +3253,20 @@
 					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
 					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, u: host.u && host.u + i, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
 				});
-				view = new BbDevice.Rack(box, items, this.config.device, {pick: (key) => key && open(key), hover: () => {}, blink: () => this.anim.enabled, place: place3d});
+				const pick = (key) => {
+					if (key === 'door') view.set({opened: !view.opened});
+					else if (key && key === view.near) open(key);
+					else if (key || view.near) view.zoom(key);
+				};
+				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, hover: () => {}, blink: () => this.anim.enabled, place: place3d});
 				paint();
 				return view.load((part) => { state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
 					if (closed) return;
 					view.ready = true;
 					state.hidden = true;
+					frame = {...view.frameNow};
 					if (side === 'back') view.face('back', false);
+					drawTools();
 					paint();
 				});
 			}).catch((e) => {
@@ -3774,10 +3845,10 @@
 				const fiberKm = fiber.value.trim() ? decimal(fiber.value) : null;
 				if (fiber.value.trim() && !(fiberKm > 0)) { fiber.focus(); this.message('Escreva o comprimento da fibra em km, por exemplo 68,2.', true); return; }
 				if (object.links.some((link) => [link.a, link.b].some((end) => end?.ref && !Number.isFinite(end.ref.rx)))) { this.message('Escreva a potência normal em dBm, por exemplo -18,5, ou desligue o aviso.', true); return; }
-				const racked = (host || []).filter(({a, u}) => a && u?.trim()), rack = {};
+				const tall = object.info?.frame?.size || BbDevice.RACK.size, racked = (host || []).filter(({a, u}) => a && u?.trim()), rack = {};
 				for (const {a, u} of host?.filter(({a}) => a).length > 1 ? racked : []) {
 					const at = Number(u);
-					if (!Number.isInteger(at) || at < 1 || at > 60) { this.message(`A posição de ${a.host_name} no rack vai de 1 a 60.`, true); return; }
+					if (!Number.isInteger(at) || at < 1 || at > tall) { this.message(`A posição de ${a.host_name} vai de 1 a ${tall}, que é o tamanho do rack.`, true); return; }
 					if (Object.values(rack).includes(at)) { this.message(`O U ${at} está em dois equipamentos.`, true); return; }
 					rack[a.hostid] = at;
 				}
