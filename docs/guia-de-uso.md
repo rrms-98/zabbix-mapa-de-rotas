@@ -75,7 +75,8 @@ Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rot
 
 - Se o local tiver mais de um equipamento, a tela abre no que estiver em pior estado. Troque pelos nomes no topo.
 - **Rack**, no topo, mostra o armário do local com todos os equipamentos:
-  - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver as portas e os alertas dele. **Esc** volta ao rack inteiro.
+  - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver a lista de portas e os alertas dele.
+  - Com o equipamento perto, clique numa porta, fonte ou ventilador: os dados abrem ao lado, com os gráficos de tráfego e de potência óptica. **Esc** volta um passo por vez.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.
   - **Configurar o rack** muda o tamanho (de 4 a 60 U), o modelo (fechado ou aberto), as portas e as laterais, para todos. Só aparece para quem pode editar o mapa. O padrão é um rack fechado de 44 U.
   - **Organizar** põe cada equipamento no U certo: arraste no desenho ou escreva o número na lista. **Tirar** deixa o equipamento fora do rack, sem apagar do ponto; **Colocar** traz de volta. Nada muda para os outros até você clicar em **Salvar**.

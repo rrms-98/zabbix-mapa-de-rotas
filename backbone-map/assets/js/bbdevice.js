@@ -1141,7 +1141,7 @@
 			canvas.addEventListener('pointerdown', (e) => { from = [e.clientX, e.clientY]; });
 			canvas.addEventListener('pointerup', (e) => {
 				// Girar também termina em "soltar": só conta como clique se o mouse quase não andou.
-				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) { this.posed = this.wasPosed; this.on.pick(this.at(e)); }
+				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) { this.posed = this.wasPosed; this.on.pick(this.at(e), e); }
 				from = null;
 			});
 			canvas.addEventListener('pointermove', (e) => {
@@ -1162,7 +1162,7 @@
 			if (slot.side === 'back') mesh.rotation.y = Math.PI;
 			mesh.userData.id = slot.id;
 			// Moldura da peça escolhida, grossa o bastante para aparecer de longe.
-			const t = .12, ring = new T.Shape(points(t));
+			const t = this.ring ?? .12, ring = new T.Shape(points(t));
 			ring.holes.push(new T.Path(points(0).reverse()));
 			const frame = new T.Mesh(new T.ShapeGeometry(ring), new T.MeshBasicMaterial({color: COLORS.select, transparent: true, depthTest: slot.side !== 'back'}));
 			// A borda da porta pode ser mais alta do que a face: a moldura fica por cima dela.
@@ -1463,7 +1463,7 @@
 			this.placed = this.items.map((item, i) => {
 				const model = MODELS[item.model] || {blocks: [], parts: []}, unit = new View(this.box, model, item.model, this, this.on), device = made[i], group = new T.Group();
 				// As peças são medidas com o equipamento no zero; só depois o grupo vai para o lugar.
-				Object.assign(unit, {T, device, scene: group, draw: () => this.draw()});
+				Object.assign(unit, {T, device, ring: .28, scene: group, draw: () => this.draw()});
 				group.add(device);
 				const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
 				for (const slot of slots(model)) unit.addSlot(slot);
@@ -1754,7 +1754,7 @@
 				unit.scene.position.copy(at);
 				unit.scene.updateMatrixWorld(true);
 			}
-			unit.paint(states, null, traffic);
+			unit.paint(states, unit.selected ?? null, traffic);
 		}
 
 		outline() {
@@ -1768,6 +1768,23 @@
 			// Porta fechada e lateral ficam na frente dos equipamentos também para o mouse.
 			const doors = this.bare.doors ? [] : Object.values(this.doors).map((door) => door.userData.hit), walls = this.walls?.visible ? this.walls.children : [];
 			return ray.intersectObjects([...[...this.units.values()].map(({hit}) => hit).filter(Boolean), ...doors, ...walls], false)[0]?.object.userData.id ?? null;
+		}
+
+		/* Porta, fonte ou ventilador de um equipamento embaixo do mouse. */
+		slotAt(e, key) {
+			const unit = this.units.get(key);
+			if (!unit || this.at(e) !== key) return null;
+			return this.ray.intersectObjects([...unit.slots.values()].map(({mesh}) => mesh), false)[0]?.object.userData.id ?? null;
+		}
+
+		/* Contorna a peça escolhida e a que está embaixo do mouse. */
+		mark(key, id, over = false) {
+			for (const [one, unit] of this.units) {
+				const now = one === key ? id : null, name = over ? 'over' : 'selected';
+				if ((unit[name] ?? null) === now) continue;
+				unit[name] = now;
+				unit.outline();
+			}
 		}
 
 		/* Aproxima de um equipamento, ou volta ao rack inteiro sem "key". */
@@ -1792,7 +1809,7 @@
 			this.controls.minDistance = 40;
 			this.controls.maxDistance = this.far * 1.6;
 			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
-			if (before && !this.posed) this.shift(this.near ? 0 : this.names / 2);
+			if (before && !this.posed) this.shift((this.near ? this.on.cover() : this.names) / 2);
 			else this.face(this.side || 'front', false);
 			this.controls.update();
 			this.draw();
@@ -1812,10 +1829,12 @@
 			if (turned && this.shell) this.dress(smooth);
 			if (!this.far) return;
 			cancelAnimationFrame(this.turning);
-			const {T} = this, unit = this.units.get(this.near), back = side === 'back', from = this.controls.target.clone();
+			const {T} = this, unit = this.units.get(this.near), back = side === 'back', cover = unit ? this.on.cover() : 0, from = this.controls.target.clone();
 			const start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(from)), slide = this.moved ?? 0;
 			const to = unit ? new T.Vector3(0, unit.high, back ? -unit.deep : 0) : this.center;
-			const end = {theta: (back ? Math.PI : 0) + (unit ? 0 : .32), phi: Math.PI / 2 - (unit ? .14 : .07), radius: unit ? Math.max(28 / (this.half * this.camera.aspect), 14 / this.half) : this.far, slide: unit ? 0 : this.names / 2};
+			// Com os dados de uma peça ao lado, o equipamento fica no espaço que sobra, visto de lado.
+			const free = (this.box.clientWidth - cover) / this.box.clientHeight;
+			const end = {theta: (back ? Math.PI : 0) + (!unit ? .32 : cover ? .42 : 0), phi: Math.PI / 2 - (!unit ? .07 : cover ? .2 : .14), radius: unit ? Math.max(28 / (this.half * free), 14 / this.half) : this.far, slide: (unit ? cover : this.names) / 2};
 			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 			const put = (k) => {
 				const mix = (a, b) => a + (b - a) * k;

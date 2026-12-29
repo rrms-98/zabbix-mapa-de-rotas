@@ -36,12 +36,18 @@
 	};
 	const clock = (time, options) => new Date(time * 1000).toLocaleString('pt-BR', options);
 
+	let count = 0; // cada gráfico tem o próprio degradê: com o mesmo nome, um escondido apagaria o do outro
+
 	class TrafficChart {
-		constructor(load) {
+		static RANGES = RANGES;
+
+		/* ranges: false deixa a escolha do período para quem usa, com setHours(). */
+		constructor(load, {height = 158, ranges = true} = {}) {
+			this.id = ++count;
 			this.load = load;
 			this.hours = 6;
 			this.w = 336;
-			this.h = 158;
+			this.h = height;
 			try { if (RANGES[localStorage.getItem('bbmap.range')]) this.hours = +localStorage.getItem('bbmap.range'); } catch (e) { /* sem armazenamento */ }
 			this.tiles = {};
 			const tiles = html('div', 'bb-flow-tiles', ...['in', 'out'].map((role) => {
@@ -53,12 +59,8 @@
 			this.tip = html('div', 'bb-flow-tip');
 			this.tip.hidden = true;
 			this.note = html('div', 'bb-flow-note bb-muted');
-			const ranges = BbUi.choices({label: 'Período do gráfico', kind: 'segments', options: RANGES, value: String(this.hours), onchange: (hours) => {
-				this.hours = +hours;
-				try { localStorage.setItem('bbmap.range', hours); } catch (e) { /* sem armazenamento */ }
-				this.refresh(true);
-			}});
-			this.node = html('div', 'bb-flow', tiles, html('div', 'bb-flow-plot', this.plot = html('div', '', this.svg), this.tip, this.note), ranges);
+			const choice = ranges ? BbUi.choices({label: 'Período do gráfico', kind: 'segments', options: RANGES, value: String(this.hours), onchange: (hours) => this.setHours(hours)}) : '';
+			this.node = html('div', 'bb-flow', tiles, html('div', 'bb-flow-plot', this.plot = html('div', '', this.svg), this.tip, this.note), choice);
 			new ResizeObserver(([{contentRect}]) => this.resize(Math.round(contentRect.width))).observe(this.plot);
 			this.svg.addEventListener('pointermove', (e) => {
 				const box = this.svg.getBoundingClientRect();
@@ -74,6 +76,12 @@
 				this.point(this.x(this.times[Math.max(0, Math.min(this.times.length - 1, at))]) / this.w);
 			});
 			this.at = null;
+		}
+
+		setHours(hours) {
+			this.hours = +hours;
+			try { localStorage.setItem('bbmap.range', hours); } catch (e) { /* sem armazenamento */ }
+			this.refresh(true);
 		}
 
 		/* Desenha no tamanho real do painel: as letras não esticam junto. */
@@ -180,14 +188,14 @@
 				const points = data[role];
 				if (!points.length) continue;
 				const floor = this.y(role, this.scales[role].lo);
-				defs.append(svg('linearGradient', {id: 'bb-flow-' + role, class: 'bb-flow-' + role, x1: 0, x2: 0, y1: 0, y2: 1},
+				defs.append(svg('linearGradient', {id: `bb-flow-${this.id}-${role}`, class: 'bb-flow-' + role, x1: 0, x2: 0, y1: 0, y2: 1},
 					svg('stop', {offset: 0, 'stop-opacity': .5}), svg('stop', {offset: 1, 'stop-opacity': .03})));
 				const group = svg('g', {class: 'bb-flow-' + role});
 				for (const piece of this.pieces(points)) {
 					const line = piece.map((p) => `${this.x(p[0]).toFixed(1)},${this.y(role, p[1]).toFixed(1)}`).join('L');
 					if (piece.length === 1) { group.append(svg('circle', {cx: this.x(piece[0][0]), cy: this.y(role, piece[0][1]), r: 2})); continue; }
 					const end = piece[piece.length - 1];
-					group.append(svg('path', {class: 'bb-flow-area', fill: `url(#bb-flow-${role})`, d: `M${line}L${this.x(end[0]).toFixed(1)},${floor}L${this.x(piece[0][0]).toFixed(1)},${floor}Z`}),
+					group.append(svg('path', {class: 'bb-flow-area', fill: `url(#bb-flow-${this.id}-${role})`, d: `M${line}L${this.x(end[0]).toFixed(1)},${floor}L${this.x(piece[0][0]).toFixed(1)},${floor}Z`}),
 						svg('path', {class: 'bb-flow-line', d: 'M' + line}));
 				}
 				this.svg.append(group);

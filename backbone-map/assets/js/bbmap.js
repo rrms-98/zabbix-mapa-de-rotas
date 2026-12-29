@@ -3108,7 +3108,11 @@
 			};
 			// Uso das portas que têm tráfego agora, para os LEDs. Sem a velocidade não há uso: conta como pouco.
 			const traffic = () => new Map([...ports()].filter(([, port]) => [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? ''))).map(([id, {util}]) => [id, util ?? 1]));
-			return {ports, units, uses, count, itemsOf, states, traffic};
+			const titleOf = (slot, port) => port ? portName(port, port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${get().unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${BbDevice.PARTS[slot.type]} ${slot.n}`;
+			// Descrição da porta, que vem entre parênteses no nome do item.
+			const note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
+			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
+			return {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old};
 		}
 
 		/* Os equipamentos de um ponto juntos, no rack em 3D. Um clique abre o equipamento sozinho. */
@@ -3118,9 +3122,11 @@
 			let view = null, closed = false, side = 'front', items = [];
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
 			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {class: 'bb-rack-tools'}), setup = el('div', {class: 'bb-rack-setup', hidden: true}), sorter = el('div', {class: 'bb-rack-sorter', hidden: true});
+			const aside = el('aside', {class: 'bb-rack-part', hidden: true, 'aria-label': 'Dados da peça'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
 			let sorting = null; // modo Organizar: {dirty, moved, focus, end}
+			let part = null; // peça com os dados ao lado: {key, id}
 			let frame = {...BbDevice.RACK, ...place.info?.frame};
-			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); if (view?.ready) drawTools(); }});
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; if (part) setPart(null); view?.face(value); if (view?.ready) drawTools(); }});
 			const time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place);
 			const edit = this.config.can_edit && this.mode === 'view', change = edit && button('Editar ponto', () => {
 				const now = this.objects.get(place.objectid);
@@ -3130,7 +3136,7 @@
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, `${list.length} equipamentos`), time)), change, faces,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
-				hosts, tools, setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend), sorter));
+				hosts, tools, setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, aside));
 			const unsaved = () => {
 				if (!sorting?.dirty()) return false;
 				this.message('Salve ou cancele a organização do rack antes de sair.', true);
@@ -3141,7 +3147,8 @@
 				if (unsaved()) return true;
 				if (sorting) { sorting.end(); return true; }
 				if (!setup.hidden) { closeSetup(); return true; }
-				if (view?.near) { view.zoom(); return true; }
+				if (part) { setPart(null); return true; }
+				if (view?.near) { zoom(); return true; }
 				return false;
 			});
 			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
@@ -3159,10 +3166,78 @@
 				].filter(Boolean));
 				tools.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
-				legend.replaceChildren(...item ? [el('strong', {}, item.name), button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => view.zoom())]
+				legend.replaceChildren(...item ? [el('strong', {}, item.name), button('Abrir equipamento', () => open(near), ''), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
 					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : [items.some(({u}) => u == null) && el('span', {}, 'Equipamento sem U informado fica em posição automática.'), el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
+			};
+			// Aproxima de um equipamento, ou volta ao rack todo, e fecha os dados da peça.
+			const zoom = (key = null) => {
+				part = null;
+				aside.hidden = true;
+				view.mark(null, null);
+				view.zoom(key);
+			};
+			/* Dados de uma porta, fonte ou ventilador ao lado do rack. */
+			const setPart = (next) => {
+				const same = part && next && part.key === next.key && part.id === next.id;
+				if (same) return;
+				if (!next) { zoom(view.near); node.focus({preventScroll: true}); return; }
+				const moved = !part || part.key !== next.key;
+				part = next;
+				aside.hidden = false;
+				aside.scrollTop = 0;
+				hint.hidden = true;
+				view.mark(next.key, next.id);
+				drawPart();
+				if (moved) view.zoom(next.key);
+			};
+			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 210 : 170, ranges: false});
+			const drawPart = () => {
+				if (!part) return;
+				const item = items.find(({key}) => key === part.key), data = facts.get(item.hostid), slot = BbDevice.slots(MODELS[item.model]).find(({id}) => id === part.id);
+				if (!data) { zoom(view.near); return; }
+				const {ports, uses, itemsOf, titleOf, note, old} = reader(item), focus = aside.contains(document.activeElement) && document.activeElement, scroll = aside.scrollTop;
+				const alerts = (ids) => {
+					const found = data.alerts.filter(({items}) => items.some(({itemid}) => ids.includes(itemid)));
+					return found.length > 0 && el('div', {class: 'bb-device-brief'}, found.map((one) => el('div', {}, el('span', {class: 'bb-device-level', style: 'background:' + one.color}, one.level), el('span', {}, one.name), el('span', {class: 'bb-muted'}, 'há ' + span(one.age)))));
+				};
+				const head = (title, now, text) => el('div', {class: 'bb-part-head'},
+					el('div', {}, el('strong', {}, title), now && el('span', {class: 'bb-chip', style: '--chip: ' + now.color}, now.label), el('span', {class: 'bb-muted'}, [text, item.name].filter(Boolean).join(' · '))),
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar os dados', 'aria-label': 'Fechar os dados', onclick: () => setPart(null)}, icon('stop')));
+				const block = (title, ...content) => el('section', {}, el('h5', {}, title), ...content);
+				const portPart = () => {
+					const port = ports().get(slot.id);
+					if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
+					const used = uses(port), ids = port.itemids, flow = ids.in || ids.out, light = ids.rx || ids.tx;
+					const now = port.state === 'down' ? {color: STATES[used.length || port.problems.length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
+					// Potência normal, se a porta for de uma rota que tem essa referência.
+					const normal = used.flatMap(({links}) => links.flatMap((link) => [link.a, link.b])).find((end) => end?.ref && String(end.hostid) === String(item.hostid) && end.keys?.rx && portName(end) === portName(port, port))?.ref.rx ?? null;
+					const shown = [flow && 'traffic', light && 'light'].filter(Boolean), hours = String(chartOf(shown[0] || 'traffic').hours);
+					const ranges = shown.length > 0 && BbUi.choices({label: 'Período dos gráficos', kind: 'segments', value: hours, options: TrafficChart.RANGES, onchange: (value) => {
+						for (const [kind, chart] of Object.entries(charts)) if (shown.includes(kind)) chart.setHours(value); else chart.hours = +value;
+					}});
+					const link = (list) => 'history.php?action=batchgraph&graphtype=0&' + list.filter(Boolean).map((id) => `itemids[${id}]=${id}`).join('&');
+					return [head(titleOf(slot, port), now, note(port)), alerts(Object.values(ids)),
+						port.util !== undefined ? el('div', {class: 'bb-part-use'}, el('span', {class: 'bb-muted'}, 'Uso da porta'), el('b', {}, port.util.toLocaleString('pt-BR') + '%'), port.speed && el('span', {class: 'bb-muted'}, 'de ' + port.speed),
+							el('div', {}, el('i', {style: `width:${Math.min(100, Math.max(1, port.util))}%;--use:${STATES[port.util >= 80 ? 'high' : 'ok'].color}`})))
+							: port.speed && el('div', {class: 'bb-part-use'}, el('span', {class: 'bb-muted'}, 'Velocidade'), el('b', {}, port.speed)),
+						ranges,
+						flow && block('Tráfego', chartOf('traffic').show('traffic', {in: ids.in, out: ids.out}, port)),
+						light && block('Potência óptica', chartOf('light').show('light', {in: ids.rx, out: ids.tx}, {in: port.rx, out: port.tx}, normal)),
+						used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); }))),
+						shown.length > 0 && el('div', {class: 'bb-links'}, flow && el('a', {href: link([ids.in, ids.out]), target: '_blank'}, 'Tráfego no Zabbix'), light && el('a', {href: link([ids.rx, ids.tx]), target: '_blank'}, 'Potência no Zabbix'))];
+				};
+				const piecePart = () => {
+					const {items: own, shared} = itemsOf(slot), health = BbDevice.partHealth(slot, own), table = (list) => el('dl', {class: 'bb-device-items'}, list.map((one) => el('div', {}, el('dt', {}, one.name), el('dd', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)))));
+					return [head(titleOf(slot), health && {color: STATES[health].color, label: health === 'ok' ? 'Normal' : 'Com problema'}), alerts(own.map(({itemid}) => itemid)),
+						slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
+						own.length ? table(own) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : 'desta fonte'}.`),
+						shared.length > 0 && block('Sem número no nome do item', table(shared))];
+				};
+				aside.replaceChildren(...(BbDevice.isPort(slot.type) ? portPart() : piecePart()).filter(Boolean));
+				aside.scrollTop = scroll;
+				if (focus) (focus.isConnected ? focus : aside.querySelector('button')).focus({preventScroll: true});
 			};
 			const closeSetup = (back = true) => {
 				node.focus({preventScroll: true});
@@ -3172,7 +3247,7 @@
 			};
 			// Cada mudança já aparece no desenho; só vale para todos depois de salvar.
 			const openSetup = () => {
-				if (view.near) view.zoom();
+				if (view.near) zoom();
 				const draft = {...frame}, size = el('input', {type: 'text', inputMode: 'numeric', maxLength: 2, value: String(frame.size)});
 				const error = el('span', {class: 'bb-error-text', role: 'alert'});
 				const show = () => {
@@ -3206,7 +3281,7 @@
 			};
 			/* Organizar: arrastar no desenho ou escrever o U na lista. Só vale para todos depois de salvar. */
 			const openSorter = () => {
-				if (view.near) view.zoom();
+				if (view.near) zoom();
 				view.set({opened: true});
 				const before = new Map([...view.blocks].map(([hostid, {u}]) => [hostid, u])), start = view.seats(), tall = view.frameNow.size;
 				// Quem estava em posição automática passa a ter um U, para não sair do lugar quando outro se mexe.
@@ -3313,7 +3388,7 @@
 				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
 				names.replaceChildren(...items.map(({key, hostid, name}) => {
 					const {state, problems} = stateNow(hostid);
-					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; if (sorting) { sorting.focus(hostid); return; } node.focus({preventScroll: true}); view.zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name), el('span', {class: 'bb-rack-u'}),
+					return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (!view?.ready) return; if (sorting) { sorting.focus(hostid); return; } node.focus({preventScroll: true}); zoom(key); }}, el('i', {style: 'background:' + STATES[state].color}), el('strong', {}, name), el('span', {class: 'bb-rack-u'}),
 						el('span', {}, problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
 				}));
 				if (!view?.ready) return;
@@ -3324,6 +3399,7 @@
 					view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(MODELS[item.model]).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
 				}
 				view.draw();
+				drawPart();
 			};
 			const place3d = (spots) => {
 				for (const label of names.children) if (!spots.some(({key}) => key === label.dataset.key)) label.hidden = true;
@@ -3349,13 +3425,27 @@
 					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
 					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
 				});
-				const pick = (key) => {
+				const pick = (key, e) => {
 					if (sorting && key !== 'door') { if (key) sorting.focus(items.find((item) => item.key === key).hostid); return; }
 					if (key === 'door') view.set({opened: !view.opened});
-					else if (key && key === view.near) open(key);
-					else if (key || view.near) view.zoom(key);
+					else if (key && (key === view.near || part)) {
+						const id = view.slotAt(e, key);
+						if (id) setPart({key, id}); else if (key !== view.near) zoom(key);
+					}
+					else if (key || view.near) zoom(key);
 				};
-				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what), hover: () => {}, blink: () => this.anim.enabled, place: place3d});
+				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what),
+					cover: () => !aside.hidden && getComputedStyle(aside).position === 'absolute' ? aside.offsetWidth : 0,
+					hover: (key, e) => {
+						const id = key && key !== 'door' && key === view.near ? view.slotAt(e, key) : null, item = id && items.find((one) => one.key === key), data = item && facts.get(item.hostid);
+						view.mark(key, id, true);
+						hint.hidden = !data;
+						if (!data) return;
+						const {ports, titleOf, note} = reader(item), slot = BbDevice.slots(MODELS[item.model]).find((one) => one.id === id), port = ports().get(id), area = box.getBoundingClientRect();
+						hint.textContent = [titleOf(slot, port), port && note(port), port && (port.state === 'down' ? 'Sem link' : STATES[port.state].label)].filter(Boolean).join(' · ');
+						hint.style.left = Math.max(4, Math.min(e.clientX - area.left + 12, area.width - hint.offsetWidth - 4)) + 'px';
+						hint.style.top = Math.max(4, Math.min(e.clientY - area.top + 16, area.height - hint.offsetHeight - 4)) + 'px';
+					}, blink: () => this.anim.enabled, place: place3d});
 				paint();
 				return view.load((part) => { state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
 					if (closed) return;
@@ -3398,8 +3488,8 @@
 				place && hosts, sums, tabs, stage, info);
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); });
 
-			const {ports, units, uses, count, itemsOf, states, traffic} = this.deviceReader(hostid, () => ({data, model, unit}));
-			const label = (port) => portName(port, port), note = (port) => portLabel(port.label || '').match(/\(([\s\S]+)\)$/)?.[1].trim() || '';
+			const {ports, units, uses, count, itemsOf, states, traffic, titleOf, note, old} = this.deviceReader(hostid, () => ({data, model, unit}));
+			const label = (port) => portName(port, port);
 			// Interfaces VLAN (Vlanif102, Vlan 10): não têm lugar no desenho, só na lista.
 			const vlans = () => data.ports.map((port) => ({id: 'vlan:' + port.port, port, n: label(port).match(/^(?:l3[-_ ]?)?vlan(?:-?if|-?interface)?[ ._-]*(\d+)/i)?.[1]}))
 				.filter(({n}) => n !== undefined).sort((a, b) => a.n - b.n);
@@ -3411,8 +3501,6 @@
 				if (port.old || port.itemids.status || (port.in ?? port.out) === undefined) return ['unknown', 'Sem dado'];
 				return [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? '')) ? ['ok', 'Com tráfego'] : ['unknown', 'Sem tráfego'];
 			};
-			const titleOf = (slot, port) => port ? label(port) : isPort(slot.type) ? BbDevice.PORTS[slot.type].name + (BbDevice.PORTS[slot.type].plain ? slot.n : `${unit ?? 0}/${BbDevice.PORTS[slot.type].card ?? 0}/${slot.n}`) : `${PARTS[slot.type]} ${slot.n}`;
-			const old = (age) => age > 3600 && age !== null ? ` (há ${age < 172800 ? Math.round(age / 3600) + ' h' : Math.round(age / 86400) + ' dias'})` : '';
 			const table = (items) => el('dl', {class: 'bb-device-items'}, items.map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), brief(item.problems, [item.itemid]))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
 				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, tab === 'view' ? '‹ Fechar' : '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text),
