@@ -1,97 +1,85 @@
+<div align="center">
+
 # Mapa de rotas para Zabbix
 
-Módulo de frontend para o Zabbix que mostra rotas de backbone no mapa, com o estado das portas ao vivo.
+**A rede óptica no mapa, com o estado das portas ao vivo, dentro do próprio Zabbix.**
 
-## O que faz
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.77-0275b8)](CHANGELOG.md)
+[![Zabbix](https://img.shields.io/badge/Zabbix-7.0%20ou%20mais%20novo-d40000)](docs/instalacao.md#requisitos)
+[![Banco](https://img.shields.io/badge/banco-PostgreSQL%20%7C%20MySQL-336791)](docs/instalacao.md#requisitos)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-2ea44f)](LICENSE)
 
-- **Importa KMZ/KML** do Google Earth: rotas, pontos, áreas, cores e pastas, com prévia antes de gravar.
-- **Desenha rotas e pontos** no mapa, ajusta o traçado e calcula a distância.
-- **Junta trechos** de um KMZ em uma rota só.
-- **Vincula portas dos hosts** aos dois lados da rota, a partir dos itens que o Zabbix já coleta.
-- **Mostra ao vivo** tráfego, velocidade, uso, potência óptica RX/TX (dBm) e alertas, a cada 30 segundos.
-- **Gráfico no painel da rota:** clique na rota para ver download e upload em gradiente, com média e pico de 1 hora, 6 horas, 24 horas ou 7 dias. Embaixo, os hosts dos dois lados aparecem lado a lado, com tráfego, potência e uso. O painel pode ser amplo ou compacto, em cada navegador.
-- **Anima as rotas** no ar e caídas, com efeito, velocidade, sentido, cor e tamanho configuráveis.
-- **Zoom na queda:** quando uma rota cai, o mapa aproxima dela, apaga as outras e mostra a porta sem link. Dá para desligar em cada navegador.
-- **Tour pelos enlaces:** passa sozinho por cada rota com porta vinculada, com o painel e o gráfico abertos. O tempo por enlace é configurável, de 5 segundos a 2 minutos, em cada navegador. Pode começar em tela cheia, só com o mapa, como no F11. Pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
-- **Localiza rompimentos:** digite a distância medida no OTDR e o módulo mostra o ponto na rota, com coordenadas e link para o Google Maps. Conta a sobra de cabo quando o comprimento da fibra é informado.
-- **Calcula a potência esperada:** pelos km, emendas, conectores e TX, mostra quantos dBm devem chegar em cada lado e compara com o medido. Também serve para planejar um enlace novo.
-- **Avisa quando o sinal piora:** guarda a potência RX normal de cada porta e deixa a rota amarela quando ela cai, por exemplo, 3 dB. O painel mostra a potência em gráfico de até 30 dias.
-- **Serviços (L2VC, VPLS, L3VPN e transportes):** arcos por cima das rotas, com o número do serviço, porta vinculada, tráfego, estado e histórico. Dá para ligar e desligar todos, um tipo ou um só. VPLS e L3VPN aceitam vários locais, falando todos entre si ou só com o principal, e cada curva mostra o tráfego do destino dela. O VC ID é sugerido pelas VLANs dos hosts. Os que ligam os mesmos lugares podem ser agrupados numa linha só, que se abre no clique.
-- **Equipamento em 3D:** clique no nome do host para ver o switch, girar e ver as portas no ar em verde, com os LEDs piscando conforme o tráfego. Nos S6730 e no S6720-50L-HI-48S, o conector da fonte muda para DC quando o Zabbix informa o tipo de alimentação. Se ele não informar, clique na fonte e escolha AC ou DC. Clique numa porta, fonte ou ventilador para ver os dados que o Zabbix tem. Por enquanto: Huawei S6730-H24X6C, S6730-H48X6C, S6730-H24X4Y4C, S6730-S24X6Q, S6720-50L-HI-48S e S6720-54C-EI-48S-DC, Datacom DM4370 e Instant On 1930 48G.
-- **Tráfego no mapa:** escreve em cada rota e serviço a porta e quanto está passando.
-- **Enlaces protegidos (LAG):** junta as rotas por onde uma entrega passa e diz se ela continua no ar quando uma cai. Avisa quando a capacidade que sobra não basta, quando os caminhos passam juntos pelo mesmo trecho e quando uma porta parece fora do LAG.
-- **Disponibilidade no painel da rota:** clique na rota para ver a porcentagem no ar, as quedas e o tempo fora em 7, 30 e 90 dias, com a lista das últimas quedas.
-- **Relatório de quedas:** disponibilidade, número de quedas e tempo fora de cada rota em 7, 30 ou 90 dias, com planilha. Usa o histórico e os alertas de link que o Zabbix já guarda.
-- **Exporta KMZ e faz backup:** o backup leva tudo, inclusive os vínculos, e pode ser restaurado em outro Zabbix.
-- **Rotas no mesmo caminho lado a lado:** cada uma na sua faixa, com cor e animação próprias. O clique abre a que está mais perto do mouse; só aparece uma lista quando estão uma em cima da outra.
-- **Sons 8-bit:** dez sons gerados no navegador para queda, volta e uso alto, com repetição, volume e botão de silenciar.
-- **Nove mapas de fundo:** ruas, ruas suave, cinza claro, claro, azul noite, escuro, satélite, satélite com nomes e relevo.
-- **Lista em abas:** enlaces, serviços e enlaces protegidos, cada item com estado, tráfego e uso. O que está caído ou em alerta sobe para o topo, a busca olha as três abas de uma vez e as rotas podem ser recolhidas.
-- **Configurações num painel só:** mapa de fundo, animação, sons e tour, cada um na sua aba. O que vale só para o seu navegador muda na hora; o que vale para todos pede para salvar.
-- **Contorno nas rotas:** escuro nos mapas claros e branco nos escuros e no satélite, para o traçado não sumir no fundo.
-- **Tela cheia** para NOC, com painel de rotas que recolhe.
+[Instalação](docs/instalacao.md) ·
+[Guia de uso](docs/guia-de-uso.md) ·
+[Referência técnica](docs/referencia.md) ·
+[Solução de problemas](docs/solucao-de-problemas.md) ·
+[Histórico de versões](CHANGELOG.md)
+
+</div>
+
+![Mapa com as rotas do backbone, uma delas caída, e a lista de enlaces](docs/imagens/visao-geral.webp)
+
+Módulo de frontend para provedores e equipes de NOC. Ele desenha o traçado real dos cabos, liga cada rota às portas que o Zabbix já monitora e mostra tráfego, potência óptica, alertas e disponibilidade no mesmo lugar. Não precisa de agente, serviço externo nem de mudar os seus templates, desde que eles já coletem os itens das interfaces.
+
+> As telas desta documentação usam uma rede fictícia.
+
+## Principais recursos
+
+| | |
+|---|---|
+| **Mapa da rede** | Importa KMZ/KML, desenha rotas e pontos, separa rotas que passam no mesmo caminho e oferece nove mapas de fundo. |
+| **Estado ao vivo** | Tráfego, uso, potência RX/TX e alertas dos dois lados, atualizados a cada 30 segundos. |
+| **Resposta à queda** | Zoom automático na rota que caiu, aviso sonoro e localização do rompimento pela distância do OTDR. |
+| **Fibra** | Aviso quando o sinal piora e cálculo da potência esperada, também para enlaces em projeto. |
+| **Disponibilidade** | Porcentagem no ar, quedas e tempo fora em 7, 30 e 90 dias, por rota e em relatório com planilha. |
+| **Serviços** | L2VC, VPLS, L3VPN e transportes sobre as rotas, com estado e tráfego de cada local. |
+| **Redundância** | Enlaces protegidos (LAG): diz se a entrega continua no ar e avisa quando os caminhos dividem o mesmo trecho. |
+| **Equipamento em 3D** | Portas, fontes e ventiladores com o estado atual, nos [modelos suportados](docs/referencia.md#equipamentos-em-3d). |
+| **Operação em NOC** | Tela cheia e tour automático pelos enlaces, com o gráfico de cada um. |
+| **Portabilidade** | Exporta KMZ e faz backup completo, que pode ser restaurado em outro Zabbix. |
 
 ## Telas
 
-**Painel da rota,** com gráfico de download e upload, uso e potência óptica de cada ponta:
+### Painel da rota
 
-![Mapa com o painel da rota aberto](docs/painel-da-rota.png)
+Tráfego, disponibilidade e os dois lados do enlace, abertos com um clique na rota.
 
-**Cartão ao passar o mouse** na rota:
+![Painel da rota com gráfico de tráfego e disponibilidade em 7, 30 e 90 dias](docs/imagens/painel-da-rota.webp)
 
-![Cartão com estado, portas, potência e tráfego da rota](docs/cartao-ao-passar-o-mouse.png)
+### Queda e localização do rompimento
 
-**Edição da rota:** ajuste do traçado e vínculo com as portas dos dois lados:
+A distância medida no OTDR vira um ponto no mapa, com coordenadas e link para o Google Maps.
 
-![Rota em edição, com os pontos do traçado e as portas vinculadas](docs/editar-rota.png)
+![Ponto aproximado do rompimento marcado na rota caída](docs/imagens/rompimento.webp)
 
-**Equipamento em 3D** com o estado de cada porta (dados de exemplo):
+### Equipamento em 3D
 
-![Switch em 3D com as portas no ar em verde](docs/equipamento-3d.png)
+![Switch em 3D com as portas no ar em verde, CPU, memória e temperatura](docs/imagens/equipamento-3d.webp)
 
-**Serviços** L2VC e VPLS desenhados por cima das rotas:
+<details>
+<summary><b>Ver mais telas</b></summary>
 
-![Mapa com os arcos dos serviços e o número de cada um](docs/servicos.png)
+#### Serviços
 
-**Rompimento:** a distância medida no OTDR vira um ponto no mapa:
+![VPLS com vários locais desenhada sobre as rotas](docs/imagens/servicos.webp)
 
-![Rota com o ponto aproximado do rompimento marcado](docs/rompimento.png)
+#### Enlace protegido
 
-**Animação das rotas** no ar e caídas:
+![Enlace protegido com dois caminhos e aviso de trecho em comum](docs/imagens/enlace-protegido.webp)
 
-![Painel de configuração da animação das rotas](docs/animacao.png)
+#### Relatório de quedas
 
-**Sons 8-bit** para queda, volta e uso alto:
+![Relatório com a disponibilidade de cada rota em 30 dias](docs/imagens/relatorio.webp)
 
-![Painel de configuração dos sons](docs/sons.png)
+#### Potência esperada
 
-## Cores da rota
+![Cálculo da potência esperada comparado com a medida](docs/imagens/potencia.webp)
 
-| Cor | Significado |
-|---|---|
-| Verde | todas as portas no ar |
-| Amarelo | uso de 80% ou mais, ou alerta aberto na potência óptica |
-| Vermelho | alguma porta sem link |
-| Cinza | sem dado recente, ou um dos lados é de um host que o usuário não pode ver |
-| Cor do desenho | sem porta vinculada |
+</details>
 
-## Requisitos
+## Instalação rápida
 
-- **Zabbix 7.0 ou mais novo.** A versão 1.32 foi testada no 8.0.1 com PostgreSQL, e a 1.14 também no 7.4.17 com PostgreSQL e MySQL 8.4. No 7.0.33, a última testada foi a 1.3.
-- O usuário do banco usado pelo frontend precisa poder criar tabelas.
-- O navegador precisa de internet para carregar os mapas de fundo.
-
-## Instalação
-
-### Com o instalador
-
-O mesmo script serve para Docker e para Zabbix instalado direto na máquina. Ele descobre qual é o caso e pede confirmação antes de mudar algo.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/rrms-98/zabbix-mapa-de-rotas/main/install.sh | sudo bash
-```
-
-Ou, para ler o script antes:
+No servidor do frontend do Zabbix, seja em Docker ou instalado direto na máquina:
 
 ```bash
 git clone https://github.com/rrms-98/zabbix-mapa-de-rotas
@@ -99,76 +87,65 @@ cd zabbix-mapa-de-rotas
 sudo ./install.sh
 ```
 
-Depois, no Zabbix: **Administração > Geral > Módulos > Procurar diretório**, ative **Mapa de rotas** e abra **Monitoramento > Mapa de rotas**.
+O instalador descobre qual é o caso e pede confirmação antes de mudar algo. Depois, com um usuário Super admin:
 
-| Opção | Para que serve |
+1. Abra **Administração > Geral > Módulos** e clique em **Procurar diretório**.
+2. Ative **Mapa de rotas**.
+3. Abra **Monitoramento > Mapa de rotas**.
+
+Requisitos, instalação manual, Docker Compose, atualização e remoção estão no [guia de instalação](docs/instalacao.md).
+
+## Primeiros passos
+
+1. **Traga as rotas:** use **Importar KMZ** ou **Desenhar rota**.
+2. **Vincule as portas:** clique na rota, depois em **Editar**, e escolha o host e a porta de cada lado.
+3. **Acompanhe:** a rota passa a mostrar o estado das portas.
+
+| Cor da rota | Significado |
 |---|---|
-| `--docker` / `--native` | escolher, se a máquina tiver os dois |
-| `--container NOME` | escolher o container web, se houver mais de um |
-| `--path PASTA` | frontend fora da pasta padrão |
-| `--uninstall` | remover o módulo (as rotas continuam no banco) |
-| `--yes` | não pedir confirmação |
+| 🟢 Verde | Todas as portas no ar |
+| 🟡 Amarelo | Uso de 80% ou mais, ou problema na potência óptica |
+| 🔴 Vermelho | Alguma porta sem link |
+| ⚪ Cinza | Sem dado recente, ou host que o usuário não pode ver |
+| Cor do desenho | Sem porta vinculada |
 
-Para atualizar, rode o instalador de novo e recarregue a página com Ctrl+F5.
+O passo a passo de cada recurso está no [guia de uso](docs/guia-de-uso.md).
 
-**No Docker Compose**, ele copia o módulo para `modules/backbone-map`, ao lado do seu compose, e monta a pasta por um arquivo `docker-compose.override.yml`. O seu arquivo não é alterado. O container web é recriado na primeira instalação, e o site fica fora por alguns segundos. Se já existir um override, ele não mexe: mostra a linha para você acrescentar.
+## Documentação
 
-**Em container sem Compose**, o módulo é copiado para dentro dele e some se o container for recriado.
+| Documento | Conteúdo |
+|---|---|
+| [Instalação](docs/instalacao.md) | Requisitos, compatibilidade, instalação, atualização e remoção |
+| [Guia de uso](docs/guia-de-uso.md) | Como usar cada recurso |
+| [Referência técnica](docs/referencia.md) | Itens reconhecidos, regras de estado, cálculos, permissões, dados e acessos externos |
+| [Solução de problemas](docs/solucao-de-problemas.md) | Sintomas comuns e o que conferir |
+| [Desenvolvimento](docs/desenvolvimento.md) | Estrutura do código e como contribuir |
+| [Histórico de versões](CHANGELOG.md) | O que mudou em cada versão |
 
-### Manual
+## Suporte
 
-1. Copie a pasta `backbone-map` para dentro da pasta `modules` do frontend (em geral `/usr/share/zabbix/modules`).
-2. No Zabbix, abra **Administração > Geral > Módulos** e clique em **Procurar diretório**.
-3. Ative **Mapa de rotas**.
-4. Abra **Monitoramento > Mapa de rotas**. As tabelas são criadas nesse primeiro acesso.
-
-Com Docker, monte a pasta no container web:
-
-```yaml
-services:
-  web:
-    volumes:
-      - ./modules/backbone-map:/usr/share/zabbix/modules/backbone-map:ro
-```
-
-Para atualizar à mão, substitua a pasta e recarregue a página com Ctrl+F5.
-
-## Permissões
-
-- **Editar:** usuários do tipo Admin e Super admin.
-- **Ver:** os demais usuários. Dados de hosts sem permissão de leitura não são enviados ao navegador.
-- Os nomes e o traçado das rotas são visíveis para todos os usuários do Zabbix.
-
-## Som na TV do NOC
-
-O navegador só libera som depois de um clique na página. Para uma TV que abre sozinha, permita o som do site nas configurações do Chrome ou abra-o com `--autoplay-policy=no-user-gesture-required`. Com a aba em segundo plano, o navegador pode atrasar o aviso.
-
-## Como as portas são encontradas
-
-O módulo agrupa os itens de cada interface pela etiqueta `interface` ou, na falta dela, pelo índice da chave (ex.: `net.if.in[ifHCInOctets.48]`). A potência óptica vem de itens em `dBm`. Quando ela não é achada sozinha, escolha o item ao editar a rota.
-
-## Dados
-
-Ficam no banco do Zabbix, em tabelas próprias: `bbmap_layer`, `bbmap_object` e `bbmap_config`. Inclua-as no backup.
-
-## Mapas de fundo
-
-"Ruas suave", "Cinza claro" e "Azul noite" vêm do [OpenFreeMap](https://openfreemap.org), gratuito e sem chave. São desenhados no navegador com o [MapLibre](https://maplibre.org), que vem junto com o módulo, então ficam nítidos em qualquer zoom, mas pedem um navegador com WebGL 2 e acesso a `tiles.openfreemap.org`. Se o serviço falhar, o mapa volta sozinho para um dos fundos comuns e tenta de novo a cada 10 minutos.
-
-Ruas, claro e escuro usam o provedor configurado no Zabbix (OpenStreetMap por padrão). O satélite vem da Esri e o relevo do OpenTopoMap. Confira os termos de uso de cada um antes de usar em ambiente comercial.
+Encontrou um erro ou tem uma sugestão? [Abra uma issue](https://github.com/rrms-98/zabbix-mapa-de-rotas/issues) com a versão do módulo, a do Zabbix e o que aconteceu. As issues são públicas: esconda nomes de clientes, endereços IP e coordenadas nos prints.
 
 ## Licença
 
-[AGPL-3.0](LICENSE), a mesma do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela. As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt). Os modelos 3D em `backbone-map/assets/models` são da Huawei e não entram nesta licença.
+Distribuído sob a [AGPL-3.0](LICENSE), a mesma licença do Zabbix. Quem distribuir uma versão modificada, ou a oferecer pela rede, precisa disponibilizar o código dela.
+
+- As bibliotecas em `backbone-map/assets/js/vendor` têm [licenças próprias](backbone-map/assets/js/vendor/LICENCAS.txt).
+- Os modelos 3D em `backbone-map/assets/models` são da Huawei e [não entram nesta licença](backbone-map/assets/models/LEIA-ME.txt).
+
+Este é um projeto independente, sem vínculo com a Zabbix SIA nem com os fabricantes citados. As marcas pertencem aos seus donos.
 
 ## Apoie o projeto
 
-O módulo é gratuito. Se ele te ajudou e você quiser pagar um café, o Pix é de valor livre:
+O módulo é gratuito. Se ele te ajudou, você pode contribuir com qualquer valor pelo Pix.
 
-<img src="docs/pix-gorjeta.png" alt="QR code do Pix para apoiar o projeto" width="320">
+<details>
+<summary><b>Mostrar QR code e código Pix</b></summary>
 
-Pix Copia e Cola:
+<img src="docs/imagens/pix-gorjeta.png" alt="QR code do Pix para apoiar o projeto" width="280">
 
 ```
 00020126580014br.gov.bcb.pix013627e99853-c2d7-46cd-b004-d3ea2b9dbad75204000053039865802BR5913MAPA DE ROTAS6006BRASIL62070503***6304E888
 ```
+
+</details>

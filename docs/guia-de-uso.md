@@ -1,0 +1,188 @@
+# Guia de uso
+
+[← Voltar ao início](../README.md)
+
+**Montar o mapa**
+[Importar KMZ](#importar-kmz-ou-kml) · [Desenhar](#desenhar-rotas-e-pontos) · [Vincular portas](#vincular-as-portas) · [Serviços](#serviços) · [Enlaces protegidos](#enlaces-protegidos-lag)
+
+**Acompanhar**
+[Tela principal](#tela-principal) · [Painel da rota](#painel-da-rota) · [Equipamento em 3D](#equipamento-em-3d) · [Quedas](#quando-uma-rota-cai) · [NOC](#uso-em-tv-de-noc)
+
+**Ferramentas**
+[Rompimento](#localizar-um-rompimento) · [Potência](#potência-esperada) · [Relatórios](#relatórios) · [Backup](#exportar-e-fazer-backup) · [Configurações](#configurações)
+
+> Criar e editar exige um usuário Admin ou Super admin. Os demais veem o mapa e usam as consultas.
+
+## Tela principal
+
+![Tela principal com a lista de enlaces e o mapa](imagens/visao-geral.webp)
+
+- **Situação:** no topo da lista, quantas rotas estão caídas, em alerta e no ar.
+- **Abas:** **Enlaces**, **Serviços** e **Protegidos**. O que tem problema sobe para o topo.
+- **Busca:** procura nas três abas de uma vez.
+- **Barra de baixo:** legenda, tour, serviços, tráfego no mapa, som e configurações.
+
+Passe o mouse sobre uma rota para ver o resumo e clique para abrir os detalhes. Quando várias passam lado a lado, vale a mais próxima do mouse. Se estiverem uma em cima da outra, aparece uma lista para você escolher.
+
+![Cartão com o resumo da rota ao passar o mouse](imagens/cartao-ao-passar-o-mouse.webp)
+
+## Importar KMZ ou KML
+
+1. Clique em **Importar KMZ** e escolha um arquivo `.kmz` ou `.kml`, como os do Google Earth.
+2. Confira a prévia de rotas, pontos, áreas, cores e pastas.
+3. Confirme para gravar.
+
+Se uma rota veio dividida em vários trechos, use **Selecionar**, marque os trechos e junte tudo em uma rota só.
+
+## Desenhar rotas e pontos
+
+- **Desenhar rota:** clique no mapa para marcar o caminho e dê um duplo clique para terminar. **Esc** cancela.
+- **Novo ponto:** marca um POP, uma caixa ou outro local. O ponto pode ser ligado a um host e passa a mostrar os alertas dele.
+- **Ajustar o traçado:** na edição da rota, arraste os pontos. Os círculos menores criam um ponto novo, e o botão direito apaga.
+
+## Vincular as portas
+
+1. Clique na rota e em **Editar**.
+2. Em **Portas vinculadas**, escolha o host e a porta do **lado A** e do **lado B**.
+3. Confira os itens de **Potência RX** e **Potência TX**. Se não forem achados sozinhos, escolha na lista.
+4. Ligue **Avisar se o sinal piorar** para guardar a potência normal e escolher a queda tolerada.
+5. Informe o **comprimento da fibra**, se tiver a medida do OTDR. Ele melhora o cálculo do rompimento e da potência.
+6. Clique em **Salvar**.
+
+![Edição da rota com as portas dos dois lados](imagens/editar-rota.webp)
+
+Uma rota aceita até 20 pares de portas. Para saber quais itens são reconhecidos, veja a [referência técnica](referencia.md#itens-reconhecidos).
+
+## Painel da rota
+
+![Painel da rota](imagens/painel-da-rota.webp)
+
+| Parte | O que mostra |
+|---|---|
+| Gráfico | Download e upload, ou potência óptica, em 1 hora, 6 horas, 24 horas, 7 dias ou 30 dias |
+| Disponibilidade | Porcentagem no ar, quedas e tempo fora em 7, 30 e 90 dias. **Ver quedas** abre a lista das últimas |
+| Alertas | Problemas abertos nas portas, com a gravidade do Zabbix |
+| Lado A e lado B | Tráfego, uso, velocidade e potência, frente a frente |
+
+O botão no canto do painel alterna entre o tamanho amplo e o compacto.
+
+## Equipamento em 3D
+
+Clique em um ponto do mapa ligado a um host, ou no nome do host no painel da rota. Se o Zabbix não informar um modelo suportado, escolha na lista; para quem pode editar, a escolha fica guardada para todos.
+
+![Equipamento em 3D](imagens/equipamento-3d.webp)
+
+- Arraste para girar e use **Frente** e **Traseira** para trocar a face.
+- Clique em uma porta, fonte ou ventilador para ver os dados.
+- As abas trazem as portas, VLANs, fontes, ventiladores, sensores e alertas.
+- Se uma fonte aparecer com o conector errado, clique nela e escolha **AC** ou **DC**.
+
+Veja os [modelos suportados](referencia.md#equipamentos-em-3d).
+
+## Serviços
+
+Na aba **Serviços**, clique em **Novo serviço** e escolha o tipo:
+
+| Tipo | Uso | Locais |
+|---|---|---|
+| L2VC | Circuito ponto a ponto | 2 |
+| VPLS | Rede de camada 2 | Vários |
+| L3VPN | VRF | Vários |
+| Transporte | Outros circuitos | 2 |
+
+Informe o código, os locais e, em cada um, a porta de onde sai o tráfego: a Vlanif, a subinterface ou a porta do cliente. O módulo sugere o código pelas VLANs dos hosts. Em VPLS e L3VPN, escolha se os locais falam **todos entre si** ou **só com o principal**.
+
+![VPLS com vários locais](imagens/servicos.webp)
+
+Serviços que ligam os mesmos lugares podem ser agrupados em uma linha só. Clique nela para escolher um.
+
+## Enlaces protegidos (LAG)
+
+Use para saber se uma entrega continua no ar quando um dos caminhos cai.
+
+1. Vincule antes as portas físicas às rotas.
+2. Na aba **Protegidos**, clique em **Novo enlace protegido**.
+3. Cadastre de 2 a 16 caminhos. Se um caminho passa por mais de uma rota, acrescente todas.
+4. Se quiser o tráfego total, informe a porta do LAG (Eth-Trunk ou Port-channel).
+
+![Enlace protegido](imagens/enlace-protegido.webp)
+
+| Estado | Significado |
+|---|---|
+| Protegido | Os caminhos estão no ar |
+| Reserva insuficiente | Se um caminho cair, o que sobra não comporta o tráfego |
+| Sem proteção ou Proteção reduzida | Um caminho caiu, mas a entrega continua |
+| Fora do ar | Todos os caminhos caíram, ou a porta do LAG caiu |
+
+O módulo também avisa quando os caminhos passam juntos pelo mesmo trecho: um único rompimento ali derrubaria os dois.
+
+## Quando uma rota cai
+
+- A rota fica vermelha e sobe para o topo da lista.
+- Com o **Zoom na queda** ligado, o mapa aproxima dela e apaga as outras.
+- O som toca e se repete conforme a configuração. **Silenciar** interrompe.
+- O painel mostra os alertas e há quanto tempo a porta está sem link.
+
+![Painel de uma rota caída](imagens/queda.webp)
+
+## Localizar um rompimento
+
+1. Abra **Rompimento** no menu ou no painel da rota.
+2. Escolha de que ponta a medição foi feita. Confira no mapa se **OTDR aqui** está no lugar certo.
+3. Digite a distância medida.
+4. Informe o comprimento total da fibra, para descontar a sobra de cabo.
+5. Use **Abrir no Google Maps** ou **Copiar coordenadas** para enviar à equipe. **Marcar para todos** deixa o ponto visível no mapa.
+
+![Localização do rompimento](imagens/rompimento.webp)
+
+O ponto é aproximado, porque a sobra de cabo não é igual em todo o trajeto.
+
+## Potência esperada
+
+Calcula quantos dBm devem chegar em cada lado, a partir do comprimento da fibra, das emendas, dos conectores e do TX, e compara com o medido. Também funciona para um enlace que ainda não está no mapa.
+
+![Cálculo da potência esperada](imagens/potencia.webp)
+
+Em **Ajustar perdas** você troca os valores usados. É uma estimativa: a leitura do próprio SFP pode errar de 2 a 3 dB. Veja a [conta completa](referencia.md#potência-esperada).
+
+## Relatórios
+
+- **Quedas:** disponibilidade, número de quedas e tempo fora em 7, 30 ou 90 dias. Clique em uma linha para ver cada queda e use **Baixar planilha** para levar tudo em CSV.
+- **Potência óptica:** ordena as portas da que mais perdeu sinal para a que menos perdeu e permite gravar a potência atual como a normal.
+
+![Relatório de quedas](imagens/relatorio.webp)
+
+## Exportar e fazer backup
+
+| Opção | O que leva |
+|---|---|
+| KMZ | Desenho, nomes, cores e observações, para o Google Earth |
+| Backup | Tudo: camadas, rotas, portas vinculadas, serviços, enlaces protegidos, animação e sons |
+
+Ao restaurar, você escolhe entre acrescentar ao mapa atual ou substituir tudo. Os hosts são encontrados pelo nome técnico, então o backup serve também em outro Zabbix.
+
+> O arquivo de backup descreve a sua rede. Guarde em lugar seguro.
+
+## Configurações
+
+![Configurações do mapa](imagens/configuracoes.webp)
+
+| Aba | O que ajusta |
+|---|---|
+| Mapa | Fundo, serviços, tráfego, separação de rotas e zoom na queda |
+| Animação | Efeito, velocidade, sentido, cor e tamanho |
+| Sons | Som de cada aviso, repetição e volume |
+| Tour | Tempo em cada enlace, tela cheia e volta completa |
+
+Cada seção diz se a opção vale **só neste navegador**, com efeito imediato, ou **para todos os usuários**, que só muda depois de salvar.
+
+![Configuração da animação das rotas](imagens/animacao.webp)
+
+## Uso em TV de NOC
+
+1. Abra **Configurações > Tour**, escolha o tempo em cada enlace e ligue **Iniciar em tela cheia**.
+2. Clique em **Iniciar tour**.
+
+O tour passa por cada rota com porta vinculada, pausa quando alguém mexe no mapa e dá lugar ao zoom quando uma rota cai.
+
+O navegador só libera som depois de um clique na página. Em uma TV que abre sozinha, permita o som do site nas configurações do Chrome ou abra o navegador com `--autoplay-policy=no-user-gesture-required`. Mantenha a aba em primeiro plano, porque o navegador pode atrasar avisos em abas escondidas.

@@ -1,0 +1,62 @@
+# Histórico de versões
+
+As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **Exportar**.
+
+## 29/12/2026
+
+- **1.77** — Disponibilidade em 7, 30 e 90 dias no painel da rota.
+- **1.76** — O clique abre direto a rota mais próxima do mouse. A lista só aparece quando as rotas estão uma em cima da outra.
+- **1.75** — Corrige rotas que não abriam em cruzamentos, trechos curtos e embaixo de serviços.
+
+## 28/12/2026
+
+- **1.74** — CPU, memória, temperatura e tempo ligado no topo do equipamento.
+- **1.73** — Cartão dos serviços agrupados em tabela, com tráfego.
+- **1.72** — Linha agrupada com o mesmo tracejado dos serviços.
+- **1.71** — Opção de agrupar serviços que ligam os mesmos lugares.
+- **1.70** — Aba de interfaces VLAN no equipamento.
+- **1.69** — Clique no host mais fácil e LED das peças sem dado no 3D.
+- **1.68** — Conectores, grades e LEDs com relevo no 3D do S6720.
+- **1.67** — Painel lateral com situação em blocos e ferramentas recolhíveis.
+- **1.66** — Cálculo da potência esperada.
+- **1.65** — Cor de estado encostada na porta no 3D.
+- **1.64** — Lista de rotas separada por situação.
+- **1.63** — Menu de ferramentas em grupos.
+
+## 27/12/2026
+
+- **1.62** — Configurações organizadas em seções.
+- **1.60 e 1.61** — Painel da rota com os dois lados frente a frente e ajuste dos LEDs no 3D.
+- **1.59** — Cartão do host com alertas, modelo e rotas.
+- **1.58** — Aba de alertas com detalhes, repetições e resolvidos recentes.
+- **1.55 a 1.57** — Janela do equipamento maior, com uma aba só para o 3D.
+- **1.52 e 1.53** — Conector AC ou DC nas fontes, automático ou escolhido à mão.
+- **1.50, 1.51 e 1.54** — LEDs das portas, conforme o tráfego, e das fontes e ventiladores.
+- **1.47 a 1.49** — Datacom DM4370 em 3D.
+- **1.45 e 1.46** — Janela do equipamento com totais, abas e tabelas.
+- **1.43 e 1.44** — Mais modelos Huawei S6730 e S6720 em 3D, com fontes e ventiladores.
+- **1.42** — Equipamento em 3D ao clicar no host.
+- **1.40 e 1.41** — Cartão da VPLS com o tráfego separado por destino.
+- **1.39** — Tour em tela cheia.
+- **1.38** — Lista lateral em abas e configurações em um painel só.
+- **1.33 e 1.34** — Contorno nas rotas e animação mais fluida.
+
+## 26/12/2026
+
+- **1.32** — Painel da rota mais largo, com os hosts lado a lado.
+- **1.31** — VPLS com vários locais.
+- **1.30** — Código do serviço sugerido pelas VLANs dos hosts.
+- **1.29** — Listas recolhíveis.
+- **1.28** — Serviços L2VC, L3VPN e transporte, e tráfego escrito no mapa.
+- **1.27** — Enlaces protegidos (LAG).
+- **1.24 a 1.26** — Fundos do OpenFreeMap, formulário da rota mais largo e correção na busca de hosts.
+- **1.23** — Cartão da rota com miniatura do tráfego.
+- **1.22** — Localização de rompimento, aviso de potência óptica, relatório de quedas, KMZ e backup.
+- **1.20 e 1.21** — Tour pelos enlaces e vínculo de portas mais simples.
+- **1.18 e 1.19** — Gráfico no painel da rota.
+- **1.15 a 1.17** — Cartão ao passar o mouse e nome real da porta.
+- **1.14** — Teste com MySQL e ajuste para o Zabbix 7.4.
+- **1.9 a 1.13** — Controles próprios, barra inferior e animação nos dois sentidos.
+- **1.8** — Rotas no mesmo caminho lado a lado.
+- **1.4 a 1.7** — Zoom na queda, sons e painel lateral redesenhado.
+- **1.3** — Primeira versão pública, com instalador.

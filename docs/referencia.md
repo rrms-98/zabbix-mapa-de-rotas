@@ -1,0 +1,128 @@
+# Referência técnica
+
+[← Voltar ao início](../README.md)
+
+- [Itens reconhecidos](#itens-reconhecidos)
+- [Regras de estado](#regras-de-estado)
+- [Disponibilidade](#disponibilidade)
+- [Potência esperada](#potência-esperada)
+- [Equipamentos em 3D](#equipamentos-em-3d)
+- [Permissões](#permissões)
+- [Dados gravados](#dados-gravados)
+- [Acessos externos](#acessos-externos)
+
+## Itens reconhecidos
+
+O módulo usa os itens numéricos que os hosts já têm e não cria nada no Zabbix.
+
+**Como a porta é identificada:** pela etiqueta `interface` do item ou, na falta dela, pelo índice da chave. Exemplo: `net.if.in[ifHCInOctets.48]` é a porta de índice `48`.
+
+| Dado | Unidade | Como é reconhecido |
+|---|---|---|
+| Estado do link | sem unidade | Chave com `status` ou `oper` |
+| Download | `bps` | Chave com `in`, `rx` ou `inOctets` |
+| Upload | `bps` | Chave com `out`, `tx` ou `outOctets` |
+| Velocidade | `bps` | Chave com `speed` ou `bandwidth` |
+| Potência RX | `dBm` | Chave ou nome com RX ou recepção |
+| Potência TX | `dBm` | Chave ou nome com TX ou transmissão |
+
+Itens de erro, descarte, limite e estado administrativo são ignorados. A potência é ligada à porta pelo índice ou pelo nome da porta no nome do item. Se não for achada, escolha o item na edição da rota.
+
+## Regras de estado
+
+O estado é consultado a cada 30 segundos. O dado em si é tão recente quanto a última coleta do Zabbix.
+
+| Estado da porta | Condição |
+|---|---|
+| Caída | Estado do link com valor 2, 6 ou 7 (`down`, `notPresent` ou `lowerLayerDown`) |
+| Alerta | Uso de 80% ou mais, alerta de gravidade Atenção ou maior em item de potência, ou RX abaixo da tolerância definida |
+| No ar | Link com valor 1 e nenhuma condição acima |
+| Sem dado | Última leitura com mais de 15 minutos, ou mais de 24 horas se a porta só tiver o estado do link |
+
+A rota assume o pior estado entre as suas portas, nesta ordem: caída, alerta, sem dado, no ar. Um lado de host que o usuário não pode ver conta como sem dado.
+
+Os pontos ligados a um host seguem os alertas dele: vermelho em gravidade Alta ou Desastre, amarelo em Atenção ou Média.
+
+## Disponibilidade
+
+```
+disponibilidade = 100 × (1 − tempo fora ÷ tempo com dado)
+```
+
+- A rota conta como caída quando **qualquer** porta vinculada fica sem link. Quedas de portas diferentes ao mesmo tempo contam como uma só.
+- O enlace protegido só conta como caído quando todos os caminhos caem juntos, ou quando a porta do LAG cai.
+- A fonte é o histórico do estado do link. No período em que ele já foi apagado, o módulo usa os alertas de link que o Zabbix guardou.
+- Se não houver dado para o período inteiro, a conta começa no primeiro dado, e a tela avisa.
+- A porcentagem é arredondada para baixo: 100% só aparece sem nenhuma queda.
+
+Para resultados confiáveis em 90 dias, guarde o histórico do estado do link pelo mesmo tempo. O painel da rota relê esses números a cada 5 minutos, ou quando a rota cai ou volta.
+
+## Potência esperada
+
+```
+RX esperado = TX − perda total
+
+perda total = km × perda da fibra
+            + emendas × perda por emenda
+            + conectores × perda por conector
+            + perda extra − ganho
+```
+
+| Parâmetro | Valor inicial |
+|---|---|
+| Fibra em 1310 nm | 0,35 dB/km |
+| Fibra em 1550 nm | 0,22 dB/km |
+| Emendas | Uma a cada 4 km, com 0,1 dB cada |
+| Conectores | 2, com 0,5 dB cada |
+
+Todos podem ser trocados em cada rota. O módulo só aponta diferença a partir de 3 dB, por causa do erro de leitura do próprio SFP.
+
+## Equipamentos em 3D
+
+| Fabricante | Modelos |
+|---|---|
+| Huawei | S6730-H24X6C, S6730-H48X6C, S6730-H24X4Y4C, S6730-S24X6Q, S6720-50L-HI-48S, S6720-54C-EI-48S-DC |
+| Datacom | DM4370 |
+| HPE | Instant On 1930 48G |
+
+O modelo é reconhecido pelo inventário e pelos itens do host, ou escolhido à mão. O que aparece depende do que o template coleta: sem item de fonte ou ventilador, a peça fica sem estado.
+
+## Permissões
+
+| Ação | User | Admin | Super admin |
+|---|:---:|:---:|:---:|
+| Ver o mapa, os painéis e os relatórios | ✓ | ✓ | ✓ |
+| Calcular rompimento e potência | ✓ | ✓ | ✓ |
+| Exportar KMZ | ✓ | ✓ | ✓ |
+| Criar, editar e apagar | | ✓ | ✓ |
+| Fazer e restaurar backup | | ✓ | ✓ |
+| Mudar opções que valem para todos | | ✓ | ✓ |
+
+- Os dados dos hosts seguem as permissões do Zabbix: o que o usuário não pode ler não é enviado ao navegador.
+- **Nomes, observações e traçado das rotas são visíveis para todos os usuários com acesso ao módulo.** Não há permissão por rota ou por camada.
+- Todo Admin pode editar o mapa inteiro.
+
+## Dados gravados
+
+Ficam no banco do Zabbix, em três tabelas próprias, criadas no primeiro acesso:
+
+| Tabela | Conteúdo |
+|---|---|
+| `bbmap_layer` | Camadas |
+| `bbmap_object` | Rotas, pontos, áreas e serviços, com o traçado e as portas vinculadas |
+| `bbmap_config` | Enlaces protegidos, dados extras das rotas, modelos dos equipamentos, animação e sons |
+
+Inclua essas tabelas na rotina de backup do banco. As tabelas do Zabbix não são alteradas. As preferências que valem só para um navegador ficam no próprio navegador.
+
+## Acessos externos
+
+Quem acessa a internet é o navegador, para carregar o fundo do mapa. Os provedores recebem a região que está na tela, mas não os nomes, as portas nem o traçado das rotas.
+
+| Fundo | Origem |
+|---|---|
+| Ruas, Claro, Escuro | Provedor configurado no Zabbix (OpenStreetMap por padrão) |
+| Ruas suave, Cinza claro, Azul noite | `tiles.openfreemap.org` |
+| Satélite, Satélite com nomes | `server.arcgisonline.com` (Esri) |
+| Relevo | `tile.opentopomap.org` |
+
+Se o OpenFreeMap falhar, o mapa volta para um fundo comum e tenta de novo a cada 10 minutos. O link do Google Maps, no rompimento, só envia as coordenadas quando alguém clica nele. Confira os termos de uso de cada provedor antes de usar em ambiente comercial.
