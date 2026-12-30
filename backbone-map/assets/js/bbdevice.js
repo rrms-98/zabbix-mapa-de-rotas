@@ -162,12 +162,12 @@
 			// O nome do sistema não diz o tamanho do chassi: as fontes nos slots 10 e 11 dizem.
 			fits: ({boards = []}) => boards.some(({slot, type}) => (slot === 10 || slot === 11) && /^H\d+PI/.test(type)) && boards.every(({slot}) => slot < 12)
 		},
-		// Os LEDs das dez portas ficam juntos, no meio da frente. O modelo com Wi-Fi tem antenas e não é este.
+		// Os LEDs das dez portas ficam juntos, no meio da frente; os de cada porta seguem os outros modelos. O modelo com Wi-Fi tem antenas e não é este.
 		'RB4011iGS': {
 			label: 'MikroTik RB4011iGS+RM', match: /RB4011iGS(?!\+?5)/i, make: 'rb4011', tint: .6, lens: 8, tilt: .3, turn: -.3, fill: .62, front: 21.2, blocks: [],
 			parts: [
 				{type: 'S', n: 1, box: [-9.2, -7.65, -.93, .4, 21.3], glow: [[-9.61, -.49, 'dot', 'both']]},
-				...RB_JACKS.map((x, i) => ({type: 'R', n: i + 1, shape: 'rj45', latch: 'up', box: [x - .62, x + .62, -1.1, .28, 21.28], glow: [[.7 + i % 5 * .507, i < 5 ? .09 : -.49, 'dot', 'both']]})),
+				...RB_JACKS.map((x, i) => ({type: 'R', n: i + 1, shape: 'rj45', latch: 'up', box: [x - .62, x + .62, -1.1, .28, 21.34], glow: [[x - .51, .17, 'lamp', 'traffic'], [x + .51, .17, 'lamp', 'link'], [.7 + i % 5 * .507, i < 5 ? .09 : -.49, 'dot', 'link']]})),
 				{type: 'power', n: 1, side: 'back', box: [-6.75, -5.86, -.4, .36, 9.2]}
 			]
 		},
@@ -1380,18 +1380,18 @@
 	};
 	/* MikroTik RB4011iGS+RM, modelada pelas fotos do fabricante: 22,8 x 12 x 3 cm. "racked": com as orelhas que vêm na caixa, da largura do rack. */
 	const rb4011 = (T, {racked}) => {
-		const W = 22.8, H = 3, DEPTH = 12, REAR_Z = FRONT - DEPTH, half = W / 2, all = new T.Group(), white = '#c4c7ca', dark = '#141517';
-		const {std, round, path, circle, put, block, sheet, nickel, zinc, pin, gold, plastic, pinned, hollow, dull, rough} = datacomKit(T, W, H, 170);
-		const paint = std('#47494c', .6, .3, {bumpMap: rough(.35), bumpScale: .4}), cream = std('#dcdad5', .45, .15), lens = std('#7d9148', .25, .1), deep = new T.MeshBasicMaterial({color: '#0a0b0c'}), turn = Math.PI / 2;
+		const W = 22.8, H = 3, DEPTH = 12, REAR_Z = FRONT - DEPTH, half = W / 2, all = new T.Group(), dark = '#141517';
+		const {std, round, path, circle, put, block, sheet, paint, nickel, pin, gold, plastic, pinned, hollow, dull, rough, white, ink} = datacomKit(T, W, H, 170);
+		const lens = std('#7d9148', .25, .1), deep = new T.MeshBasicMaterial({color: '#0a0b0c'}), turn = Math.PI / 2;
 		const square = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 		const face = (group, holes, draw, edge = square(-half + .02, half - .02, -H / 2 + .01, H / 2 - .06)) => {
 			const shape = path(T.Shape, edge), p = painter(T, W, H, 170);
 			shape.holes.push(...holes);
 			const plate = new T.ShapeGeometry(shape, 12), {position, uv} = plate.attributes;
 			for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
-			p.rect(-half, half, -H / 2, H / 2, '#47494c');
+			p.rect(-half, half, -H / 2, H / 2, ink);
 			draw(p);
-			put(group, plate, std('#fff', .6, .3, {map: p.map(), bumpMap: rough(6, 1), bumpScale: .4}), 0, 0, .012);
+			put(group, plate, std('#fff', .62, .25, {map: p.map(), bumpMap: rough(6, 1), bumpScale: .5}), 0, 0, .012);
 		};
 		const jack = (x, y, k = 1) => outline({shape: 'rj45'}, 1.24, 1.38, k > 0).map(([a, b]) => [x + a, y + b]);
 		const screw = (x, y, z, up) => {
@@ -1413,12 +1413,15 @@
 			word(p, 'SFP+', -8.42, .6, .18);
 			for (let i = 0; i < 10; i++) word(p, String(i + 1), .7 + i % 5 * .507, i < 5 ? .43 : -.86, .19);
 			for (const [text, x] of [['PoE in 18-57 V', -6.28], ['PoE out', 9.66]]) word(p, text, x, -1.42, .13);
-			for (const [x0, x1] of rows) p.rect(x0 - .07, x1 + .07, -1.34, .42, dark);
+			for (const [x0, x1] of rows) p.rect(x0 - .04, x1 + .04, -1.34, .39, dark);
 			p.rect(-9.28, -7.57, -1, .47, dark);
 		});
 		for (const [x0, x1, jacks] of rows) {
-			sheet(front, path(T.Shape, square(x0 + .03, x1 - .03, -1.3, .32)), jacks.map((x) => path(T.Path, jack(x, -.41))), .5, cream, .07, .02);
+			// Blindagem de metal com uma janela por conector; dentro dela, o corpo preto com o encaixe e os dois LEDs.
+			sheet(front, round(T.Shape, x0 + .03, x1 - .03, -1.31, .33, .05), jacks.map((x) => path(T.Path, square(x - .67, x + .67, -1.15, .27))), .5, nickel, .12, .025);
 			for (const x of jacks) {
+				sheet(front, path(T.Shape, square(x - .69, x + .69, -1.17, .29)), [path(T.Path, jack(x, -.41))], .3, plastic, .07, 0);
+				for (const [side, color] of [[-1, '#573616'], [1, '#234a2e']]) block(front, std(color, .3), x + side * .51 - .1, x + side * .51 + .1, .1, .24, 0, .09);
 				put(front, new T.BoxGeometry(1.3, 1.44, 1.6), hollow, x, -.41, -.95);
 				block(front, dull, x - .45, x + .45, -1.08, -.92, -1.2, -.12);
 				for (let i = 0; i < 8; i++) block(front, gold, x - .4 + i * .109, x - .355 + i * .109, -.91, -.88, -1.15, -.16).rotation.x = .3;
@@ -1446,8 +1449,8 @@
 		// Os dois recortes chegam até a borda de baixo.
 		const edge = [[-half + .02, low], [4.49, low], [4.49, -.95], [4.95, -.95], [4.95, low], [5.85, low], [5.85, .38], [8.85, .38], [8.85, -.98], [9.1, low], [half - .02, low], [half - .02, high], [-half + .02, high]];
 		face(back, [circle(T.Path, -7.54, -.02, .17)], (p) => {
-			for (const x of [-10.25, -2.83, 2.77, 10.2]) p.dot(x, -.08, .69, '#47494c', '#2b2d2f');
-			p.rect(4.52, 4.86, -.72, -.36, '#303234');
+			for (const x of [-10.25, -2.83, 2.77, 10.2]) p.dot(x, -.08, .69, ink, '#151617');
+			p.rect(4.52, 4.86, -.72, -.36, '#17181a');
 			p.c.globalAlpha = .5;
 			word(p, '⏚', -7.54, -.62, .5);
 			p.c.globalAlpha = 1;
@@ -1461,7 +1464,7 @@
 		put(back, new T.CylinderGeometry(.27, .27, .9, 28, 1, true), std('#8c9093', .35, .8, {side: T.BackSide}), 6.3, -.02, -.6).rotation.x = turn;
 		put(back, new T.CylinderGeometry(.07, .07, .8, 18), pin, 6.3, -.02, -.6).rotation.x = turn;
 		// Porta serial, com a trava para baixo.
-		sheet(back, path(T.Shape, square(6.93, 8.55, -1.12, .5)), [path(T.Path, jack(7.74, -.36, -1))], .6, cream, -.12, .02);
+		sheet(back, path(T.Shape, square(6.93, 8.55, -1.12, .5)), [path(T.Path, jack(7.74, -.36, -1))], .6, nickel, -.12, .02);
 		put(back, new T.BoxGeometry(1.3, 1.44, 1), hollow, 7.74, -.36, -.65);
 		for (let i = 0; i < 8; i++) block(back, gold, 7.34 + i * .109, 7.385 + i * .109, .16, .19, -1, -.3).rotation.x = -.3;
 		back.rotation.y = Math.PI;
@@ -1478,7 +1481,7 @@
 			wall.rotation.y = turn;
 			wall.position.set(side * (half - .06) - .06, 0, FRONT);
 		}
-		const ribs = new T.InstancedMesh(new T.BoxGeometry(.12, 2.6, 2.2), std('#393b3e', .6, .3, {polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2}), 32), at = new T.Matrix4();
+		const ribs = new T.InstancedMesh(new T.BoxGeometry(.12, 2.6, 2.2), std('#222326', .62, .25, {polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2}), 32), at = new T.Matrix4();
 		for (let i = 0; i < 32; i++) {
 			// Em cima da porta serial e da energia, e no furo do terra, as aletas são curtas.
 			const x = -10.34 + i * .667, short = x < -5.5 && x > -9.4 || Math.abs(x - 7.54) < .3;
@@ -1493,8 +1496,8 @@
 		const logo = painter(T, 7, 1.3, 170);
 		logo.c.save();
 		logo.c.transform(1, 0, -.18, 1, 20, 0);
-		logo.text('Mikro', .55, -.05, 1.02, '#8f9295', 'right', false, '"Segoe UI", "Noto Sans", Arial');
-		logo.text('Tik', .6, -.05, 1.02, '#a4a7aa', 'left', true, '"Segoe UI Black", "Arial Black", Arial');
+		logo.text('Mikro', .55, -.05, 1.02, white, 'right', false, '"Segoe UI", "Noto Sans", Arial');
+		logo.text('Tik', .6, -.05, 1.02, white, 'left', true, '"Segoe UI Black", "Arial Black", Arial');
 		logo.c.restore();
 		put(all, new T.PlaneGeometry(7, 1.3), std('#fff', .5, .3, {map: logo.map(), transparent: true}), -.2, H / 2 + .008, FRONT - 5.5).rotation.x = -turn;
 
