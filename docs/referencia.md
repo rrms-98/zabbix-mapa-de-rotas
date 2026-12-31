@@ -85,6 +85,7 @@ Todos podem ser trocados em cada rota. O módulo só aponta diferença a partir 
 | Huawei (OLT) | SmartAX MA5800-X7 |
 | Datacom | DM4370, DM4050 24GX+6XS |
 | MikroTik | RB4011iGS+RM (sem Wi-Fi) |
+| ZTE | ZXESM R311 (bateria de lítio, 3U) |
 | HPE | Instant On 1930 48G |
 
 O modelo é reconhecido pelo inventário e pelos itens do host, ou escolhido à mão. O que aparece depende do que o template coleta: sem item de fonte ou ventilador, a peça fica sem estado.
@@ -103,6 +104,23 @@ O chassi é fixo e as placas entram conforme os itens do host. O módulo reconhe
 | `huawei.pon.sfp.tx`, `temp`, `class` | Módulo óptico da PON |
 
 A placa sai do desenho quando o estado dela fica mais de 3 minutos sem leitura enquanto o das outras continua chegando. Se a OLT inteira parar de responder, o desenho mantém as últimas placas.
+
+### Bateria ZTE ZXESM R311
+
+A bateria não informa o modelo por SNMP: o módulo a reconhece pelas chaves. O prefixo `ztesm.` é aceito nas que começam com `battery.`.
+
+| Leitura | Chaves aceitas |
+|---|---|
+| Carga | `status.carga`, `battery.soc` |
+| Saúde | `status.saude_bateria`, `battery.soh` |
+| Situação: 0 carregando, 1 descarregando, 2 online, 3 offline | `status.bateria`, `battery.status` |
+| Corrente | `status.corrente`, `battery.current` |
+| Tensão da bateria e de saída | `tensao.bateria`, `tensao.saida`, `battery.voltage`, `battery.output_voltage` |
+| Temperatura | `status.temperatura`, `battery.temperature` |
+| Alarmes e proteções: 1 é em alarme | `battery.alarm.low_soc`, `battery.alarm.overvoltage`, `battery.protection.undervoltage`... ou com `bateria.` no lugar de `battery.` |
+| Rede elétrica: 0 é sem energia | `bateria.rede.presente`, `bateria.rede.quedas`, `bateria.rede.tempo`, `bateria.autonomia` |
+
+Para ser reconhecida, o host precisa ter `status.saude_bateria` e `tensao.saida`, ou `battery.soh` e `battery.protection.undervoltage`. Com dois templates no mesmo host, vale a leitura mais nova de cada tipo.
 
 ## Permissões
 

@@ -61,12 +61,16 @@ class MapDevice extends Base {
 
 		$ports = [];
 		$parts = [];
+		$battery = self::batteryItems($items);
 		$texts = [];
 		$optical = [];
 		$cards = [];
 		$pons = [];
 
 		foreach ($items as $itemid => $item) {
+			if (isset($battery[$itemid])) {
+				continue;
+			}
 			// OLT Huawei: o que é de uma placa ou de uma PON, separado pelo slot e pela porta.
 			if (preg_match('/^huawei\.board\.(status|mode|cpu|mem\.pused|flash\.pused|temp|power|power\.input)\[0\.(\d+)\]$/', $item['key_'], $match)) {
 				$cards[(int) $match[2]][$match[1]] = $itemid;
@@ -124,7 +128,7 @@ class MapDevice extends Base {
 
 		$triggers = $this->loadTriggers($hostid);
 		$problems = self::problemsByItem($triggers);
-		$used = $parts + $texts + array_intersect_key($problems, $items);
+		$used = $parts + $battery + $texts + array_intersect_key($problems, $items);
 		foreach (array_merge($cards, array_values($pons)) as $itemids) {
 			$used += array_fill_keys($itemids, true);
 		}
@@ -169,9 +173,14 @@ class MapDevice extends Base {
 			}
 		}
 		usort($list, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+		$list = array_merge(self::batteryState($battery, $items, $values, $problems), $list);
 
 		// O modelo costuma estar no inventário ou na descrição do sistema.
 		$about = array_values(array_filter((array) $hosts[0]['inventory'], 'is_string'));
+		if ($battery) {
+			// Ela não informa o modelo por SNMP: quem diz são os itens dos templates da R311.
+			$about[] = 'ZTE ZXESM R311';
+		}
 		foreach (array_keys($texts) as $itemid) {
 			if (isset($values[$itemid])) {
 				$about[] = mb_substr($values[$itemid]['lastvalue'], 0, 300);
@@ -189,6 +198,78 @@ class MapDevice extends Base {
 			'alerts' => $this->loadAlerts($triggers, $items, $values),
 			'time' => date('H:i:s')
 		] + ($this->getInput('history', 0) ? ['history' => $this->loadHistory($hostid)] : []));
+	}
+
+	/**
+	 * Itens da bateria ZTE ZXESM R311: item => leitura. Há mais de um template em uso, cada um com as suas chaves.
+	 * Só vale com a saúde e a tensão de saída ou as proteções juntas: "battery.soc" sozinho pode ser de qualquer nobreak.
+	 */
+	public static function batteryItems(array $items): array {
+		$names = [
+			'status.carga' => 'charge', 'status.saude_bateria' => 'health', 'status.bateria' => 'state', 'status.corrente' => 'current',
+			'status.temperatura' => 'temp', 'tensao.bateria' => 'volts', 'tensao.saida' => 'out',
+			'battery.soc' => 'charge', 'battery.soh' => 'health', 'battery.status' => 'state', 'battery.current' => 'current',
+			'battery.temperature' => 'temp', 'battery.voltage' => 'volts', 'battery.output_voltage' => 'out',
+			'bateria.rede.presente' => 'ac', 'bateria.rede.quedas' => 'outages', 'bateria.rede.tempo' => 'outage_time', 'bateria.autonomia' => 'left'
+		];
+		$result = [];
+		$keys = [];
+
+		foreach ($items as $itemid => $item) {
+			$key = preg_replace('/^ztesm\./', '', $item['key_']);
+			$name = $names[$key] ?? (preg_match('/^(?:battery|bateria)\.(alarm|protection)\.(low_soc|(?:over|under)(?:voltage|temperature))$/', $key, $match) ? $match[1].'.'.$match[2] : null);
+
+			if ($name !== null) {
+				$result[$itemid] = $name;
+				$keys[$key] = true;
+			}
+		}
+
+		return isset($keys['status.saude_bateria'], $keys['tensao.saida']) || isset($keys['battery.soh'], $keys['battery.protection.undervoltage']) ? $result : [];
+	}
+
+	/** Leituras da bateria, uma por tipo e na mesma ordem. Com dois templates no host vale a mais nova; a outra vai com "twin". */
+	private static function batteryState(array $battery, array $items, array $values, array $problems): array {
+		$titles = [
+			'charge' => ['Carga', '%'], 'health' => ['Saúde da bateria', '%'], 'state' => ['Situação', ''], 'ac' => ['Rede elétrica', ''], 'left' => ['Autonomia', ''],
+			'volts' => ['Tensão da bateria', 'V'], 'out' => ['Tensão de saída', 'V'], 'current' => ['Corrente', 'A'], 'temp' => ['Temperatura', '°C'],
+			'outages' => ['Quedas de energia em 24 h', ''], 'outage_time' => ['Tempo sem energia em 24 h', ''],
+			'alarm.low_soc' => ['Alarme de carga baixa', ''],
+			'alarm.overvoltage' => ['Alarme de tensão alta', ''], 'alarm.undervoltage' => ['Alarme de tensão baixa', ''],
+			'alarm.overtemperature' => ['Alarme de temperatura alta', ''],
+			'protection.overvoltage' => ['Proteção de tensão alta', ''], 'protection.undervoltage' => ['Proteção de tensão baixa', ''],
+			'protection.overtemperature' => ['Proteção de temperatura alta', '']
+		];
+		$result = [];
+
+		foreach ($titles as $read => [$title, $units]) {
+			$itemids = array_keys($battery, $read, true);
+			usort($itemids, static fn($a, $b): int => [$values[$b]['lastclock'] ?? 0, $a] <=> [$values[$a]['lastclock'] ?? 0, $b]);
+
+			foreach ($itemids as $i => $itemid) {
+				$value = $values[$itemid]['lastvalue'] ?? null;
+
+				if ($value !== null) {
+					$number = (float) $value;
+					$value = match (true) {
+						$read === 'state' => ['Carregando', 'Descarregando', 'Online', 'Offline'][(int) $number] ?? (string) $value,
+						$read === 'ac' => (int) $number === 0 ? 'Sem energia' : 'Com energia',
+						// Só há autonomia a estimar com a bateria em uso.
+						$read === 'left' && $number <= 0 => 'Na rede elétrica',
+						$read === 'left' || $read === 'outage_time' => convertUnits(['value' => $value, 'units' => 's']),
+						$read === 'outages' => (string) (int) $number,
+						$units === '' => (int) $number === 0 ? 'Normal' : 'Em alarme',
+						// Um template conta a corrente de saída como negativa e o outro, como positiva: o sentido já está na situação.
+						$read === 'current' => round(abs($number), 1).' A',
+						default => round($number, 1).' '.$units
+					};
+				}
+
+				$result[] = ['name' => $title, 'value' => $value] + self::reading($itemid, $items, $values, $problems) + ['kind' => 'battery', 'read' => $read] + ($i ? ['twin' => true] : []);
+			}
+		}
+
+		return $result;
 	}
 
 	/**

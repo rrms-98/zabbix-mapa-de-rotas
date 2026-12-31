@@ -2,6 +2,10 @@
 
 As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **Exportar**.
 
+## 31/12/2026
+
+- **2.03** — Bateria ZTE ZXESM R311 em 3D, no rack e sozinha. Os LEDs do desenho seguem a carga e os alertas; o topo mostra carga, saúde e temperatura, e a aba **Leituras**, tensão, corrente e alarmes.
+
 ## 29/12/2026
 
 - **2.02** — Topo do rack e do equipamento com desenho novo: abas de altura inteira, controles alinhados e botão **Opções**, com ícone e explicação em cada item do menu.

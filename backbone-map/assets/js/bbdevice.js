@@ -171,6 +171,11 @@
 				{type: 'power', n: 1, side: 'back', box: [-6.75, -5.86, -.4, .36, 9.2]}
 			]
 		},
+		// Uma peça só: a bateria toda. Os LEDs do desenho seguem a carga e os alertas.
+		'ZXESM-R311': {
+			label: 'ZTE ZXESM R311 (bateria)', match: /ZXESM[ -]?R311/i, make: 'r311', tilt: .24, turn: -.3, lens: 12, fill: .8, front: 21.2, note: 'A traseira está sem detalhes no desenho.', blocks: [], plug: (data) => batteryLights(data),
+			parts: [{type: 'battery', n: 1, title: 'Bateria', box: [-22.04, 22.04, -6.46, 6.46, 24.96], flat: 24.96, shade: .12}]
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -204,7 +209,7 @@
 		// Só o número, como "Porta 5" ou "5".
 		N: {plain: /^(?:porta |port )?(\d+)$/i, name: 'Porta '}
 	};
-	const PARTS = {power: 'Fonte', fan: 'Ventilador', card: 'Placa'};
+	const PARTS = {power: 'Fonte', fan: 'Ventilador', card: 'Placa', battery: 'Bateria'};
 	const isPort = (type) => !!PORTS[type];
 
 	/* Peças do modelo, uma por porta, fonte ou ventilador. */
@@ -292,8 +297,8 @@
 	const health = (items) => {
 		if (items.some(({problems}) => problems.length)) return 'down';
 		const words = items.map(({value}) => String(value ?? '').toLowerCase());
-		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|sem energia|n[ãa]o fornec|\bdown\b|alarm|critical|unregist/.test(word))) return 'down';
-		return words.some((word) => /^(normal|ok|up|on|suppl(y|ied)|fornecendo|presente?|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
+		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|sem energia|n[ãa]o fornec|\bdown\b|\boffline\b|alarm|critical|unregist/.test(word))) return 'down';
+		return words.some((word) => /^(normal|ok|up|on|online|(des)?carregando|suppl(y|ied)|fornecendo|presente?|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
 	};
 
 	/* Situação de uma peça do desenho. Entrada de reserva sem energia não é defeito, a não ser que haja alerta. */
@@ -1526,7 +1531,192 @@
 		}
 		return all;
 	};
-	const MAKERS = {datacom, datacom4050, ma5800x7, rb4011};
+	/* ZTE ZXESM R311, bateria de lítio de 48 V e 100 Ah, modelada pelas fotos do fabricante: 44,2 x 40 x 13,05 cm. As orelhas ficam
+	   recuadas: a frente avança 3,6 cm além do trilho. "lit": LEDs acesos agora, os mesmos do aparelho. */
+	const R311 = {face: 24.8, soc: [-.72, -1.3, -1.88, -2.46], led: -17.5, run: 1.42, alm: .42};
+	const r311 = (T, {lit = {}}) => {
+		const W = 44.2, H = 13.05, DEPTH = 40, half = W / 2, top = H / 2, FACE = R311.face, REAR_Z = FACE - DEPTH, turn = Math.PI / 2, all = new T.Group();
+		const {std, round, path, circle, put, block, sheet, paint, nickel, zinc, pin, gold, plastic, pinned, hollow, rough, white, ink} = datacomKit(T, W, H, 60);
+		const green = std('#1f7a45', .5), silver = std('#d3d6d8', .3, .85), square = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+		const font = '"Segoe UI", "Noto Sans", Arial', word = (p, text, x, y, size, color = white, align = 'center', bold = false) => p.text(text, x, y, size, color, align, bold, font);
+		// Parafuso Phillips, com a cabeça voltada para +z do grupo.
+		const screw = (group, x, y, z, r = .26, material = pinned) => {
+			const one = new T.Group();
+			put(one, new T.CylinderGeometry(r * .82, r, r * .35, 24), material).rotation.x = turn;
+			for (const [a, b] of [[r * 1.1, r * .2], [r * .2, r * 1.1]]) put(one, new T.BoxGeometry(a, b, .02), plastic, 0, 0, r * .18);
+			one.position.set(x, y, z);
+			group.add(one);
+		};
+		// Adesivo: uma imagem colada, sem relevo.
+		const sticker = (group, w, h, x, y, z, draw, S = 90) => { const p = painter(T, w, h, S); draw(p); return put(group, new T.PlaneGeometry(w, h), std('#fff', .6, 0, {map: p.map()}), x, y, z); };
+		const qr = (p, x, y, size) => { const n = 11, k = size / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if ((i * 7 + j * 5 + i * j * 3) % 5 < 2 || (i < 3 && j < 3) || (i > 7 && j < 3) || (i < 3 && j > 7)) p.rect(x + i * k, x + (i + 1) * k, y + j * k, y + (j + 1) * k, '#1b1c1e'); };
+		const warn = (p, x, y, r) => { p.path([[x - r, y - r * .8], [x + r, y - r * .8], [x, y + r * .95]], '#f0b400', '#1b1c1e'); word(p, '!', x, y - r * .12, r * 1.15, '#1b1c1e', 'center', true); };
+
+		/* ----- frente ----- */
+		const front = new T.Group(), L = -half + .06, R = half - .06, B = -top + .06, U = top - .06;
+		const poles = [19, 22, -3.15, 2.45], ground = [-21.95, -19.35, -5.85, -3.95], key = [-15.1, .3];
+		const plate = path(T.Shape, square(L, R, B, U));
+		plate.holes.push(path(T.Path, square(...poles)), path(T.Path, square(...ground)), circle(T.Path, ...key, 1.02));
+		const skin = new T.ShapeGeometry(plate, 24), {position, uv} = skin.attributes, p = painter(T, W, H, 60);
+		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
+		p.rect(-half, half, -top, top, ink);
+		// Serigrafia do lado esquerdo: nome, símbolos das conexões e LEDs.
+		p.c.strokeStyle = white;
+		p.c.lineWidth = 5;
+		p.c.beginPath();
+		p.c.roundRect(...[.9, .8, 8, 2.75, .28].map((v) => v * 60));
+		p.c.stroke();
+		word(p, 'ZTE', -20.3, 4.35, 1.5, white, 'left', true);
+		word(p, 'ZXESM R311', -17.55, 4.2, .74, white, 'left');
+		const line = (points) => { p.c.strokeStyle = white; p.c.lineWidth = 2.6; p.c.beginPath(); points.forEach(([x, y], i) => p.c[i ? 'lineTo' : 'moveTo']((x + half) * 60, (top - y) * 60)); p.c.stroke(); };
+		word(p, 'PE', -21.3, 1.9, .42, white, 'left');
+		for (const [x, y] of [[-21.05, .95], [-21.3, .45], [-20.8, .45]]) p.rect(x - .13, x + .13, y - .1, y + .1, null, white);
+		line([[-21.05, .85], [-21.05, .7], [-21.3, .7], [-21.3, .55]]);
+		line([[-21.05, .7], [-20.8, .7], [-20.8, .55]]);
+		for (const [x, y, text] of [[-21.3, -.55, 'DO1'], [-20, -.55, 'DO2'], [-21.3, -1.5, 'CAN1/CAN0']]) { line([[x, y + .22], [x + .2, y + .22], [x + .2, y - .22], [x, y - .22]]); word(p, text, x + .32, y, .38, white, 'left'); }
+		word(p, 'COM', -20.75, -2.28, .36);
+		word(p, 'IN  OUT', -20.75, -2.68, .36);
+		for (const x of [-21.2, -20.3]) line([[x - .2, -3], [x + .2, -3], [x + .2, -3.3], [x, -3.5], [x - .2, -3.3], [x - .2, -3]]);
+		for (const [text, y] of [['RUN', 1.88], ['ALM', .88], ['SOC', -.25]]) word(p, text, R311.led, y, .42);
+		p.path([[-18.45, -.55], [-18, -.55], [-18.12, -2.6]], white);
+		for (const y of [R311.run, R311.alm, ...R311.soc]) p.rect(R311.led - .24, R311.led + .24, y - .13, y + .13, '#111214');
+		const mark = (x, y, r) => { p.c.beginPath(); p.c.arc((x + half) * 60, (top - y) * 60, r * 60, 0, 7); p.c.stroke(); };
+		p.c.strokeStyle = white;
+		p.c.lineWidth = 3;
+		mark(-18.5, -4.8, .55);
+		line([[-18.5, -4.4], [-18.5, -4.8]]);
+		for (const [w, y] of [[.32, -4.8], [.2, -4.95], [.09, -5.1]]) line([[-18.5 - w, y], [-18.5 + w, y]]);
+		p.c.beginPath();
+		p.c.arc((key[0] + half) * 60, (top + 1.35) * 60, .26 * 60, -.9, Math.PI + .9);
+		p.c.stroke();
+		line([[key[0], -1.02], [key[0], -1.36]]);
+		word(p, '+', 21.6, 3, .8);
+		word(p, '–', 21.6, -3.6, .8);
+		put(front, skin, std('#fff', .62, .25, {map: p.map(), bumpMap: rough(8, 2.4), bumpScale: .5}));
+		// Placa da esquerda, separada por uma fresta.
+		block(front, std('#0b0c0d', 1), -12.86, -12.8, B, U, -.02, .006);
+		// Frisos claros em relevo, a marca do modelo.
+		const ribs = new T.InstancedMesh(new T.BoxGeometry(.13, 10.6, .07), std('#e3e5e6', .45, .1), 24), at = new T.Matrix4();
+		for (let i = 0; i < 24; i++) ribs.setMatrixAt(i, at.makeTranslation(-11.7 + i * 1.21, .1, .03));
+		ribs.computeBoundingBox();
+		ribs.computeBoundingSphere();
+		front.add(ribs);
+		// Botão de ligar, num anel fundo.
+		put(front, new T.CylinderGeometry(1.02, 1.02, .8, 40, 1, true), hollow, key[0], key[1], -.4).rotation.x = turn;
+		put(front, new T.TorusGeometry(1, .1, 12, 48), plastic, ...key, .03);
+		put(front, new T.CylinderGeometry(.68, .74, .7, 40), std('#1a1b1d', .35, .1), key[0], key[1], -.12).rotation.x = turn;
+		put(front, new T.TorusGeometry(.56, .035, 10, 40), pinned, ...key, .225);
+		// Aterramento: rebaixo no canto, com a porca e o parafuso.
+		const well = ([x0, x1, y0, y1], depth) => { put(front, new T.BoxGeometry(x1 - x0, y1 - y0, depth), std('#121315', .85, 0, {side: T.BackSide}), (x0 + x1) / 2, (y0 + y1) / 2, -depth / 2 + .004); };
+		well(ground, 1.6);
+		block(front, zinc, -21.6, -19.7, -5.6, -4.2, -1.5, -1.3);
+		put(front, new T.CylinderGeometry(.78, .78, .14, 36), nickel, -20.65, -4.9, -1.1).rotation.x = turn;
+		put(front, new T.CylinderGeometry(.62, .62, .34, 6), nickel, -20.65, -4.9, -.9).rotation.x = turn;
+		screw(front, -20.65, -4.9, -.62, .5, silver);
+		// Os dois polos, atrás da tampa transparente.
+		well(poles, 2.4);
+		block(front, plastic, 19, 22, -.55, -.2, -2.3, -.3);
+		for (const y of [1, -1.75]) {
+			block(front, std(y > 0 ? '#7a2622' : '#17181a', .5), 19.25, 21.75, y - 1.05, y + 1.05, -2.3, -1.7);
+			block(front, nickel, 19.5, 21.5, y - .8, y + .8, -1.75, -1.45);
+			put(front, new T.CylinderGeometry(.62, .62, .12, 36), nickel, 20.5, y, -1.35).rotation.x = turn;
+			screw(front, 20.5, y, -1.15, .52, silver);
+		}
+		const cover = put(front, new T.BoxGeometry(3.05, 5.65, .1), std('#dfe6ea', .08, .1, {transparent: true, opacity: .2, depthWrite: false}), 20.5, -.35, .03);
+		cover.renderOrder = 2;
+		for (const y of [2.3, -3]) block(front, plastic, 19, 22, y - .16, y + .16, 0, .1);
+		sticker(front, 3.1, 2, 20.15, 4.95, .012, (q) => { q.rect(-1.55, 1.55, -1, 1, '#eceded'); warn(q, -.8, .05, .55); qr(q, .15, -.62, 1.25); });
+		sticker(front, 3.3, 1.75, 20.1, -5.25, .012, (q) => { q.rect(-1.65, 1.65, -.875, .875, '#eceded'); qr(q, -1.5, -.62, 1.2); for (let i = 0; i < 4; i++) q.rect(-.1, 1.3 - i % 2 * .4, .45 - i * .34, .56 - i * .34, '#4a4d50'); });
+		// LEDs. Os de carga acendem de baixo para cima, como no aparelho.
+		const shade = document.createElement('canvas'), c = shade.getContext('2d'), fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+		shade.width = shade.height = 64;
+		fade.addColorStop(0, 'rgba(255, 255, 255, .8)');
+		fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+		c.fillStyle = fade;
+		c.fillRect(0, 0, 64, 64);
+		const halo = new T.CanvasTexture(shade), lamp = (y, color, glow) => {
+			block(front, glow ? new T.MeshBasicMaterial({color, toneMapped: false}) : std('#55595c', .35, .1), R311.led - .2, R311.led + .2, y - .09, y + .09, -.02, .03);
+			if (glow) put(front, new T.PlaneGeometry(1.15, .8), new T.MeshBasicMaterial({color: glow, map: halo, transparent: true, depthWrite: false}), R311.led, y, .04);
+		};
+		lamp(R311.run, '#35ff72', lit.run && '#18e05a');
+		lamp(R311.alm, '#ff3b30', lit.alm && '#ff2a1a');
+		R311.soc.forEach((y, i) => lamp(y, '#35ff72', 4 - i <= (lit.soc || 0) && '#18e05a'));
+		front.position.z = FACE + .012;
+		all.add(front);
+
+		/* ----- lado esquerdo da frente, entre a orelha e a quina: aterramento, rede, alarmes, CAN e COM ----- */
+		const flank = new T.Group();
+		// Aqui x cresce para a frente do aparelho e zero é a orelha.
+		const plug = (y, rows) => { block(flank, green, .75, 2.1, y - rows * .27, y + rows * .27, -.3, .22); for (let i = 0; i < rows; i++) for (const x of [1.1, 1.75]) { block(flank, plastic, x - .2, x + .2, y + (i - (rows - 1) / 2) * .52 - .15, y + (i - (rows - 1) / 2) * .52 + .15, .2, .23); put(flank, new T.CylinderGeometry(.09, .09, .02, 14), silver, x, y + (i - (rows - 1) / 2) * .52, .235).rotation.x = turn; } };
+		const socket = (x, y) => {
+			sheet(flank, path(T.Shape, square(x - .8, x + .8, y - .72, y + .72)), [path(T.Path, outline({shape: 'rj45'}, 1.24, 1.1, true).map(([a, b]) => [x + a, y + b]))], .3, nickel, .1, .02);
+			put(flank, new T.BoxGeometry(1.2, 1.06, .1), std('#08090a', .9), x, y, -.02);
+			for (let i = 0; i < 8; i++) block(flank, gold, x - .4 + i * .109, x - .355 + i * .109, y - .45, y - .12, .03, .05);
+		};
+		plug(2.7, 2);
+		socket(1.45, 1.2);
+		plug(-.35, 2);
+		plug(-1.6, 2);
+		socket(1.45, -3);
+		socket(1.45, -4.6);
+		flank.rotation.y = -turn;
+		flank.position.set(-half - .02, 0, FRONT);
+		all.add(flank);
+
+		/* ----- gabinete ----- */
+		const shell = std('#2a2b2e', .62, .25, {bumpMap: rough(9, 8), bumpScale: .5});
+		block(all, shell, -half, half, -top, top, REAR_Z, FACE - 2.6);
+		// A frente tem 2,6 cm de fundo, para os rebaixos dos polos, do aterramento e do botão.
+		sheet(all, path(T.Shape, square(-half, half, -top, top)), [path(T.Path, square(...poles)), path(T.Path, square(...ground)), circle(T.Path, ...key, 1.02)], 2.6, paint, FACE, .02);
+		// Tampa dobrada por cima e a emenda da frente.
+		block(all, shell, -half + .05, half - .05, top - .02, top + .05, REAR_Z + .1, FACE - 3.2);
+		for (const side of [-1, 1]) {
+			const wall = new T.Group();
+			// Alça de metal num rebaixo, no meio da lateral.
+			const [z, y] = [side * 3, .1];
+			sheet(wall, round(T.Shape, z - 5, z + 5, y - 3.3, y + 3.3, .5), [round(T.Path, z - 4.6, z + 4.6, y - 2.9, y + 2.9, .4)], .1, paint, .1, .03);
+			put(wall, new T.PlaneGeometry(9.2, 5.8), std('#0e0f11', .9), z, y, .02);
+			for (const k of [-1, 1]) { block(wall, silver, z + k * 3.7 - .28, z + k * 3.7 + .28, y - 2, y + 1.4, .05, .4); put(wall, new T.CylinderGeometry(.3, .3, .5, 20), silver, z + k * 3.7, y + 1.4, .25).rotation.z = turn; }
+			put(wall, new T.CylinderGeometry(.42, .42, 7.9, 24), plastic, z, y - 2, .34).rotation.z = turn;
+			for (const [a, b] of [[-17, 5.4], [-9, 5.4], [0, 5.4], [9, 5.4], [-17, -5.4], [-9, -5.4], [0, -5.4], [9, -5.4], [-17, 0], [11.5, 2.6], [11.5, -2.6]]) screw(wall, side * a, b, .06, .3);
+			wall.rotation.y = side * turn;
+			wall.position.set(side * half, 0, (REAR_Z + FACE) / 2);
+			all.add(wall);
+		}
+		const back = new T.Group();
+		sheet(back, path(T.Shape, square(-half + .3, half - .3, -top + .3, top - .3)), [], .06, paint, .07, .03);
+		for (const x of [-20.8, -10.4, 0, 10.4, 20.8]) for (const y of [-5.4, 5.4]) screw(back, x, y, .1, .3);
+		back.rotation.y = Math.PI;
+		back.position.z = REAR_Z;
+		all.add(back);
+		// Adesivos da tampa: dados do fabricante à esquerda e avisos à direita.
+		const lid = new T.Group();
+		sticker(lid, 8.4, 4, -14.6, 6.4, 0, (q) => { q.rect(-4.2, 4.2, -2, 2, '#e4e5e3'); word(q, 'ZTE', -3.8, 1.35, .9, '#26282a', 'left', true); word(q, 'ZXESM R311 · 48 V · 100 Ah', -1.8, 1.3, .42, '#26282a', 'left'); for (let i = 0; i < 6; i++) q.rect(-3.8, 1.4 - i % 3 * .7, .55 - i * .38, .65 - i * .38, '#6a6d70'); qr(q, 2.2, -1.5, 1.7); }, 60);
+		sticker(lid, 11.5, 2, 12.5, 5, 0, (q) => { q.rect(-5.75, 5.75, -1, 1, '#f3f3f1'); q.rect(-5.75, 5.75, .55, 1, '#f08a1c'); for (const x of [-4.9, -1.9, 1.1, 4.1]) { warn(q, x, -.2, .45); for (let i = 0; i < 3; i++) q.rect(x + .55, x + 1.5, .05 - i * .28, .14 - i * .28, '#6a6d70'); } }, 60);
+		lid.rotation.x = -turn;
+		lid.position.set(0, top + .062, FACE);
+		all.add(lid);
+
+		/* ----- orelhas, com os rasgos do trilho ----- */
+		for (const side of [-1, 1]) {
+			const span = (a, b) => [side * a, side * b].sort((m, n) => m - n), [h0, h1] = span(22.75, 23.75);
+			sheet(all, round(T.Shape, ...span(half - .05, 24.1), -6.5, 6.5, .3), [4.7, -4.7].map((y) => round(T.Path, h0, h1, y - .33, y + .33, .32)), .24, paint, FRONT, .03);
+			block(all, paint, ...span(half, half + .16), -6.3, 6.3, FRONT - 3, FRONT);
+			for (const y of [-5.6, -2, 2, 5.6]) { const one = new T.Group(); screw(one, 0, 0, .06, .26); one.rotation.y = side * turn; one.position.set(side * (half + .16), y, FRONT - 1.6); all.add(one); }
+		}
+		// Ponto de terra da orelha direita, com a etiqueta laranja.
+		screw(all, 23.2, 2.9, FRONT + .1, .5, silver);
+		sticker(all, 1.1, 1.2, 23.25, 1.5, FRONT + .015, (q) => { q.rect(-.55, .55, -.6, .6, '#f08a1c'); for (const [w, y] of [[.3, 0], [.19, -.14], [.08, -.28]]) q.rect(-w, w, y - .03, y + .03, '#1b1c1e'); q.rect(-.03, .03, 0, .35, '#1b1c1e'); });
+		return all;
+	};
+	/* A bateria com os LEDs de agora, pelo que o Zabbix leu. Leitura velha não acende nada. */
+	const batteryLights = (data) => {
+		const parts = (data?.parts || []).filter(({kind}) => kind === 'battery'), fresh = (read) => parts.find((part) => part.read === read && !part.twin && part.value !== null && part.age <= 900);
+		const charge = parseFloat(fresh('charge')?.value), state = fresh('state')?.value;
+		const lit = {run: Number.isFinite(charge) && state !== 'Offline', alm: parts.some(({problems}) => problems.length) || [...parts].some(({value, twin, age}) => !twin && value === 'Em alarme' && age <= 900), soc: Number.isFinite(charge) ? Math.min(4, Math.ceil(charge / 25)) : 0};
+		return {lit, sign: JSON.stringify(lit)};
+	};
+	const MAKERS = {datacom, datacom4050, ma5800x7, rb4011, r311};
 
 	/* Estúdio para os modelos com metal: reflexos de luz suave e sombra no chão. */
 	const studio = (T, renderer, scene, bounds) => {
@@ -1798,7 +1988,7 @@
 				const color = COLORS[states.get(id)];
 				if (color) mesh.material.color.set(color);
 				// Fonte e ventilador normais ficam como são: só ganham cor quando há problema.
-				mesh.material.opacity = !color ? 0 : isPort(type) ? this.model.tint ?? .82 : states.get(id) === 'ok' ? 0 : .3;
+				mesh.material.opacity = !color ? 0 : isPort(type) ? this.model.tint ?? .82 : states.get(id) === 'ok' ? 0 : slot.shade ?? .3;
 			}
 			this.selected = selected;
 			this.outline();
@@ -2531,7 +2721,7 @@
 	   Com várias placas vale a pior. "level" é a cor: alerta aberto no item, uso alto ou temperatura no limite. */
 	const vitals = (parts) => {
 		const LIMIT = /limit|threshold|m[áa]xim/i, number = (text) => parseFloat(String(text).replace(',', '.'));
-		const items = parts.filter(({kind, value}) => kind === 'health' && value !== null);
+		const items = parts.filter(({kind, value, read, twin}) => (kind === 'health' || (read === 'temp' && !twin)) && value !== null);
 		const worst = (list) => ['down', 'high'].find((level) => list.some((one) => one.level === level)) || 'ok';
 		const late = ({age}) => age !== null && age > 3600;
 		const result = [];
@@ -2545,6 +2735,13 @@
 			const n = number(item.value);
 			return {item, n, level: n >= 90 ? 'down' : n >= 80 || item.problems.length ? 'high' : 'ok'};
 		}), ({n}) => Math.round(n) + ' %', ({n}) => ({share: n}));
+		// Bateria: carga e saúde vêm antes de tudo.
+		for (const [read, title, low, bad] of [['charge', 'Carga', 50, 20], ['health', 'Saúde', 80, 60]]) {
+			add(title, parts.filter((part) => part.kind === 'battery' && part.read === read && !part.twin && part.value !== null).map((item) => {
+				const n = number(item.value);
+				return {item, n, level: n < bad ? 'down' : n < low || item.problems.length ? 'high' : 'ok'};
+			}), ({n}) => Math.round(n) + ' %', ({n}) => ({share: n}));
+		}
 		use('CPU', /\bcpu\b|processador|processor/i);
 		use('Memória', /mem[óo]r/i);
 
