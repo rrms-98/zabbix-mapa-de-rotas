@@ -3446,7 +3446,7 @@
 				}
 				this.openDevice(host.hostid, host.name, null, peer);
 			};
-			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: kind === 'traffic' ? 196 : 110, ranges: false, rich: true});
+			const charts = {}, chartOf = (kind) => charts[kind] ??= new TrafficChart((params) => this.request('bbmap.history', params), {height: {traffic: 196, charge: 150}[kind] || 110, ranges: false, rich: true});
 			const drawPart = () => {
 				if (!part) return;
 				const item = items.find(({key}) => key === part.key), data = facts.get(item.hostid), slot = BbDevice.slots(item.kit).find(({id}) => id === part.id);
@@ -3462,6 +3462,9 @@
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar os dados', 'aria-label': 'Fechar os dados', onclick: () => setPart(null)}, icon('stop')));
 				const block = (title, ...content) => el('section', {}, title && el('div', {class: 'bb-over-top'}, el('h5', {}, title)), ...content);
 				const table = (list) => el('dl', {class: 'bb-device-items'}, list.filter(({twin}) => !twin).map((one) => el('div', {}, el('dt', {}, one.name), el('dd', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)))));
+				const periods = (shown) => BbUi.choices({label: 'Período dos gráficos', kind: 'segments', value: String(chartOf(shown[0]).hours), options: TrafficChart.RANGES, onchange: (value) => {
+					for (const [kind, chart] of Object.entries(charts)) if (shown.includes(kind)) chart.setHours(value); else chart.hours = +value;
+				}});
 				const portPart = () => {
 					const port = ports().get(slot.id);
 					if (!port) return [head(titleOf(slot)), el('p', {class: 'bb-muted'}, 'O Zabbix não tem itens desta porta.')];
@@ -3469,10 +3472,7 @@
 					const now = port.state === 'down' ? {color: STATES[used.length || port.problems.length ? 'down' : 'unknown'].color, label: 'Sem link'} : STATES[port.state];
 					// Potência normal, se a porta for de uma rota que tem essa referência.
 					const normal = used.flatMap(({links}) => links.flatMap((link) => [link.a, link.b])).find((end) => end?.ref && String(end.hostid) === String(item.hostid) && end.keys?.rx && portName(end) === portName(port, port))?.ref.rx ?? null;
-					const shown = [flow && 'traffic', ids.rx && 'rx', ids.tx && 'tx'].filter(Boolean), hours = String(chartOf(shown[0] || 'traffic').hours);
-					const ranges = shown.length > 0 && BbUi.choices({label: 'Período dos gráficos', kind: 'segments', value: hours, options: TrafficChart.RANGES, onchange: (value) => {
-						for (const [kind, chart] of Object.entries(charts)) if (shown.includes(kind)) chart.setHours(value); else chart.hours = +value;
-					}});
+					const shown = [flow && 'traffic', ids.rx && 'rx', ids.tx && 'tx'].filter(Boolean), ranges = shown.length > 0 && periods(shown);
 					const link = (list) => 'history.php?action=batchgraph&graphtype=0&' + list.filter(Boolean).map((id) => `itemids[${id}]=${id}`).join('&');
 					const traffic = flow && chartOf('traffic');
 					traffic?.show('traffic', {in: ids.in, out: ids.out}, port);
@@ -3489,11 +3489,37 @@
 						(wire || used.length > 0) && block('Ligação', wire, used.length > 0 && el('div', {class: 'bb-device-uses'}, el('span', {class: 'bb-muted'}, 'No mapa'), used.map((object) => button(object.name, () => { close(); this.onObjectClick(object.objectid, true); })))),
 						shown.length > 0 && el('div', {class: 'bb-links'}, flow && el('a', {href: link([ids.in, ids.out]), target: '_blank'}, 'Tráfego no Zabbix'), light && el('a', {href: link([ids.rx, ids.tx]), target: '_blank'}, 'Potência no Zabbix'))];
 				};
+				/* Bateria: a energia do local em números, a evolução em gráficos e os alarmes juntos no fim. */
+				const batteryPart = (own) => {
+					const by = new Map(own.filter(({read, twin, value}) => read && !twin && value !== null).map((one) => [one.read, one])), get = (read) => by.get(read);
+					const text = (one) => one.value.replace(/(\d)\.(\d)/, '$1,$2'), late = (...reads) => { const one = reads.map(get).find((one) => one && old(one.age)); return one ? el('span', {class: 'bb-muted'}, old(one.age).trim()) : false; };
+					const plot = (kind, roles) => {
+						const chart = chartOf(kind), found = Object.entries(roles).filter(([, read]) => get(read));
+						chart.show(kind, Object.fromEntries(found.map(([role, read]) => [role, get(read).itemid])), Object.fromEntries(found.map(([role, read]) => [role, text(get(read))])));
+						return chart;
+					};
+					const frame = (kind, roles) => { const chart = plot(kind, roles); return el('div', {class: 'bb-flow'}, chart.top, chart.body); };
+					const shown = [get('charge') && 'charge', get('temp') && 'temp', get('current') && 'amps', (get('out') || get('volts')) && 'volts'].filter(Boolean);
+					const ranges = shown.length > 0 && periods(shown), over = (title, first, ...reads) => el('div', {class: 'bb-over-top'}, el('h5', {}, title), late(...reads), first && ranges);
+					const facts_ = [['ac', 'Rede elétrica', 'Sem energia'], ['state', 'Situação', 'Offline'], ['left', 'Autonomia'], ['outages', 'Quedas em 24 h'], ['outage_time', 'Sem energia em 24 h']].filter(([read]) => get(read));
+					const health = get('health'), share = health && parseFloat(health.value), charge = get('charge') && plot('charge', {in: 'charge'});
+					const checks = own.filter(({read, twin}) => !twin && /^(alarm|protection)\./.test(read || '')), other = own.filter(({read, twin}) => !read && !twin);
+					const warm = [get('temp') && frame('temp', {out: 'temp'}), get('current') && frame('amps', {in: 'current'})].filter(Boolean);
+					return [facts_.length > 0 && el('section', {}, over('Energia', false, ...facts_.map(([read]) => read)), el('div', {class: 'bb-over-reads'}, el('div', {}, facts_.map(([read, name, bad]) => el('div', {class: 'bb-over-read' + (get(read).value === bad ? ' bb-over-bad' : '')}, el('span', {}, name), el('strong', {}, text(get(read)))))))),
+						charge && el('section', {class: 'bb-flow'}, over('Carga', true, 'charge', 'health'), el('div', {class: 'bb-part-now'}, charge.top, health && el('div', {class: 'bb-part-use'}, meter('Saúde', {value: text(health), share, level: share < 60 ? 'down' : share < 80 ? 'high' : 'ok'}))), charge.body),
+						warm.length > 0 && el('section', {}, over(get('temp') ? get('current') ? 'Temperatura e corrente' : 'Temperatura' : 'Corrente', !charge, 'temp', 'current'), el('div', {class: 'bb-part-pair'}, warm)),
+						(get('out') || get('volts')) && el('section', {class: 'bb-part-volts'}, over('Tensão', !charge && !warm.length, 'out', 'volts'), el('div', {class: 'bb-part-pair'}, frame('volts', {in: 'out', out: 'volts'}))),
+						checks.length > 0 && block('Alarmes e proteções', el('ul', {class: 'bb-part-checks'}, checks.map((one) => {
+							const state = one.value === null || old(one.age) ? 'unknown' : one.value === 'Normal' ? 'ok' : 'down';
+							return el('li', {class: state === 'down' ? 'bb-over-bad' : ''}, el('i', {style: 'background: ' + STATES[state].color}), el('span', {}, one.name.replace(/^Alarme de (.)/, (all, first) => first.toUpperCase())), el('strong', {}, one.value === null ? 'Sem dado' : one.value + old(one.age)));
+						}))),
+						other.length > 0 && block('Outras leituras', table(other))];
+				};
 				const piecePart = () => {
 					const {items: own, shared} = itemsOf(slot), health = BbDevice.partHealth(slot, own);
 					return [head(titleOf(slot), health && {color: STATES[health].color, label: health === 'ok' ? 'Normal' : 'Com problema'}, slot.about), alerts(own.map(({itemid}) => itemid)),
 						slot.spare && el('p', {class: 'bb-muted'}, slot.spare),
-						own.length ? block('Leituras', table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : slot.type === 'card' ? 'desta placa' : slot.type === 'battery' ? 'desta bateria' : 'desta fonte'}.`),
+						...own.length && slot.type === 'battery' ? batteryPart(own) : [own.length ? block('Leituras', table(own)) : el('p', {class: 'bb-muted'}, `O Zabbix não tem itens ${slot.type === 'fan' ? 'deste ventilador' : slot.type === 'card' ? 'desta placa' : slot.type === 'battery' ? 'desta bateria' : 'desta fonte'}.`)],
 						shared.length > 0 && block('Sem número no nome do item', table(shared))];
 				};
 				aside.replaceChildren(...(BbDevice.isPort(slot.type) ? portPart() : piecePart()).filter(Boolean));

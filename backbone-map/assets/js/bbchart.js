@@ -5,7 +5,23 @@
 	const TOP = 14, BOTTOM = 20;
 	const KINDS = {
 		traffic: [['in', '↓ Download', 'Download'], ['out', '↑ Upload', 'Upload']],
-		light: [['in', 'Potência RX', 'RX'], ['out', 'Potência TX', 'TX']]
+		light: [['in', 'Potência RX', 'RX'], ['out', 'Potência TX', 'TX']],
+		charge: [['in', 'Carga da bateria', 'Carga']],
+		temp: [['out', 'Temperatura', 'Temperatura']],
+		amps: [['in', 'Corrente', 'Corrente']],
+		volts: [['in', 'Tensão de saída', 'Saída'], ['out', 'Tensão da bateria', 'Bateria']]
+	};
+	// Leituras da bateria. "low": o que interessa é o menor valor do período, e não o maior.
+	const READS = {
+		charge: {title: 'Carga', unit: '%', low: true, scale: () => [0, 100]},
+		temp: {title: 'Temperatura', unit: '°C', scale: (lo, hi) => around(lo, hi, 4)},
+		amps: {title: 'Corrente', unit: 'A', scale: (lo, hi) => [0, roundTop(hi, 1)]},
+		volts: {title: 'Tensão', unit: 'V', low: true, scale: (lo, hi) => around(lo, hi, 4)}
+	};
+	// Faixa dos valores com folga, em números inteiros e com o meio também inteiro.
+	const around = (lo, hi, least) => {
+		const from = Math.floor(lo - .5), size = Math.max(least, Math.ceil(hi + .5) - from);
+		return [from, from + size + size % 2];
 	};
 	const RANGES = {1: {label: '1 h', title: 'Última hora'}, 6: {label: '6 h', title: 'Últimas 6 horas'}, 24: {label: '24 h', title: 'Últimas 24 horas'}, 168: {label: '7 dias', title: 'Últimos 7 dias'}, 720: {label: '30 dias', title: 'Últimos 30 dias'}};
 
@@ -30,8 +46,8 @@
 		return `${i && value < 99.95 ? +value.toFixed(value < 9.995 ? 2 : 1) : Math.round(value)} ${units[i]}`;
 	};
 	// Topo da escala em número redondo, com o meio também redondo.
-	const roundTop = (value) => {
-		const base = 10 ** Math.floor(Math.log10(Math.max(value, 1000)));
+	const roundTop = (value, least = 1000) => {
+		const base = 10 ** Math.floor(Math.log10(Math.max(value, least)));
 		return [1, 2, 4, 6, 8, 10].find((n) => n * base >= value) * base;
 	};
 	// Curva que passa por todos os pontos sem inventar pico: entre dois valores ela nunca sai da faixa deles.
@@ -136,6 +152,8 @@
 			try {
 				const data = await this.load({...Object.fromEntries(Object.entries(this.ids).filter(([, id]) => id)), hours: this.hours});
 				if (turn !== this.turn) return;
+				// O sentido da corrente está na situação da bateria: aqui vai só o tamanho.
+				if (this.kind === 'amps') data.in = data.in.map(([time, ...values]) => { const [mean, ...ends] = values.map(Math.abs); return [time, mean, Math.max(...ends), Math.min(...ends)]; });
 				this.data = data;
 				this.draw(data.in.length || data.out.length ? '' : 'Sem histórico neste período.');
 			}
@@ -143,6 +161,12 @@
 				// Um erro passageiro não apaga o gráfico que já está na tela.
 				if (turn === this.turn && !this.data) this.draw(e.message);
 			}
+		}
+
+		/* Como escrever um valor deste gráfico. */
+		format() {
+			const read = READS[this.kind];
+			return read ? (value) => `${value.toLocaleString('pt-BR', {maximumFractionDigits: 1})} ${read.unit}` : this.kind === 'light' ? dbm : bps;
 		}
 
 		x(time) { return (time - this.data.from) / (this.data.to - this.data.from) * (this.w - this.gutter) + this.gutter; }
@@ -156,6 +180,12 @@
 			if (this.kind === 'traffic') {
 				const hi = roundTop(Math.max(...this.series.flatMap(([role]) => data[role].map((p) => p[1])), 0));
 				const scale = {lo: 0, hi, top: TOP, height: this.h - TOP - BOTTOM, marks: [0, hi / 2, hi]};
+				this.scales = {in: scale, out: scale};
+				return;
+			}
+			if (READS[this.kind]) {
+				const values = this.series.flatMap(([role]) => data[role].map((p) => p[1])), [lo, hi] = READS[this.kind].scale(Math.min(...values), Math.max(...values));
+				const scale = {lo, hi, top: TOP, height: this.h - TOP - BOTTOM, marks: [lo, (lo + hi) / 2, hi]};
 				this.scales = {in: scale, out: scale};
 				return;
 			}
@@ -192,7 +222,7 @@
 			this.times = [];
 			for (const [role] of this.series) this.tiles[role].more.textContent = this.rich ? '\u00a0' : '\u00a0\n\u00a0';
 			if (note) { this.svg.setAttribute('aria-label', note); this.point(null); return; }
-			const {data} = this, light = this.kind === 'light', format_ = light ? dbm : bps;
+			const {data} = this, light = this.kind === 'light', read = READS[this.kind], low = light || read?.low, format_ = this.format();
 			this.measure(data);
 			const scales = new Set(Object.values(this.scales));
 			this.times = [...new Set(this.series.flatMap(([role]) => data[role].map((p) => p[0])))].sort((a, b) => a - b);
@@ -225,7 +255,7 @@
 					group.append(svg('circle', {...at, r: 8, opacity: .25}), svg('circle', {...at, r: 3.5}));
 				}
 				this.svg.append(group);
-				const mean = points.reduce((sum, p) => sum + p[1], 0) / points.length, peak = light ? Math.min(...points.map((p) => p[3])) : Math.max(...points.map((p) => p[2])), edge = light ? 'mínimo' : 'pico';
+				const mean = points.reduce((sum, p) => sum + p[1], 0) / points.length, peak = low ? Math.min(...points.map((p) => p[3])) : Math.max(...points.map((p) => p[2])), edge = low ? 'mínimo' : 'pico';
 				this.tiles[role].more.textContent = `média ${format_(mean)}${this.rich ? ' · ' : '\n'}${edge} ${format_(peak)}`;
 				said.push(`${name}: média ${format_(mean)}, ${edge} ${format_(peak)}`);
 			}
@@ -238,7 +268,7 @@
 				const scale = this.scales[role];
 				if (!scale || (!light && role !== this.series[0][0])) continue;
 				if (this.rich) {
-					for (const value of scale.marks) this.svg.append(svg('text', {class: 'bb-flow-axis', x: this.gutter - 10, y: this.y(role, value) + 4, 'text-anchor': 'end'}, light ? `${value} dBm` : value ? bps(value) : '0'));
+					for (const value of scale.marks) this.svg.append(svg('text', {class: 'bb-flow-axis', x: this.gutter - 10, y: this.y(role, value) + 4, 'text-anchor': 'end'}, light ? `${value} dBm` : read ? format_(value) : value ? bps(value) : '0'));
 					continue;
 				}
 				for (const value of light ? scale.marks : scale.marks.slice(1)) {
@@ -248,7 +278,7 @@
 			const format = this.hours > 24 ? {day: '2-digit', month: '2-digit'} : {hour: '2-digit', minute: '2-digit'};
 			[0, 1 / 3, 2 / 3, 1].forEach((part, i) => this.svg.append(svg('text', {class: 'bb-flow-axis', x: this.gutter + part * (this.w - this.gutter), y: this.h - 5,
 				'text-anchor': ['start', 'middle', 'middle', 'end'][i]}, clock(data.from + part * (data.to - data.from), format))));
-			this.svg.setAttribute('aria-label', `${light ? 'Potência óptica' : 'Tráfego'}, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
+			this.svg.setAttribute('aria-label', `${light ? 'Potência óptica' : read ? read.title : 'Tráfego'}, ${RANGES[this.hours].title.toLowerCase()}. ${said.join('. ')}`);
 			this.mark = svg('g');
 			this.svg.append(this.mark);
 			this.point(this.at);
@@ -269,7 +299,7 @@
 				const p = this.data[role].reduce((best, q) => !best || Math.abs(q[0] - time) < Math.abs(best[0] - time) ? q : best, null);
 				if (!p || Math.abs(p[0] - time) > near) continue;
 				this.mark.append(svg('circle', {class: 'bb-flow-dot bb-flow-' + role, cx: x, cy: this.y(role, p[1]), r: 4}));
-				rows.push(html('div', 'bb-flow-' + role, html('i', ''), html('span', '', name), html('b', '', this.kind === 'light' ? dbm(p[1]) : bps(p[1]))));
+				rows.push(html('div', 'bb-flow-' + role, html('i', ''), html('span', '', name), html('b', '', this.format()(p[1]))));
 			}
 			this.tip.replaceChildren(html('div', 'bb-muted', clock(time, {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})), ...rows);
 			const left = x / this.w * 100;

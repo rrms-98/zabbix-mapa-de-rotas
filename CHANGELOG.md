@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 31/12/2026
 
+- **2.04** — Bateria: ao clicar nela no rack, os dados aparecem com gráficos de carga, temperatura, corrente e tensão, de 1 hora a 30 dias. A situação da energia fica em cima e os alarmes, juntos no fim.
 - **2.03** — Bateria ZTE ZXESM R311 em 3D, no rack e sozinha. Os LEDs do desenho seguem a carga e os alertas; o topo mostra carga, saúde e temperatura, e a aba **Leituras**, tensão, corrente e alarmes.
 
 ## 29/12/2026
