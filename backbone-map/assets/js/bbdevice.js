@@ -1766,6 +1766,96 @@
 		return [[x + link, mid, form, 'link'], [x + traffic, mid, form, 'traffic']];
 	};
 
+	/* Arquivo de um modelo, baixado uma vez por página: serve para todos os equipamentos iguais e para abrir de novo. */
+	const files = new Map();
+	const fileOf = (url, progress) => {
+		if (!files.has(url)) {
+			const file = {part: 0};
+			file.wait = (async () => {
+				const response = await fetch(url);
+				if (!response.ok) throw new Error('Modelo 3D não encontrado.');
+				const total = +response.headers.get('Content-Length'), chunks = [], reader = response.body.getReader();
+				for (let got = 0, next; !(next = await reader.read()).done;) {
+					chunks.push(next.value);
+					got += next.value.length;
+					if (total) file.tell?.(file.part = Math.min(1, got / total));
+				}
+				return new Blob(chunks).arrayBuffer();
+			})();
+			file.wait.catch(() => files.delete(url));
+			files.set(url, file);
+		}
+		const file = files.get(url), before = file.tell;
+		if (progress) { progress(file.part); file.tell = (part) => { before?.(part); progress(part); }; }
+		return file.wait;
+	};
+	/* Adianta o que vai ser preciso: a biblioteca e os arquivos destes modelos. Se falhar, quem abrir tenta de novo e avisa. */
+	const warm = ({lib, models}, names) => {
+		library(full(lib)).catch(() => {});
+		for (const name of names) {
+			const model = MODELS[name];
+			if (model && !model.make && !model.size) fileOf(full(models + (model.file || name) + '.glb')).catch(() => {});
+		}
+	};
+
+	/* Superfície de um desenho vista de frente ou de trás. Medir com o Raycaster percorre todos os triângulos a cada ponto, e um
+	   rack pede centenas: aqui eles são lidos uma vez e separados em quadradinhos. As regras de frente e verso são as mesmas dele. */
+	const relief = (T, device) => {
+		const CELL = .5, cells = new Map(), tris = [], point = new T.Vector3(), world = new T.Matrix4(), own = new T.Matrix4();
+		const add = (a, b, c, side) => {
+			const at = tris.length;
+			tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], side);
+			const x1 = Math.floor(Math.max(a[0], b[0], c[0]) / CELL), y1 = Math.floor(Math.max(a[1], b[1], c[1]) / CELL);
+			for (let x = Math.floor(Math.min(a[0], b[0], c[0]) / CELL); x <= x1; x++) for (let y = Math.floor(Math.min(a[1], b[1], c[1]) / CELL); y <= y1; y++) {
+				const key = x * 10000 + y, cell = cells.get(key);
+				if (cell) cell.push(at); else cells.set(key, [at]);
+			}
+		};
+		device.traverse((node) => {
+			if (!node.isMesh || !node.material) return;
+			const {index, attributes: {position}, groups, drawRange} = node.geometry, many = Array.isArray(node.material);
+			const all = index ? index.count : position.count, end = Math.min(all, drawRange.start + drawRange.count);
+			const parts = many ? groups.map(({start, count, materialIndex}) => [Math.max(start, drawRange.start), Math.min(end, start + count), node.material[materialIndex]]) : [[drawRange.start, end, node.material]];
+			for (let i = 0; i < (node.isInstancedMesh ? node.count : 1); i++) {
+				world.copy(node.matrixWorld);
+				if (node.isInstancedMesh) { node.getMatrixAt(i, own); world.multiply(own); }
+				const flip = world.determinant() < 0 ? -1 : 1, spots = [];
+				for (let k = 0; k < position.count; k++) { point.fromBufferAttribute(position, k).applyMatrix4(world); spots.push([point.x, point.y, point.z]); }
+				for (const [from, to, material] of parts) {
+					if (!material) continue;
+					// 0: dos dois lados. 1 ou -1: para onde a face que conta aponta.
+					const side = material.side === T.DoubleSide ? 0 : material.side === T.BackSide ? -flip : flip;
+					for (let k = from; k + 2 < to; k += 3) add(...[k, k + 1, k + 2].map((n) => spots[index ? index.getX(n) : n]), side);
+				}
+			}
+		});
+		return (x, y, back) => {
+			let best;
+			for (const at of cells.get(Math.floor(x / CELL) * 10000 + Math.floor(y / CELL)) || []) {
+				const ax = tris[at], ay = tris[at + 1], bx = tris[at + 3] - ax, by = tris[at + 4] - ay, cx = tris[at + 6] - ax, cy = tris[at + 7] - ay, area = bx * cy - by * cx, side = tris[at + 9];
+				// Visto de trás, a face que conta é a que aponta para lá.
+				if (!area || (side && Math.sign(area) !== (back ? -side : side))) continue;
+				const px = x - ax, py = y - ay, u = (px * cy - py * cx) / area, v = (bx * py - by * px) / area;
+				if (u < 0 || v < 0 || u + v > 1) continue;
+				const az = tris[at + 2], z = az + u * (tris[at + 5] - az) + v * (tris[at + 8] - az);
+				if (best === undefined || (back ? z < best : z > best)) best = z;
+			}
+			return best;
+		};
+	};
+
+	/* Deixa os materiais prontos antes da primeira imagem. O navegador prepara vários de uma vez e a página não trava esperando. */
+	const prepare = async (view) => {
+		// Desenhar agora obrigaria a página a esperar.
+		view.preparing = true;
+		const {renderer, scene, camera} = view, all = [...renderer.compile(scene, camera)], limit = performance.now() + 8000;
+		while (!view.dead && performance.now() < limit && all.some((material) => renderer.properties.get(material).currentProgram?.isReady() === false)) await new Promise((done) => setTimeout(done, 10));
+		// Estas perguntas à placa de vídeo só voltam depois de tudo o que já foi mandado: vão antes das imagens dos painéis, que são grandes.
+		if (!view.dead) for (const program of renderer.info.programs) if (program.isReady()) { program.getUniforms(); program.getAttributes(); }
+		view.preparing = false;
+		if (!view.dead) view.draw();
+	};
+
 	/* Biblioteca 3D, carregada só quando alguém abre um equipamento. */
 	const library = async (lib) => {
 		const [T, {GLTFLoader}, {OrbitControls}] = await Promise.all(['three.module.js', 'GLTFLoader.js', 'OrbitControls.js'].map((file) => import(lib + file)));
@@ -1790,7 +1880,7 @@
 		}
 	});
 	const create = async ({T, GLTFLoader}, model, name, models, progress) => {
-		let device = model.make ? MAKERS[model.make](T, model) : model.size ? build(T, model) : (await new GLTFLoader().loadAsync(full(models + (model.file || name) + '.glb'), ({loaded, total}) => total && progress?.(loaded / total))).scene;
+		let device = model.make ? MAKERS[model.make](T, model) : model.size ? build(T, model) : (await new GLTFLoader().parseAsync(await fileOf(full(models + (model.file || name) + '.glb'), progress), '')).scene;
 		if (model.print) adapt(T, device, model);
 		if (CHASSIS[name]) device = chassis(T, device, CHASSIS[name]);
 		// As luzes e a câmera que vêm no arquivo são da página da Huawei.
@@ -1830,7 +1920,9 @@
 			this.size = bounds.getSize(new T.Vector3());
 			if (this.model.make) this.room = studio(T, this.renderer, this.scene, bounds);
 			for (const slot of slots(this.model)) this.addSlot(slot);
+			this.relief = null;
 			this.look(kit);
+			await prepare(this);
 		}
 
 		/* Câmera, giro e mouse. */
@@ -1896,7 +1988,9 @@
 			this.model = model;
 			this.device = MAKERS[model.make](T, model);
 			parent.add(this.device);
+			this.relief = null;
 			for (const slot of slots(model)) this.addSlot(slot);
+			this.relief = null;
 			this.over = null;
 			this.draw();
 		}
@@ -1918,8 +2012,8 @@
 
 		/* Superfície do desenho num ponto, vista de frente ou de trás. */
 		surface(x, y, back = false) {
-			const {T} = this;
-			return new T.Raycaster(new T.Vector3(x, y, back ? -80 : 80), new T.Vector3(0, 0, back ? 1 : -1)).intersectObject(this.device, true)[0]?.point.z;
+			this.relief ??= relief(this.T, this.device);
+			return this.relief(x, y, back);
 		}
 
 		/* LEDs apagados: acendem em paint() e blink(). Encostados no painel: soltos à frente dele, sairiam do lugar vistos de lado. */
@@ -2110,7 +2204,7 @@
 		draw() {
 			this.frame ??= requestAnimationFrame(() => {
 				this.frame = null;
-				if (!this.dead) this.renderer.render(this.scene, this.camera);
+				if (!this.dead && !this.preparing) this.renderer.render(this.scene, this.camera);
 			});
 		}
 
@@ -2251,6 +2345,7 @@
 			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
 			this.look(kit);
 			this.sort();
+			await prepare(this);
 		}
 
 		/* Põe um equipamento ou uma peça na conta do rack. O lugar é dado depois, em arrange(). */
@@ -2261,6 +2356,7 @@
 			group.add(device);
 			const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
 			for (const slot of slots(model)) unit.addSlot(slot);
+			unit.relief = null;
 			this.units.set(item.key, unit);
 			this.scene.add(group);
 			// O organizador de cabos tem argolas à frente do trilho: a frente da peça é sempre o zero.
@@ -2690,7 +2786,7 @@
 		draw() {
 			this.frame ??= requestAnimationFrame(() => {
 				this.frame = null;
-				if (this.dead || !this.camera) return;
+				if (this.dead || !this.camera || this.preparing) return;
 				this.renderer.render(this.scene, this.camera);
 				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, shown = !!this.names && !this.near;
 				const corners = [-1, 1].flatMap((side) => [CASE.front, CASE.front - this.deep].map((z) => [side * (CASE.half + 1.5), z]));
@@ -2763,5 +2859,5 @@
 		return result;
 	};
 
-	window.BbDevice = {vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, fit, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {warm, vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, fit, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

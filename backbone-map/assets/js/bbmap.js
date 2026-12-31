@@ -34,6 +34,7 @@
 	const VECTOR_BY = '<a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>';
 	const VECTOR_WAIT = 20000; // sem resposta neste tempo, usa o outro mapa
 	const VECTOR_RETRY = 600000;
+	const FACT_AGE = 1800000; // leitura mais velha do que isto não serve para abrir o rack
 	const REFRESH = 30000;
 	const FOCUS_TURN = 15000; // tempo em cada rota quando há mais de uma caída
 	const FOCUS_IDLE = 20000; // não puxa o mapa de quem mexeu nele há menos que isso
@@ -352,6 +353,8 @@
 			this.layers = [];
 			this.objects = new Map();
 			this.routesRead = 0; // quando as portas das rotas foram conferidas com o LLDP
+			this.loads = new Map(); // hostid -> consumo do local medido na bateria
+			this.facts = new Map(); // hostid -> última leitura do equipamento, para o rack abrir na hora
 			this.wires = new Map(); // hostid -> quem está ligado em cada porta
 			this.shapes = new Map();
 			this.status = {};
@@ -676,6 +679,33 @@
 			catch (e) { throw new Error('O Zabbix recusou o pedido. Recarregue a página e entre de novo.'); }
 			if (data.error) throw new Error(typeof data.error === 'string' ? data.error : data.error.messages?.join(' ') || data.error.title || 'O Zabbix recusou o pedido.');
 			return data;
+		}
+
+		/* Lê um equipamento. O consumo da bateria nas últimas quedas muda pouco e é caro de achar: vai junto no pedido e vale por uma hora. */
+		async readDevice(hostid, more = {}) {
+			const load = this.loads.get(String(hostid)), data = await this.request('bbmap.device', {hostid, ...load && Date.now() - load.at < 3600000 && {load: load.amps}, ...more});
+			if (data.load !== undefined && (!load || Date.now() - load.at >= 3600000)) this.loads.set(String(hostid), {at: Date.now(), amps: data.load});
+			return data;
+		}
+
+		/* Última leitura de um equipamento, guardada até fechar a aba e só para quem está conectado agora. */
+		keepFact(hostid, data) {
+			const fact = {user: this.config.csrf.edit, at: Date.now(), data};
+			this.facts.set(String(hostid), fact);
+			// Sem espaço no navegador, ela vale só até recarregar a página.
+			try { sessionStorage.setItem('bbmap.fact.' + hostid, JSON.stringify(fact)); } catch (e) { try { sessionStorage.removeItem('bbmap.fact.' + hostid); } catch (e) { /* sem armazenamento */ } }
+		}
+
+		lastFact(hostid) {
+			let fact = this.facts.get(String(hostid));
+			try { fact ??= JSON.parse(sessionStorage.getItem('bbmap.fact.' + hostid)); } catch (e) { /* sem armazenamento */ }
+			return fact && fact.user === this.config.csrf.edit && Date.now() - fact.at < FACT_AGE ? fact.data : null;
+		}
+
+		/* Vai baixando o 3D dos equipamentos de um local enquanto a pessoa ainda não abriu o rack. */
+		warmRack(object) {
+			const hosts = object?.type === POINT ? this.hostsOf(object).filter(({host_name}) => host_name) : [];
+			if (hosts.length && !navigator.connection?.saveData) BbDevice.warm(this.config.device, hosts.map(({hostid}) => this.devices[hostid]));
 		}
 
 		edit(op, payload) {
@@ -2126,7 +2156,7 @@
 			this.lag = null;
 			if (lag || [old, id].some((one) => this.objects.get(one)?.type === SERVICE)) this.restyle();
 			if (old) this.style(old);
-			if (id) { this.style(id); this.showDetails(id); }
+			if (id) { this.style(id); this.showDetails(id); this.warmRack(this.objects.get(id)); }
 			else this.panel.hidden = true;
 			// Outra rota escolhida no meio do tour: as demais deixam de ficar apagadas.
 			if (this.tour.id && this.tour.id !== id) { this.tour.id = null; this.restyle(); }
@@ -3322,7 +3352,7 @@
 					name.dataset.host = host.hostid;
 					const charge = vital('Carga'), own = (read) => data.parts.find((part) => part.read === read && !part.twin)?.value;
 					const rateOf = (role, arrow) => el('span', {class: 'bb-flow-' + role}, el('i', {}, arrow), flow[role] === null ? '–' : TrafficChart.bps(flow[role]));
-					return el('div', {class: 'bb-over-row', onclick: () => zoom(host.hostid)}, name, data ? meter('Temperatura', vital('Temperatura')) : el('span', {class: 'bb-muted bb-over-none'}, 'O Zabbix não respondeu'), data && (charge ? ['Carga', 'Saúde'] : ['CPU', 'Memória']).map((title) => meter(title, vital(title))), data && el('span', {class: 'bb-over-rates'}, ...charge ? [el('span', {}, own('state') || '–'), el('span', {class: 'bb-muted'}, own('out') || '–')] : [rateOf('in', '↓'), rateOf('out', '↑')]),
+					return el('div', {class: 'bb-over-row', onclick: () => zoom(host.hostid)}, name, data ? meter('Temperatura', vital('Temperatura')) : el('span', {class: 'bb-muted bb-over-none'}, 'O Zabbix não respondeu'), data && (charge ? ['Carga', 'Saúde'] : ['CPU', 'Memória']).map((title) => meter(title, vital(title))), data && el('span', {class: 'bb-over-rates'}, ...charge ? [el('span', {}, own('state') || '–'), el('span', {class: 'bb-muted', title: 'Autonomia estimada'}, /\d/.test(own('left') || '') ? own('left') : own('out') || '–')] : [rateOf('in', '↓'), rateOf('out', '↑')]),
 						open.length > 0 && el('div', {class: 'bb-over-alerts'}, open.slice(0, 2).map(alertRow), open.length > 2 && el('span', {class: 'bb-muted'}, `e mais ${open.length - 2}`)));
 				}));
 				if (held) table.querySelector(`[data-host="${CSS.escape(held)}"]`)?.focus({preventScroll: true});
@@ -3505,7 +3535,7 @@
 					const health = get('health'), share = health && parseFloat(health.value), charge = get('charge') && plot('charge', {in: 'charge'});
 					const checks = own.filter(({read, twin}) => !twin && /^(alarm|protection)\./.test(read || '')), other = own.filter(({read, twin}) => !read && !twin);
 					const warm = [get('temp') && frame('temp', {out: 'temp'}), get('current') && frame('amps', {in: 'current'})].filter(Boolean);
-					return [facts_.length > 0 && el('section', {}, over('Energia', false, ...facts_.map(([read]) => read)), el('div', {class: 'bb-over-reads'}, el('div', {}, facts_.map(([read, name, bad]) => el('div', {class: 'bb-over-read' + (get(read).value === bad ? ' bb-over-bad' : '')}, el('span', {}, name), el('strong', {}, text(get(read)))))))),
+					return [facts_.length > 0 && el('section', {}, over('Energia', false, ...facts_.map(([read]) => read)), el('div', {class: 'bb-over-reads'}, el('div', {}, facts_.map(([read, name, bad]) => el('div', {class: 'bb-over-read' + (get(read).value === bad ? ' bb-over-bad' : '')}, el('span', {}, name), el('strong', {}, text(get(read))), get(read).note && el('small', {class: 'bb-muted'}, get(read).note)))))),
 						charge && el('section', {class: 'bb-flow'}, over('Carga', true, 'charge', 'health'), el('div', {class: 'bb-part-now'}, charge.top, health && el('div', {class: 'bb-part-use'}, meter('Saúde', {value: text(health), share, level: share < 60 ? 'down' : share < 80 ? 'high' : 'ok'}))), charge.body),
 						warm.length > 0 && el('section', {}, over(get('temp') ? get('current') ? 'Temperatura e corrente' : 'Temperatura' : 'Corrente', !charge, 'temp', 'current'), el('div', {class: 'bb-part-pair'}, warm)),
 						(get('out') || get('volts')) && el('section', {class: 'bb-part-volts'}, over('Tensão', !charge && !warm.length, 'out', 'volts'), el('div', {class: 'bb-part-pair'}, frame('volts', {in: 'out', out: 'volts'}))),
@@ -3700,15 +3730,23 @@
 			};
 			const stateNow = (hostid) => this.hostStates(this.objects.get(place.objectid) || place).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
 
+			let fresh = false; // false: na tela ainda está a leitura guardada
 			// Poucos pedidos por vez, para não pesar no servidor. Um host que falha não impede os outros.
 			const read = async () => {
 				const queue = [...list], work = async () => {
 					for (let host; !closed && (host = queue.shift());) {
-						try { facts.set(host.hostid, await this.request('bbmap.device', {hostid: host.hostid})); }
+						try {
+							const data = await this.readDevice(host.hostid);
+							facts.set(host.hostid, data);
+							this.keepFact(host.hostid, data);
+							// O arquivo do desenho já vem enquanto os outros equipamentos são lidos.
+							BbDevice.warm(this.config.device, [modelOf(host.hostid)]);
+						}
 						catch (e) { facts.delete(host.hostid); }
 					}
 				};
-				await Promise.all([work(), work(), work(), work(), over.read()]);
+				await Promise.all([work(), work(), work(), work()]);
+				fresh = true;
 			};
 			const modelOf = (hostid) => {
 				const data = facts.get(hostid);
@@ -3720,7 +3758,7 @@
 				hosts.refresh();
 				over.draw();
 				const seen = [...facts.values()][0];
-				time.textContent = seen ? 'Atualizado às ' + seen.time : 'Sem atualização';
+				time.textContent = !seen ? 'Sem atualização' : fresh ? 'Atualizado às ' + seen.time : `Dados das ${seen.time}, atualizando…`;
 				names.replaceChildren(...items.filter(({piece}) => !piece || piece.name).map(({key, hostid, name, piece}) => {
 					if (piece) return el('button', {type: 'button', tabindex: '-1', 'data-key': key, title: 'Aproximar de ' + name, onclick: () => { if (view?.ready) sorting ? sorting.focus(hostid) : zoom(key); }}, el('span', {}, name), el('span', {class: 'bb-rack-u'}));
 					const {state, problems} = stateNow(hostid);
@@ -3753,18 +3791,19 @@
 			};
 			const timer = setInterval(async () => {
 				if (document.hidden || !view?.ready) return;
-				await read();
+				await Promise.all([read(), over.read()]);
 				paint();
 			}, REFRESH);
 			this.root.append(back);
 			node.focus();
-			read().then(() => {
+			// Pilha: cada unidade é um equipamento no rack.
+			const itemsNow = () => list.flatMap((host) => {
+				const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
+				return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, kit: BbDevice.fit(model, facts.get(host.hostid)), name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
+			});
+			const build = () => {
 				if (closed) return;
-				// Pilha: cada unidade é um equipamento no rack.
-				items = list.flatMap((host) => {
-					const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
-					return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, kit: BbDevice.fit(model, facts.get(host.hostid)), name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
-				}).concat(pieceItems(piecesNow()));
+				items = itemsNow().concat(pieceItems(piecesNow()));
 				const pick = (key, e) => {
 					if (sorting && key !== 'door') { if (key) sorting.focus(items.find((item) => item.key === key).hostid); return; }
 					if (key === 'door') view.set({opened: !view.opened});
@@ -3775,7 +3814,7 @@
 					else if (key || view.near) zoom(key);
 				};
 				over.node.hidden = false;
-				view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what),
+				const mine = view = new BbDevice.Rack(box, items, frame, this.config.device, {pick, change: drawTools, moved: (...what) => sorting?.moved(...what),
 					cover: () => { const shown = [aside, over.node].find((one) => !one.hidden); return shown && getComputedStyle(shown).position === 'absolute' ? shown.offsetWidth : 0; },
 					hover: (key, e) => {
 						const still = items.find((one) => one.key === key && one.piece);
@@ -3798,8 +3837,8 @@
 						hint.style.top = Math.max(4, Math.min(e.clientY - area.top + 16, area.height - hint.offsetHeight - 4)) + 'px';
 					}, blink: () => this.anim.enabled, place: place3d});
 				paint();
-				return view.load((part) => { state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
-					if (closed) return;
+				return mine.load((part) => { if (view === mine) state.textContent = `Carregando o rack… ${Math.round(part * 100)}%`; }).then(() => {
+					if (closed || view !== mine) return;
 					view.ready = true;
 					state.hidden = true;
 					frame = {...view.frameNow};
@@ -3807,10 +3846,31 @@
 					drawTools();
 					paint();
 				});
-			}).catch((e) => {
+			};
+			const failed = (e) => {
 				console.error(e);
 				if (!closed) state.textContent = 'Não foi possível abrir o rack em 3D neste navegador. Abra cada equipamento pelo nome, no topo.';
-			});
+			};
+			// Com a última leitura de todos, o rack já é montado; a leitura nova chega em seguida e acerta o que mudou.
+			this.warmRack(place);
+			const last = list.map(({hostid}) => [hostid, this.lastFact(hostid)]), known = last.every(([, data]) => data), reading = read();
+			over.read().then(() => { if (!closed && !over.editing) over.draw(); });
+			if (known) {
+				for (const [hostid, data] of last) facts.set(hostid, data);
+				build().catch(failed);
+			}
+			reading.then(() => {
+				if (closed) return;
+				if (!known) return build();
+				const parts = (all) => all.map(({key, model}) => key + model).join();
+				// Outro equipamento ou outra unidade no lugar: o desenho é refeito. No meio de uma organização, não.
+				if (sorting || parts(itemsNow()) === parts(items.filter(({piece}) => !piece))) return paint();
+				part = null;
+				aside.hidden = true;
+				view.close();
+				state.hidden = false;
+				return build();
+			}).catch(failed);
 		}
 
 		openDevice(hostid, name, first = null, goal = null) {
@@ -3852,7 +3912,7 @@
 				if (port.old || port.itemids.status || (port.in ?? port.out) === undefined) return ['unknown', 'Sem dado'];
 				return [port.in, port.out].some((rate) => /[1-9]/.test(rate ?? '')) ? ['ok', 'Com tráfego'] : ['unknown', 'Sem tráfego'];
 			};
-			const table = (items) => el('dl', {class: 'bb-device-items'}, items.filter(({twin}) => !twin).map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age)), brief(item.problems, [item.itemid]))));
+			const table = (items) => el('dl', {class: 'bb-device-items'}, items.filter(({twin}) => !twin).map((item) => el('div', {}, el('dt', {}, item.name), el('dd', {}, item.value === null ? 'Sem dado' : item.value + old(item.age) + (item.note ? ` (${item.note})` : '')), brief(item.problems, [item.itemid]))));
 			const head = (title, chip, color, text) => el('div', {class: 'bb-device-head'},
 				el('button', {type: 'button', class: 'btn-link', onclick: () => pick(null)}, tab === 'view' ? '‹ Fechar' : '‹ Voltar'), el('strong', {}, title), chip && el('span', {class: 'bb-chip', style: '--chip: ' + color}, chip), text && el('span', {class: 'bb-muted'}, text),
 				tab !== 'view' && tab !== 'vlans' && el('button', {type: 'button', class: 'btn-link bb-device-find', onclick: find}, 'Ver no 3D'));
@@ -4145,7 +4205,7 @@
 			const load = async () => {
 				try {
 					// O histórico só é pedido com a aba aberta, para não pesar no servidor.
-					const fresh = await this.request('bbmap.device', {hostid, ...tab === 'alerts' && {history: 1}});
+					const fresh = await this.readDevice(hostid, tab === 'alerts' ? {history: 1} : {});
 					if (closed) return;
 					fresh.history ??= data?.history;
 					const first = !data;

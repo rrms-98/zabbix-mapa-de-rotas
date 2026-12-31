@@ -21,13 +21,16 @@ class MapDevice extends Base {
 	private const HISTORY_DAYS = 7;
 	private const MAX_EVENTS = 500;
 	private const MAX_RESOLVED = 30;
+	private const BATTERY_AH = 100; // ZXESM R311
+	private const LOAD_DAYS = 90;
+	private const LOAD_HOURS = 10;
 
 	protected function init(): void {
 		$this->disableCsrfValidation();
 	}
 
 	protected function checkInput(): bool {
-		$ret = $this->validateInput(['hostid' => 'required|db hosts.hostid', 'history' => 'in 0,1']);
+		$ret = $this->validateInput(['hostid' => 'required|db hosts.hostid', 'history' => 'in 0,1', 'load' => 'string']);
 
 		if (!$ret) {
 			$this->json(['error' => 'Parâmetros inválidos.']);
@@ -173,7 +176,10 @@ class MapDevice extends Base {
 			}
 		}
 		usort($list, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
-		$list = array_merge(self::batteryState($battery, $items, $values, $problems), $list);
+		// 0: nunca houve queda. Quem já leu devolve o consumo no pedido, para não procurar de novo.
+		$sent = $this->getInput('load', '');
+		$load = !$battery ? null : (is_numeric($sent) && $sent >= 0 && $sent <= 1000 ? (float) $sent : round(self::usualLoad($battery, $items) ?? 0, 2));
+		$list = array_merge(self::batteryState($battery, $items, $values, $problems, $load), $list);
 
 		// O modelo costuma estar no inventário ou na descrição do sistema.
 		$about = array_values(array_filter((array) $hosts[0]['inventory'], 'is_string'));
@@ -197,7 +203,7 @@ class MapDevice extends Base {
 			'boards' => array_values($boards),
 			'alerts' => $this->loadAlerts($triggers, $items, $values),
 			'time' => date('H:i:s')
-		] + ($this->getInput('history', 0) ? ['history' => $this->loadHistory($hostid)] : []));
+		] + ($battery ? ['load' => $load] : []) + ($this->getInput('history', 0) ? ['history' => $this->loadHistory($hostid)] : []));
 	}
 
 	/**
@@ -229,7 +235,7 @@ class MapDevice extends Base {
 	}
 
 	/** Leituras da bateria, uma por tipo e na mesma ordem. Com dois templates no host vale a mais nova; a outra vai com "twin". */
-	private static function batteryState(array $battery, array $items, array $values, array $problems): array {
+	private static function batteryState(array $battery, array $items, array $values, array $problems, ?float $usual = null): array {
 		$titles = [
 			'charge' => ['Carga', '%'], 'health' => ['Saúde da bateria', '%'], 'state' => ['Situação', ''], 'ac' => ['Rede elétrica', ''], 'left' => ['Autonomia', ''],
 			'volts' => ['Tensão da bateria', 'V'], 'out' => ['Tensão de saída', 'V'], 'current' => ['Corrente', 'A'], 'temp' => ['Temperatura', '°C'],
@@ -246,6 +252,11 @@ class MapDevice extends Base {
 			$itemids = array_keys($battery, $read, true);
 			usort($itemids, static fn($a, $b): int => [$values[$b]['lastclock'] ?? 0, $a] <=> [$values[$a]['lastclock'] ?? 0, $b]);
 
+			if ($read === 'left') {
+				$result = array_merge($result, self::autonomy($battery, $items, $values, $problems, $usual));
+				continue;
+			}
+
 			foreach ($itemids as $i => $itemid) {
 				$value = $values[$itemid]['lastvalue'] ?? null;
 
@@ -254,9 +265,7 @@ class MapDevice extends Base {
 					$value = match (true) {
 						$read === 'state' => ['Carregando', 'Descarregando', 'Online', 'Offline'][(int) $number] ?? (string) $value,
 						$read === 'ac' => (int) $number === 0 ? 'Sem energia' : 'Com energia',
-						// Só há autonomia a estimar com a bateria em uso.
-						$read === 'left' && $number <= 0 => 'Na rede elétrica',
-						$read === 'left' || $read === 'outage_time' => convertUnits(['value' => $value, 'units' => 's']),
+						$read === 'outage_time' => convertUnits(['value' => $value, 'units' => 's']),
 						$read === 'outages' => (string) (int) $number,
 						$units === '' => (int) $number === 0 ? 'Normal' : 'Em alarme',
 						// Um template conta a corrente de saída como negativa e o outro, como positiva: o sentido já está na situação.
@@ -270,6 +279,73 @@ class MapDevice extends Base {
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Quanto tempo a bateria segura o local: a energia que ela tem dividida pelo consumo.
+	 * Descarregando, vale a corrente de agora. Na rede elétrica a corrente é zero: vale o consumo das últimas quedas.
+	 */
+	private static function autonomy(array $battery, array $items, array $values, array $problems, ?float $usual): array {
+		$now = [];
+		$own = null;
+
+		foreach ($battery as $itemid => $read) {
+			$value = $values[$itemid] ?? null;
+
+			if ($value && time() - $value['lastclock'] <= self::STALE_TRAFFIC && $value['lastclock'] > ($now[$read][1] ?? 0)) {
+				$now[$read] = [(float) $value['lastvalue'], (int) $value['lastclock']];
+			}
+			if ($read === 'left' || ($read === 'current' && $own === null)) {
+				$own = $itemid;
+			}
+		}
+
+		if ($own === null || !isset($now['charge'], $now['state']) || (int) $now['state'][0] === 3) {
+			return [];
+		}
+
+		$running = (int) $now['state'][0] === 1;
+		$current = abs($now['current'][0] ?? 0);
+		$live = $running && $current >= .5;
+		$load = $live ? $current : $usual;
+		$value = 'Sem estimativa';
+		$note = 'sem queda para medir o consumo';
+
+		if ($load) {
+			$minutes = $now['charge'][0] / 100 * ($now['health'][0] ?? 100) / 100 * self::BATTERY_AH / $load * 60;
+			// De 5 em 5 minutos quando falta muito: mais do que isso seria uma precisão que a conta não tem.
+			$minutes = (int) ($minutes >= 60 ? round($minutes / 5) * 5 : floor($minutes));
+			$value = $minutes >= 60 ? intdiv($minutes, 60).' h'.($minutes % 60 ? ' '.($minutes % 60).' min' : '') : $minutes.' min';
+			$amps = str_replace('.', ',', (string) round($load, 1)).' A';
+			$note = 'com consumo de '.$amps;
+		}
+
+		return [['name' => 'Autonomia', 'value' => $value, 'note' => $note] + self::reading($own, $items, $values, $problems) + ['kind' => 'battery', 'read' => 'left']];
+	}
+
+	/** Consumo do local em A, medido nas últimas horas em que a bateria foi usada. null se ainda não houve queda. */
+	private static function usualLoad(array $battery, array $items): ?float {
+		$itemids = array_keys($battery, 'current', true);
+		$rows = $itemids
+			? API::Trend()->get(['output' => ['itemid', 'clock', 'value_min', 'value_max'], 'itemids' => $itemids, 'time_from' => time() - self::LOAD_DAYS * SEC_PER_DAY]) ?: []
+			: [];
+		$hours = [];
+
+		foreach ($rows as $row) {
+			// Os templates com "battery.current" contam a saída como negativa. Nos dois, o outro sinal é a recarga.
+			$amps = str_ends_with($items[$row['itemid']]['key_'], 'battery.current') ? -$row['value_min'] : (float) $row['value_max'];
+
+			if ($amps >= .5) {
+				$hours[(int) $row['clock']] = max($hours[(int) $row['clock']] ?? 0, $amps);
+			}
+		}
+
+		krsort($hours);
+		$loads = array_slice(array_values($hours), 0, self::LOAD_HOURS);
+		sort($loads);
+		$count = count($loads);
+
+		return $count ? ($loads[intdiv($count - 1, 2)] + $loads[intdiv($count, 2)]) / 2 : null;
 	}
 
 	/**

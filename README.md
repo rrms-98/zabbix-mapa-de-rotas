@@ -4,7 +4,7 @@
 
 **A rede óptica no mapa, com o estado das portas ao vivo, dentro do próprio Zabbix.**
 
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-2.04-0275b8)](CHANGELOG.md)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-2.05-0275b8)](CHANGELOG.md)
 [![Zabbix](https://img.shields.io/badge/Zabbix-7.0%20ou%20mais%20novo-d40000)](docs/instalacao.md#requisitos)
 [![Banco](https://img.shields.io/badge/banco-PostgreSQL%20%7C%20MySQL-336791)](docs/instalacao.md#requisitos)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-2ea44f)](LICENSE)

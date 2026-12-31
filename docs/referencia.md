@@ -122,6 +122,8 @@ A bateria não informa o modelo por SNMP: o módulo a reconhece pelas chaves. O 
 
 Para ser reconhecida, o host precisa ter `status.saude_bateria` e `tensao.saida`, ou `battery.soh` e `battery.protection.undervoltage`. Com dois templates no mesmo host, vale a leitura mais nova de cada tipo.
 
+A **autonomia** é a energia que resta (carga × saúde × 100 Ah) dividida pelo consumo. Com a bateria em uso, vale a corrente de agora. Na rede elétrica a corrente é zero: vale a mediana das 10 últimas horas com queda, nos últimos 90 dias, tirada das médias por hora (*trends*) da corrente. Sem nenhuma queda nesse período, o painel mostra "Sem estimativa".
+
 ## Permissões
 
 | Ação | User | Admin | Super admin |
