@@ -74,7 +74,7 @@ Clique em um local do mapa para abrir o rack, ou no nome do host no painel da ro
 ![Equipamento em 3D](imagens/equipamento-3d.webp)
 
 - Troque de equipamento pelos nomes no topo.
-- O **Rack** mostra o armário do local com todos os equipamentos. As opções citadas abaixo ficam na engrenagem, no topo:
+- O **Rack** mostra o armário do local com todos os equipamentos. As opções citadas abaixo ficam no botão **Opções**, no topo:
   - Clique num equipamento para aproximar, e em **Abrir equipamento** para ver a lista de portas e os alertas dele.
   - Com o equipamento perto, clique numa porta, fonte ou ventilador: os dados abrem ao lado, com os gráficos de tráfego e de potência óptica. **Esc** volta um passo por vez.
   - Clique na porta para abrir ou fechar. **Tirar as portas** e **Tirar as laterais** valem só na sua tela.

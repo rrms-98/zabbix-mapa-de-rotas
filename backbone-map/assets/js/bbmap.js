@@ -102,6 +102,12 @@
 		close: '<path d="M5 7.500l5 5 5-5"/>',
 		plus: '<path d="M10 4v12M4 10h12"/>',
 		shield: '<path d="M10 2.500 16 5v4.500c0 4-2.600 6.700-6 8-3.400-1.300-6-4-6-8V5z"/>',
+		door: '<path d="M4 17.500V2.500h8v15M2 17.500h16M12 4.500l4 1.200v11.800M9.300 10h.01"/>',
+		doorless: '<path d="M4 17.500v-15h12v15M2 17.500h16"/><path d="M8 8l4 4M12 8l-4 4"/>',
+		sides: '<path d="M7 3h6v14H7z"/><path d="M4 5v10M16 5v10" stroke-dasharray="2 2.200"/>',
+		sort: '<path d="M9 5h8M9 10h8M9 15h8M4.500 4v12M2.500 6l2-2 2 2M2.500 14l2 2 2-2"/>',
+		sensor: '<path d="M8 11.500V4a2 2 0 0 1 4 0v7.500a3.500 3.500 0 1 1-4 0zM10 8v6"/>',
+		edit: '<path d="M3 17l.8-3.600L13.500 3.700l2.800 2.800-9.700 9.700zM11.500 5.700l2.800 2.800"/>',
 		search: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/>'
 	};
 	const icon = (name) => {
@@ -3076,16 +3082,27 @@
 			return el('button', {type: 'button', class: 'bb-host-link bb-end-host', title: 'Ver o equipamento em 3D', onclick: () => this.openDevice(hostid, name)}, el('span', {}, name), icon('device'));
 		}
 
-		/* Equipamentos de um local no topo da janela: o rack e um botão para cada um. "current": o host aberto, ou nada no rack. */
+		/* Linha do menu da engrenagem: ícone, nome e, se ajudar, o que ela faz. */
+		gearOption(name, text, run, note = null) {
+			return el('button', {type: 'button', class: 'bb-device-option', onclick: run}, icon(name), el('span', {}, el('span', {class: 'bb-option-name'}, text), note && el('small', {}, note)));
+		}
+
 		/* Engrenagem no topo da janela, com as configurações dentro. "menu" fica com hidden quando está fechado. */
 		gearMenu(menu, label) {
 			menu.classList.add('bb-device-menu');
 			menu.hidden = true;
 			const show = (on) => { menu.hidden = !on; gear.setAttribute('aria-expanded', String(on)); };
-			const gear = el('button', {type: 'button', class: 'bb-icon', title: label, 'aria-label': label, 'aria-expanded': 'false', onclick: () => {
+			const gear = el('button', {type: 'button', class: 'bb-gear-open', title: label, 'aria-label': label, 'aria-expanded': 'false', onclick: () => {
 				show(menu.hidden);
 				if (!menu.hidden) menu.querySelector('button')?.focus({preventScroll: true});
-			}}, icon('settings'));
+			}}, icon('settings'), el('span', {}, 'Opções'), icon('close'));
+			// As setas andam pelas opções, como em qualquer menu.
+			menu.addEventListener('keydown', (e) => {
+				const all = [...menu.querySelectorAll('button')], step = {ArrowDown: 1, ArrowUp: -1}[e.key], at = all.indexOf(document.activeElement);
+				if (!step || at < 0) return;
+				e.preventDefault();
+				all[(at + step + all.length) % all.length].focus();
+			});
 			const node = el('div', {class: 'bb-device-gear'}, gear, menu);
 			node.close = () => { if (menu.hidden) return false; if (menu.contains(document.activeElement)) gear.focus({preventScroll: true}); show(false); return true; };
 			node.addEventListener('focusout', (e) => { if (e.relatedTarget && !node.contains(e.relatedTarget)) show(false); });
@@ -3094,6 +3111,7 @@
 			return node;
 		}
 
+		/* Equipamentos de um local no topo da janela: o rack e um botão para cada um. "current": o host aberto, ou nada no rack. */
 		hostsBar(place, current = null) {
 			const bar = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
 			const tab = (key, on, title, open, ...content) => el('button', {type: 'button', 'data-host': key, 'aria-pressed': String(on), title, onclick: () => {
@@ -3104,8 +3122,8 @@
 			bar.refresh = () => {
 				const focus = bar.contains(document.activeElement) && document.activeElement.dataset.host, now = this.objects.get(place.objectid) || place;
 				const list = this.hostStates(now).filter(({host_name}) => host_name);
-				bar.replaceChildren(tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), 'Rack'),
-					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), one.host_name)));
+				bar.replaceChildren(tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), el('span', {}, 'Rack')),
+					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.host_name))));
 				bar.hidden = !list.length;
 				if (focus) bar.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
 			};
@@ -3366,18 +3384,18 @@
 			// Embaixo: o equipamento de que a câmera se aproximou, ou a dica do que fazer.
 			const drawTools = () => {
 				gear.hidden = !view?.ready && !edit;
-				if (!view?.ready) { tools.replaceChildren(...edit ? [button('Editar local', change, 'bb-device-option')] : []); return; }
+				if (!view?.ready) { tools.replaceChildren(...edit ? [this.gearOption('edit', 'Editar local', change, 'Nome, lugar e equipamentos')] : []); return; }
 				const {doors, sides, opened, bare, near} = view.parts(), focus = tools.contains(document.activeElement) && document.activeElement.dataset.key, item = near && items.find(({key}) => key === near);
-				const tool = (key, text, run) => { const node = button(text, run, 'bb-device-option'); node.dataset.key = key; return node; };
+				const tool = (key, name, text, run, note) => { const node = this.gearOption(name, text, run, note); node.dataset.key = key; return node; };
 				const looks = [
-					doors && !bare.doors && tool('open', opened ? 'Fechar a porta' : 'Abrir a porta', () => view.set({opened: !opened})),
-					doors && tool('doors', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
-					sides && tool('sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}}))
+					doors && !bare.doors && tool('open', 'door', opened ? 'Fechar a porta' : 'Abrir a porta', () => view.set({opened: !opened})),
+					doors && tool('doors', 'doorless', bare.doors ? 'Pôr as portas' : 'Tirar as portas', () => view.set({bare: {doors: !bare.doors}})),
+					sides && tool('sides', 'sides', bare.sides ? 'Pôr as laterais' : 'Tirar as laterais', () => view.set({bare: {sides: !bare.sides}}))
 				].filter(Boolean), saved = edit && !sorting ? [
-					tool('sort', 'Organizar', () => arrange()),
-					tool('sensors', 'Sensores do local', () => { gear.close(); if (!setup.hidden) closeSetup(); if (view.near) zoom(); over.editSensors(); }),
-					tool('setup', 'Configurar o rack', () => { gear.close(); setup.hidden ? openSetup() : closeSetup(); }),
-					tool('edit', 'Editar local', change)
+					tool('sort', 'sort', 'Organizar', () => arrange(), 'O U de cada um e outras peças'),
+					tool('sensors', 'sensor', 'Sensores do local', () => { gear.close(); if (!setup.hidden) closeSetup(); if (view.near) zoom(); over.editSensors(); }, 'Temperatura e energia no resumo'),
+					tool('setup', 'rack', 'Configurar o rack', () => { gear.close(); setup.hidden ? openSetup() : closeSetup(); }, 'Tamanho em U, portas e laterais'),
+					tool('edit', 'edit', 'Editar local', change, 'Nome, lugar e equipamentos')
 				] : [];
 				tools.replaceChildren(...looks.length ? [el('h5', {}, 'Só na sua tela'), ...looks] : [], ...saved.length ? [el('h5', {}, 'Para todos'), ...saved] : []);
 				gear.hidden = !tools.children.length;
@@ -3781,12 +3799,11 @@
 			// Outros equipamentos do mesmo local: um botão para cada um.
 			const place = this.placeOf(hostid), hosts = place && this.hostsBar(place, hostid), drawHosts = () => hosts.refresh();
 			// O painel do local fica atrás desta janela: a edição dele começa daqui também.
-			const change = edit && place && this.mode === 'view' && button('Editar local', () => {
+			const change = edit && place && this.mode === 'view' && this.gearOption('edit', 'Editar local', () => {
 				const now = this.objects.get(place.objectid);
 				close();
 				if (now) this.objectForm(clone(now));
-			}, 'bb-device-option');
-			if (change) change.title = 'Mudar o nome, o lugar e os equipamentos deste local';
+			}, 'Nome, lugar e equipamentos');
 			const gear = change && this.gearMenu(el('div', {}, change), 'Opções do equipamento');
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), place && hosts, faces, gear,
