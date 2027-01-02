@@ -3132,6 +3132,9 @@
 			super(box, {lens: 14}, 'row', paths, on);
 			this.cells = cells.map(({id, items, frame}) => ({id, rack: new Rack(box, items, frame, paths, {...on, change() {}})}));
 			cells.forEach(({frame}, i) => { this.cells[i].rack.title = frame.name || ''; });
+			this.flags = new Map(); // equipamento => cor do alerta
+			this.moving = false; // arrastar move o equipamento também sem o Ctrl
+			this.held = this.lit = null;
 		}
 
 		async load(progress) {
@@ -3172,6 +3175,7 @@
 			// A sombra, última coisa posta na cena, acompanha o primeiro rack quando ele sai do lugar.
 			this.cells[0].rack.scene.attach(this.scene.children[this.scene.children.length - 1]);
 			this.look(kit);
+			this.sort();
 			await prepare(this);
 		}
 
@@ -3179,16 +3183,137 @@
 
 		/* Contorna um equipamento na cor do alerta, ou tira o contorno. */
 		flag(id, key, color) {
-			const edge = this.rack(id).units.get(key)?.edge;
-			if (!edge) return;
-			edge.visible = !!color;
-			if (color) edge.material.color.set(color);
+			if (!this.rack(id).units.has(key)) return;
+			this.flags.set(key, color);
+			this.tint();
+		}
+
+		/* Contornos: o equipamento que o mouse pega e, nos outros, a cor do alerta. */
+		tint() {
+			const now = this.held || this.lit;
+			for (const {rack} of this.cells) for (const [key, {edge}] of rack.units) {
+				const color = now?.units.some((one) => one.key === key) ? COLORS.select : this.flags.get(key);
+				if (!edge) continue;
+				edge.visible = !!color;
+				if (color) edge.material.color.set(color);
+			}
 			this.draw();
 		}
 
 		outline() {
-			for (const {id, edge} of this.cells) edge.visible = id === this.over;
+			for (const {id, edge} of this.cells) edge.visible = id === this.over && !this.held && !this.lit;
 			this.draw();
+		}
+
+		grabs(e) { return (this.moving || e.ctrlKey || e.metaKey) && !!this.on.free?.(); }
+
+		/* Equipamento ou peça embaixo do mouse: {cell, block}. */
+		grip(e) {
+			const id = this.at(e);
+			if (id === null) return null;
+			const key = this.ray.intersectObjects(this.cells.flatMap(({rack}) => [...rack.units.values()].map(({hit}) => hit).filter(Boolean)), false)[0]?.object.userData.id;
+			const cell = this.cells.find(({rack}) => rack.units.has(key));
+			// De lado, o rack da frente esconde o que está no de trás.
+			return cell?.id === id ? {cell, block: [...cell.rack.blocks.values()].find(({units}) => units.some((one) => one.key === key))} : null;
+		}
+
+		/* Onde cada um está: Map(hostid => {id do rack, u guardado, at em que aparece}). */
+		seats() { return new Map(this.cells.flatMap(({id, rack}) => [...rack.blocks].map(([hostid, {u, at}]) => [hostid, {id, u, at: u === 0 ? 0 : at}]))); }
+
+		/* Passa um equipamento para outro rack, sem remontar nenhum dos dois. */
+		hand(block, from, to) {
+			if (from === to) return;
+			from.rack.blocks.delete(block.hostid);
+			to.rack.blocks.set(block.hostid, block);
+			from.rack.placed = from.rack.placed.filter((one) => !block.units.includes(one));
+			to.rack.placed.push(...block.units);
+			for (const {key, unit, group, tray} of block.units) {
+				from.rack.units.delete(key);
+				to.rack.units.set(key, unit);
+				to.rack.scene.add(group);
+				for (const node of [tray, unit.hit]) if (node) to.rack.shell.add(node);
+			}
+		}
+
+		/* Põe todos nestes lugares e remonta só os racks que mudaram: a profundidade do armário segue os equipamentos. */
+		settle(seats, changed = new Set()) {
+			for (const [hostid, {id, u}] of seats) {
+				const from = this.cells.find(({rack}) => rack.blocks.has(hostid)), to = this.cells.find((cell) => cell.id === id), block = from?.rack.blocks.get(hostid);
+				if (!block || !to) continue;
+				if (from !== to || block.u !== u) changed.add(from).add(to);
+				this.hand(block, from, to);
+				block.u = u;
+			}
+			for (const {rack} of changed) {
+				rack.arrange(rack.frameNow);
+				if (rack.sign) rack.sign.visible = false;
+			}
+			this.tint();
+		}
+
+		/* Com Ctrl, ou com "moving" ligado, arrastar leva o equipamento para outro U ou outro rack. */
+		sort() {
+			const canvas = this.renderer.domElement, {T} = this;
+			let plane = null, first = null, home = null, cell = null, from = 0, bare = false;
+			const point = (e) => { this.at(e); return this.ray.ray.intersectPlane(plane, new T.Vector3()); };
+			const doors = (off) => { if (bare !== off) { bare = off; for (const {rack} of this.cells) { rack.bare.doors = off; rack.dress(); } } };
+			// Na fase de captura: tem de chegar antes do controle que gira a câmera.
+			this.box.addEventListener('pointerdown', (e) => {
+				if (this.held || e.button || !this.grabs(e)) return;
+				const found = this.grip(e);
+				if (!found) return;
+				const {block} = found, back = this.camera.position.z < this.center.z;
+				plane = new T.Plane(new T.Vector3(0, 0, 1), back ? Math.max(...block.units.map(({depth}) => depth)) : 0);
+				first = point(e);
+				if (!first) return;
+				home = cell = found.cell;
+				from = block.at;
+				this.held = block;
+				this.wasPosed = this.posed;
+				this.controls.enabled = false;
+				canvas.setPointerCapture(e.pointerId);
+				this.outline();
+				this.tint();
+			}, true);
+			this.box.addEventListener('pointermove', (e) => {
+				if (!this.held) return;
+				const now = point(e), block = this.held;
+				if (!now) return;
+				let to = this.cells.reduce((a, b) => Math.abs(b.x - now.x) < Math.abs(a.x - now.x) ? b : a), u = to.rack.gap(block.size, from + Math.round((now.y - first.y) / RACK_U), block.hostid);
+				// Sem lugar neste rack: volta para onde estava, e a dica avisa.
+				this.full = u ? null : to.id;
+				if (!u) { to = home; u = from; }
+				if (to === cell && u === block.at) return;
+				// A porta fechada esconderia o equipamento.
+				doors(true);
+				this.hand(block, cell, to);
+				cell = to;
+				to.rack.lift(block, u);
+				this.draw();
+			}, true);
+			const drop = () => {
+				if (!this.held) return;
+				const block = this.held, moved = cell !== home || block.at !== from, racks = [home, cell];
+				this.held = this.lit = this.full = null;
+				this.controls.enabled = true;
+				doors(false);
+				this.outline();
+				this.tint();
+				if (moved) this.on.moved(block.hostid, racks.map(({id}) => id), from);
+			};
+			for (const name of ['pointerup', 'pointercancel']) this.box.addEventListener(name, drop, true);
+			const over = (e, found) => {
+				const lit = found?.block || null;
+				if (lit !== this.lit) { this.lit = lit; this.outline(); this.tint(); }
+				this.on.grip?.(this.held || lit, e);
+			};
+			canvas.addEventListener('pointermove', (e) => {
+				if (this.held) { canvas.style.cursor = 'grabbing'; over(e, {block: this.held}); return; }
+				const ready = !e.buttons && this.grabs(e), found = ready ? this.grip(e) : null;
+				if (ready) canvas.style.cursor = found ? 'move' : 'grab';
+				over(e, found);
+			});
+			canvas.addEventListener('pointerleave', (e) => { if (!this.held) over(e, null); });
 		}
 
 		at(e) {

@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 02/01/2027
 
+- **2.09** — Mover equipamentos entre racks. Com todos os racks em fileira, **Ctrl** + clique num equipamento ou numa peça, segure e arraste até o U do outro rack; ou use o botão **Mover equipamentos**, que dispensa o **Ctrl**. Dentro do rack, com o equipamento aproximado, **Mudar de rack** leva sem arrastar. Grava na hora e oferece **Desfazer**, que agora fica mais tempo na tela.
 - **2.08** — Mover no rack sem abrir o **Organizar**: **Ctrl** + clique num equipamento, segure e arraste até o U. Grava ao soltar e oferece **Desfazer**.
   Nome do rack: aparece numa placa em cima dele, no 3D, e na aba do topo. Agora também vale para local com um rack só, em **Opções** > **Configurar o rack**.
   Fonte Huawei ETP4890 em 3D, no rack e sozinha: os retificadores entram conforme a quantidade que o Zabbix lê e os LEDs seguem o estado. Tensão da rede, tensão e corrente de saída, uso e autonomia aparecem no topo e em gráficos.

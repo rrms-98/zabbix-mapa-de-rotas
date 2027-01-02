@@ -1718,6 +1718,37 @@
 		/* Rack de um equipamento ou de uma peça. Rack que não existe mais vale como o primeiro. */
 		rackOf(object, id) { return object?.info?.racks?.some((rack) => rack.id === id) ? id : ''; }
 
+		/* Grava o U e o rack de alguns equipamentos e peças: Map(hostid ou "piece:id" => {id do rack, u}). Os outros ficam onde estão, também os que esta pessoa não pode ver. */
+		async saveSeats(place, seats) {
+			const now = this.objects.get(place.objectid) || place, rack = {}, spot = {};
+			for (const {hostid, u: old, r} of this.hostsOf(now)) {
+				const {id, u} = seats.get(hostid) || {id: this.rackOf(now, r), u: old};
+				if (u != null) rack[hostid] = u;
+				if (id) spot[hostid] = id;
+			}
+			const pieces = (now.info?.pieces || []).map(({rack: from, ...piece}) => {
+				const {id, u} = seats.get('piece:' + piece.id) || {id: this.rackOf(now, from), u: piece.u};
+				return {...piece, u, ...id && {rack: id}};
+			});
+			await this.edit('save_info', {objectid: place.objectid, info: {rack, spot, pieces}});
+			// O mesmo aqui, sem esperar a próxima leitura do mapa.
+			const kept = this.objects.get(place.objectid);
+			if (!kept) return;
+			kept.info = {...kept.info, pieces};
+			for (const host of kept.hosts || [kept]) {
+				host.u = rack[host.hostid] ?? null;
+				if (spot[host.hostid]) host.r = spot[host.hostid]; else delete host.r;
+			}
+		}
+
+		/* U livre mais alto de um rack, pelo que está guardado. Quem não tem U informado não conta. */
+		freeUnit(object, pieces, id, size) {
+			const rack = this.racksOf(object).find((one) => one.id === id);
+			const taken = [...this.hostsOf(object).filter((host) => host.u && this.rackOf(object, host.r) === id).map(({u}) => ({u, size: 1})), ...pieces.filter((piece) => this.rackOf(object, piece.rack) === id)];
+			for (let u = rack.size - size + 1; u > 0; u--) if (!taken.some((one) => u < one.u + one.size && one.u < u + size)) return u;
+			throw new Error(`Não há espaço livre no ${rack.name}.`);
+		}
+
 		/* Pior situação dos equipamentos de um rack. */
 		rackState(object, id) {
 			const states = this.hostStates(object).filter((host) => this.rackOf(object, host.r) === id).map(({state}) => state);
@@ -2149,7 +2180,7 @@
 			this.toast?.remove();
 			this.toast = el('div', {class: 'bb-toast' + (error ? ' bb-error' : ''), role: 'alert'}, text, action && button(action[0], action[1]));
 			this.root.append(this.toast);
-			this.messageTimer = setTimeout(() => this.toast.remove(), error ? 8000 : 4000);
+			this.messageTimer = setTimeout(() => this.toast.remove(), error || action ? 8000 : 4000);
 		}
 
 		setBar(...content) {
@@ -3424,7 +3455,8 @@
 			this.closeDevice?.();
 			const now = () => this.objects.get(place.objectid) || place, racks = this.racksOf(place), list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
 			let view = null, closed = false, side = 'front', cells = [], leaving = false, done = 0, fresh = false;
-			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando os racks…'), names = el('div', {class: 'bb-rack-names bb-row-names'}), legend = el('div', {class: 'bb-device-legend bb-rack-legend'}, el('span', {}, 'Clique num rack para abrir. Arraste para girar.'));
+			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando os racks…'), names = el('div', {class: 'bb-rack-names bb-row-names'}), legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
+			let saving = false, placing = false; // placing: arrastar move equipamentos, sem precisar do Ctrl
 			const edit = this.config.can_edit && this.mode === 'view', tools = el('div', {}), gear = this.gearMenu(tools, 'Opções do local'), time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place, null, 'row');
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
 			const mine = (id) => this.hostStates(now()).filter(({host_name, r}) => host_name && this.rackOf(now(), r) === id);
@@ -3435,7 +3467,7 @@
 				leaving = true;
 				// O mesmo lugar que o resumo do rack vai ocupar, para a imagem não pular na troca.
 				const wide = box.clientWidth, cover = innerWidth > 900 ? Math.min(wide * .56, 980) : 0;
-				over.node.hidden = names.hidden = true;
+				over.node.hidden = names.hidden = hint.hidden = true;
 				view.fly(id, cover, (still) => { if (!closed) this.openRack(now(), id, null, still); });
 			};
 			const over = this.rackOverview(place, list, facts, {
@@ -3459,9 +3491,11 @@
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Racks de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
-				el('div', {class: 'bb-rack-main bb-row-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend), over.node));
+				el('div', {class: 'bb-rack-main bb-row-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), over.node));
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
 				if (gear.close()) return true;
+				if (view?.held) return true;
+				if (placing) { place3d(false); return true; }
 				if (over.editing) { over.cancel(); node.focus({preventScroll: true}); return true; }
 				return false;
 			});
@@ -3484,6 +3518,48 @@
 				fresh = true;
 			};
 			const stateNow = (hostid) => this.hostStates(now()).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
+			const drawLegend = () => {
+				const held = legend.contains(document.activeElement), some = cells.some(({items}) => items.length);
+				legend.replaceChildren(...placing ? [button('Concluir', () => place3d(false), ''), el('span', {}, 'Arraste um equipamento para outro rack ou outro U. Cada mudança já vale para todos.')]
+					: [edit && some && button('Mover equipamentos', () => place3d(true), ''), el('span', {class: edit && some ? 'bb-device-tip' : ''}, 'Clique num rack para abrir. Arraste para girar.'), edit && some && el('span', {class: 'bb-device-tip'}, 'Ctrl + clique e arraste leva a outro rack.')].filter(Boolean));
+				if (held) legend.querySelector('button')?.focus({preventScroll: true});
+			};
+			const place3d = (on) => {
+				if (!view?.ready || leaving) return;
+				if (over.editing) over.cancel();
+				placing = view.moving = on;
+				hint.hidden = true;
+				drawLegend();
+			};
+			const nameOf = (hostid) => cells.flatMap(({items}) => items).filter((item) => item.hostid === hostid).map(({host_name, name}) => host_name || name)[0];
+			const rackName = (id) => racks.find((rack) => rack.id === id).name;
+			/* Um equipamento foi solto em outro lugar. Grava na hora e oferece desfazer. */
+			const dropped = async (hostid, touched, from) => {
+				const all = view.seats(), here = all.get(hostid), before = new Map(), seats = new Map();
+				hint.hidden = true;
+				// Quem estava em posição automática nesses racks passa a ter um U, para não sair do lugar.
+				for (const [one, {id, u, at}] of all) if (touched.includes(id)) {
+					before.set(one, one === hostid ? {id: touched[0], u} : {id, u});
+					seats.set(one, {id, u: at});
+				}
+				const apply = async (next, old, text, action = null) => {
+					if (saving) return;
+					saving = true;
+					if (!closed) view.settle(next, new Set(view.cells.filter(({id}) => touched.includes(id))));
+					try {
+						await this.saveSeats(place, next);
+						this.message(text, false, action);
+					}
+					catch (e) { if (!closed) view.settle(old); this.message(e.message, true); }
+					saving = false;
+					if (closed || leaving) return;
+					cells = cellsNow();
+					paint();
+				};
+				const [home] = touched, name = nameOf(hostid);
+				await apply(seats, before, home === here.id ? `${name} está no U ${here.at}.` : `${name} foi para ${rackName(here.id)}, U ${here.at}.`,
+					['Desfazer', async () => { await apply(before, seats, 'Voltou ao lugar de antes.'); if (closed) this.openRow(now()); }]);
+			};
 			const paint = () => {
 				if (closed || leaving) return;
 				hosts.refresh();
@@ -3508,15 +3584,25 @@
 				if (closed || leaving) return;
 				cells = cellsNow();
 				over.node.hidden = false;
-				const mine = view = new BbDevice.Row(box, cells, this.config.device, {pick: (id) => { if (id !== null) choose(id); }, hover() {}, blink: () => this.anim.enabled,
+				const mine = view = new BbDevice.Row(box, cells, this.config.device, {pick: (id) => { if (id !== null) choose(id); }, hover() {}, free: () => edit && view.ready && !saving && !leaving && !over.editing, moved: dropped,
+					grip: (block, e) => {
+						hint.hidden = !block;
+						if (!block) return;
+						const {id, at} = view.seats().get(block.hostid), {size} = block, area = box.getBoundingClientRect();
+						hint.textContent = view.held && view.full != null ? `Sem espaço em ${rackName(view.full)}` : `${nameOf(block.hostid)} · ${view.held ? `${rackName(id)} · ${size > 1 ? `U ${at}–${at + size - 1}` : `U ${at}`}` : 'segure e arraste'}`;
+						hint.style.left = Math.max(4, Math.min(e.clientX - area.left + 12, area.width - hint.offsetWidth - 4)) + 'px';
+						hint.style.top = Math.max(4, Math.min(e.clientY - area.top + 16, area.height - hint.offsetHeight - 4)) + 'px';
+					}, blink: () => this.anim.enabled,
 					cover: () => !over.node.hidden && getComputedStyle(over.node).position === 'absolute' ? over.node.offsetWidth : 0,
 					place: (spots) => { for (const {id, x, y, wide} of spots) { const label = names.querySelector(`[data-rack="r:${id}"]`); if (label) { label.classList.toggle('bb-row-thin', wide < 100); label.style.maxWidth = Math.max(60, wide + 8) + 'px'; label.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(44, y - 8))}px) translate(-50%, -100%)`; } } }});
 				paint();
 				return mine.load((part) => { if (view === mine) state.textContent = `Carregando os racks… ${Math.round(part * 100)}%`; }).then(() => {
 					if (closed || view !== mine) return;
 					view.ready = true;
+					view.moving = placing;
 					state.hidden = true;
 					if (side === 'back') view.face('back', false);
+					drawLegend();
 					paint();
 				});
 			};
@@ -3539,9 +3625,11 @@
 			reading.then(() => {
 				if (closed || leaving) return;
 				const parts = (all) => all.flatMap(({items}) => items.filter(({piece}) => !piece).map(({key, model}) => key + model)).join();
-				if (known && parts(cellsNow()) === parts(cells)) return paint();
+				// No meio de uma mudança de lugar o desenho não é refeito.
+				if (known && (saving || view?.held || parts(cellsNow()) === parts(cells))) return paint();
 				view?.close();
 				state.hidden = false;
+				hint.hidden = true;
 				return build();
 			}).catch(failed);
 		}
@@ -3560,6 +3648,7 @@
 			const aside = el('aside', {class: 'bb-rack-part', hidden: true, 'aria-label': 'Dados da peça'}), hint = el('div', {class: 'bb-device-hint', hidden: true});
 			let sorting = null; // modo Organizar: {dirty, moved, focus, end}
 			let part = null; // peça com os dados ao lado: {key, id}
+			let going = false; // escolhendo o rack para onde vai o equipamento aproximado
 			let frame = {...BbDevice.RACK, ...rackid ? place.info.racks.find(({id}) => id === rackid) : place.info?.frame};
 			delete frame.id;
 			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; if (part) setPart(null); view?.face(value); if (view?.ready) drawTools(); }});
@@ -3624,7 +3713,8 @@
 				tools.replaceChildren(...looks.length ? [el('h5', {}, 'Só na sua tela'), ...looks] : [], ...saved.length ? [el('h5', {}, 'Para todos'), ...saved] : []);
 				gear.hidden = !tools.children.length;
 				if (focus) tools.querySelector(`[data-key="${focus}"]`)?.focus({preventScroll: true});
-				legend.replaceChildren(...item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), edit && button('Mudar o U', () => arrange(item.hostid)), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
+				legend.replaceChildren(...item && going ? [el('strong', {}, item.name), el('span', {}, 'Levar para'), ...racksNow().filter(({id}) => id !== rackid).map(({id, name}) => button(name, () => send(item, id))), button('Cancelar', () => { going = false; drawTools(); }, 'btn-link')]
+					: item ? [el('strong', {}, item.name), !item.piece && button('Abrir equipamento', () => open(near), ''), edit && button('Mudar o U', () => arrange(item.hostid)), edit && racksNow().length > 1 && button('Mudar de rack', () => { going = true; drawTools(); legend.querySelector('button')?.focus({preventScroll: true}); }), button('Ver o rack todo', () => zoom()), !part && item.model && el('span', {class: 'bb-device-tip'}, 'Clique numa porta para ver os dados dela.')].filter(Boolean)
 					: sorting ? [el('span', {}, 'Arraste um equipamento para mudar o U. Arraste fora dele para girar.')] : !items.length ? [el('span', {}, 'Arraste para girar.')] : [edit && button('Mover equipamentos', () => arrange()), items.some(({u}) => u == null) ? el('span', {}, 'Equipamento sem U informado fica em posição automática.') : el('span', {class: 'bb-device-tip'}, 'Clique num equipamento para aproximar. Arraste para girar.'), edit && el('span', {class: 'bb-device-tip'}, 'Ctrl + clique e arraste muda o U.')].filter(Boolean));
 				// O botão usado some da tela: sem isto, o Esc deixaria de funcionar.
 				if (!node.contains(document.activeElement)) node.focus({preventScroll: true});
@@ -3639,6 +3729,7 @@
 			// Aproxima de um equipamento, ou volta ao rack todo, e fecha os dados da peça.
 			const zoom = (key = null) => {
 				part = null;
+				going = false;
 				aside.hidden = true;
 				// Antes de mexer a câmera: ela conta com o espaço que o resumo ocupa.
 				over.node.hidden = !!key || !!sorting;
@@ -3885,6 +3976,26 @@
 				const seats = view.seats(), u = seats.get(hostid);
 				await apply(seats, before, [`${name} está no U ${u}.`, false, ['Desfazer', () => { if (!closed && !sorting && setup.hidden) apply(before, seats, ['Voltou ao lugar de antes.']); }]]);
 			};
+			/* Leva o equipamento aproximado para outro rack, em posição automática, e mostra esse rack. */
+			const send = async ({hostid, piece, host_name, name}, id) => {
+				if (saving) return;
+				saving = true;
+				try {
+					const now = this.objects.get(place.objectid) || place, before = new Map(), seats = new Map(), here = view.seats();
+					// Os que ficam não saem do lugar.
+					for (const [one, {u}] of view.blocks) { before.set(one, {id: rackid, u}); seats.set(one, {id: rackid, u: here.get(one)}); }
+					seats.set(hostid, {id, u: piece ? this.freeUnit(now, allPieces(), id, piece.size) : null});
+					const open = (to) => { if (this.objects.has(place.objectid)) this.openRack(this.objects.get(place.objectid), to); };
+					await this.saveSeats(place, seats);
+					if (!closed) open(id);
+					this.message(`${piece ? name : host_name} foi para ${racksNow().find((rack) => rack.id === id).name}.`, false, ['Desfazer', async () => {
+						try { await this.saveSeats(place, before); open(rackid); this.message('Voltou ao lugar de antes.'); }
+						catch (e) { this.message(e.message, true); }
+					}]);
+				}
+				catch (e) { this.message(e.message, true); }
+				saving = false;
+			};
 			/* Organizar: arrastar no desenho ou escrever o U na lista. Só vale para todos depois de salvar. */
 			const openSorter = () => {
 				if (view.near) zoom();
@@ -4004,13 +4115,7 @@
 					try {
 						const now = this.objects.get(place.objectid) || place, rack = rackSeats(now, seats, moves);
 						// No outro rack, o equipamento entra em posição automática e a peça, no U livre mais alto que se conhece.
-						const keep = allPieces().filter(({rack}) => !mine(rack)), target = (id) => racksNow().find((one) => one.id === id);
-						const free = (id, size) => {
-							const taken = [...this.hostsOf(now).filter((host) => host.u && this.rackOf(now, host.r) === id).map(({u}) => ({u, size: 1})), ...placed.filter((piece) => this.rackOf(now, piece.rack) === id)];
-							for (let u = target(id).size - size + 1; u > 0; u--) if (!taken.some((one) => u < one.u + one.size && one.u < u + size)) return u;
-							throw new Error(`Não há espaço livre no ${target(id).name}.`);
-						};
-						const placed = [...keep];
+						const placed = allPieces().filter(({rack}) => !mine(rack)), free = (id, size) => this.freeUnit(now, placed, id, size);
 						for (const {rack: from, ...piece} of pieces) {
 							const to = moves.get('piece:' + piece.id) ?? rackid;
 							placed.push({...piece, u: moves.has('piece:' + piece.id) ? free(to, piece.size) : seats.get('piece:' + piece.id), ...to && {rack: to}});
