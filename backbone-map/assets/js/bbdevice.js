@@ -1734,7 +1734,12 @@
 		maker.dispose();
 		room.traverse((node) => { node.geometry?.dispose(); node.material?.dispose(); });
 		scene.traverse((node) => { if (node.isLight) node.intensity *= .4; });
+		ground(T, scene, bounds);
+		return target;
+	};
 
+	/* Sombra no chão, embaixo de "bounds". */
+	const ground = (T, scene, bounds) => {
 		const canvas = document.createElement('canvas'), c = canvas.getContext('2d');
 		canvas.width = canvas.height = 256;
 		c.filter = 'blur(16px)';
@@ -1745,7 +1750,6 @@
 		floor.rotation.x = -Math.PI / 2;
 		floor.position.set(center.x, bounds.min.y - .02, center.z);
 		scene.add(floor);
-		return target;
 	};
 
 	const COLORS = {ok: '#1fc95a', high: '#f0b000', down: '#e02f2f', select: '#1a8cff'};
@@ -2305,6 +2309,10 @@
 		return group;
 	};
 
+	/* À direita do rack fica o espaço dos nomes. "cover": largura que o resumo ocupa. */
+	const namesWidth = (w, cover) => { const free = w - cover; return cover ? free >= 620 ? 300 : free >= 440 ? 210 : 0 : w >= 960 ? 340 : w >= 640 ? 230 : 0; };
+	const rackFar = ({high, deep}, half, aspect) => Math.max(high * 1.08 / 2 / half, 55 / (half * aspect)) + deep / 2;
+
 	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
 	   items: [{key, hostid, name, model: nome em MODELS ou nada, u, piece: {type, size, name} se não for equipamento}]. frame: como RACK.
 	   u é o U de baixo do host: 0 é fora do rack, e nada é posição automática. As unidades de uma pilha andam juntas. */
@@ -2321,31 +2329,51 @@
 		}
 
 		async load(progress) {
-			const kit = await library(full(this.lib)), {T} = kit, parts = this.items.map(() => 0);
+			const kit = await library(full(this.lib)), {T} = kit;
 			if (this.dead) return;
-			this.T = T;
 			this.scene = new T.Scene();
-			const made = await Promise.all(this.items.map(async (item, i) => {
-				const model = item.kit, done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
-				const device = model ? await create(kit, {...model, racked: true}, item.model, this.models, done) : item.piece ? accessory(T, item.piece) : this.plain(item);
-				done(1);
-				return device;
-			}));
+			const made = await this.make(kit, progress);
 			if (this.dead) { for (const device of made) this.scene.add(device); this.free(); return; }
 			this.renderer = new T.WebGLRenderer({antialias: true, alpha: true});
 			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 			lights(T, this.scene);
+			this.stand(made);
+			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
+			this.look(kit);
+			this.sort();
+			await prepare(this);
+		}
 
+		/* Os desenhos dos equipamentos e das peças. Modelos iguais, também de outros racks da fileira, dividem a mesma geometria e as mesmas imagens. */
+		async make(kit, progress, twins = new Map()) {
+			const T = this.T = kit.T, parts = this.items.map(() => 0);
+			this.twins = new Map();
+			return Promise.all(this.items.map(async (item, i) => {
+				const model = item.kit, done = (part) => { parts[i] = part; progress?.(parts.reduce((sum, one) => sum + one, 0) / parts.length); };
+				let device;
+				if (!model) device = item.piece ? accessory(T, item.piece) : this.plain(item);
+				// Só os que vêm de arquivo: os outros guardam funções próprias ou são refeitos quando uma placa muda.
+				else if (model.make || model.size || model.plug) device = await create(kit, {...model, racked: true}, item.model, this.models, done);
+				else {
+					const twin = twins.get(item.model), one = twin || {wait: create(kit, {...model, racked: true}, item.model, this.models, done)};
+					twins.set(item.model, one);
+					device = await one.wait;
+					if (twin) device = device.clone(true);
+					this.twins.set(device, one);
+				}
+				done(1);
+				return device;
+			}));
+		}
+
+		/* Põe no rack o que make() devolveu. */
+		stand(made) {
 			this.placed = [];
 			this.blocks = new Map();
 			this.items.forEach((item, i) => this.include(item, made[i]));
 			// Cadastro maior que o rack: ele cresce para mostrar tudo.
 			while (!stack(this.inside(), this.frameNow.size)) this.frameNow.size++;
 			this.arrange(this.frameNow);
-			this.room = studio(T, this.renderer, this.scene, new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - this.deep), new T.Vector3(CASE.half, this.high, CASE.front)));
-			this.look(kit);
-			this.sort();
-			await prepare(this);
 		}
 
 		/* Põe um equipamento ou uma peça na conta do rack. O lugar é dado depois, em arrange(). */
@@ -2355,7 +2383,10 @@
 			Object.assign(unit, {T, device, ring: .28, scene: group, draw: () => this.draw(), quiet: !!piece && !piece.name});
 			group.add(device);
 			const bounds = new T.Box3().setFromObject(device), size = bounds.getSize(new T.Vector3());
+			const twin = this.twins?.get(device);
+			if (twin?.relief) unit.relief = twin.relief;
 			for (const slot of slots(model)) unit.addSlot(slot);
+			if (twin) twin.relief = unit.relief;
 			unit.relief = null;
 			this.units.set(item.key, unit);
 			this.scene.add(group);
@@ -2664,12 +2695,14 @@
 			if (unit.device.userData.light) { unit.device.userData.light.material.color.set(color); this.draw(); return; }
 			if (dc) {
 				// A troca do conector mede o desenho no zero.
-				const at = unit.scene.position.clone();
+				const at = unit.scene.position.clone(), {parent} = unit.scene;
+				unit.scene.removeFromParent();
 				unit.scene.position.set(0, 0, 0);
 				unit.scene.updateMatrixWorld(true);
 				unit.supply(dc);
 				unit.scene.position.copy(at);
-				unit.scene.updateMatrixWorld(true);
+				parent.add(unit.scene);
+				parent.updateMatrixWorld(true);
 			}
 			unit.paint(states, unit.selected ?? null, traffic);
 		}
@@ -2733,10 +2766,10 @@
 		/* Distância para o rack inteiro caber no espaço que sobra ao lado do resumo e dos nomes. */
 		fit() {
 			const {clientWidth: w, clientHeight: h} = this.box, cover = this.near ? 0 : this.on.cover(), free = w - cover;
-			this.names = cover ? free >= 620 ? 300 : free >= 440 ? 210 : 0 : w >= 960 ? 340 : w >= 640 ? 230 : 0; // à direita fica o espaço dos nomes
+			this.names = namesWidth(w, cover);
 			this.box.parentNode?.style.setProperty('--names', this.names - 4 + 'px');
 			this.box.parentNode?.classList.toggle('bb-tight', cover > 0 && this.names < 300);
-			this.far = Math.max(this.high * 1.08 / 2 / this.half, 55 / (this.half * (free - this.names) / h)) + this.deep / 2;
+			this.far = rackFar(this, this.half, (free - this.names) / h);
 			this.controls.maxDistance = this.far * 1.6;
 		}
 
@@ -2811,6 +2844,180 @@
 		}
 	}
 
+	/* Os racks de um local em fileira, cada um com o mesmo desenho de quando está sozinho. cells: [{id, items, frame}]. */
+	class Row extends View {
+		constructor(box, cells, paths, on) {
+			super(box, {lens: 14}, 'row', paths, on);
+			this.cells = cells.map(({id, items, frame}) => ({id, rack: new Rack(box, items, frame, paths, {...on, change() {}})}));
+		}
+
+		async load(progress) {
+			const kit = await library(full(this.lib)), {T} = kit, parts = this.cells.map(() => 0), twins = new Map();
+			if (this.dead) return;
+			this.T = T;
+			this.scene = new T.Scene();
+			const made = await Promise.all(this.cells.map(({rack}, i) => rack.make(kit, (part) => { parts[i] = part; progress?.(parts.reduce((a, b) => a + b, 0) / parts.length); }, twins)));
+			if (this.dead) { for (const device of made.flat()) this.scene.add(device); this.free(); return; }
+			this.renderer = new T.WebGLRenderer({antialias: true, alpha: true});
+			this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+			lights(T, this.scene);
+			this.cells.forEach((cell, i) => {
+				const {rack} = cell, x = (i - (this.cells.length - 1) / 2) * (CASE.half * 2 + 16);
+				rack.scene = new T.Group();
+				rack.draw = () => this.calm();
+				rack.stand(made[i]);
+				this.scene.add(rack.scene);
+				const box = new T.BoxGeometry(CASE.half * 2 + 1, rack.high, rack.deep + 1), hit = cell.hit = new T.Mesh(box, new T.MeshBasicMaterial({visible: false}));
+				hit.position.copy(rack.center);
+				hit.userData.id = cell.id;
+				cell.edge = new T.LineSegments(new T.EdgesGeometry(box), new T.LineBasicMaterial({color: COLORS.select}));
+				cell.edge.visible = false;
+				hit.add(cell.edge);
+				rack.scene.add(hit);
+				cell.x = rack.scene.position.x = x;
+				rack.scene.updateMatrixWorld(true);
+				const bounds = new T.Box3(new T.Vector3(-CASE.half, 0, CASE.front - rack.deep), new T.Vector3(CASE.half, rack.high, CASE.front));
+				if (i) ground(T, rack.scene, bounds);
+				else this.first = bounds.translate(new T.Vector3(x, 0, 0));
+			});
+			this.high = Math.max(...this.cells.map(({rack}) => rack.high));
+			this.deep = Math.max(...this.cells.map(({rack}) => rack.deep));
+			this.center = new T.Vector3(0, this.high / 2, CASE.front - this.deep / 2);
+			this.room = studio(T, this.renderer, this.scene, this.first);
+			// A sombra, última coisa posta na cena, acompanha o primeiro rack quando ele sai do lugar.
+			this.cells[0].rack.scene.attach(this.scene.children[this.scene.children.length - 1]);
+			this.look(kit);
+			await prepare(this);
+		}
+
+		rack(id) { return this.cells.find((cell) => cell.id === id)?.rack; }
+
+		/* Contorna um equipamento na cor do alerta, ou tira o contorno. */
+		flag(id, key, color) {
+			const edge = this.rack(id).units.get(key)?.edge;
+			if (!edge) return;
+			edge.visible = !!color;
+			if (color) edge.material.color.set(color);
+			this.draw();
+		}
+
+		outline() {
+			for (const {id, edge} of this.cells) edge.visible = id === this.over;
+			this.draw();
+		}
+
+		at(e) {
+			if (this.leaving) return null;
+			const {T} = this, area = this.renderer.domElement.getBoundingClientRect(), ray = this.ray ??= new T.Raycaster();
+			ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
+			return ray.intersectObjects(this.cells.map(({hit}) => hit), false)[0]?.object.userData.id ?? null;
+		}
+
+		resize() {
+			const {clientWidth: w, clientHeight: h} = this.box;
+			if (!w || !h || this.leaving) return;
+			const before = this.far, half = this.half = Math.tan(this.camera.fov * Math.PI / 360), cover = this.on.cover();
+			this.renderer.setSize(w, h, false);
+			this.camera.aspect = w / h;
+			// A fileira inteira cabe no espaço livre, com lugar para os nomes em cima.
+			const wide = (this.cells.length * (CASE.half * 2 + 16) - 16) * Math.cos(.22) + this.deep * Math.sin(.22);
+			this.far = Math.max(this.high * 1.04 / 2 / half * h / Math.max(h * .5, h - 112), wide * 1.1 / 2 / (half * (w - cover) / h)) + this.deep / 2;
+			// Fileira longa: a câmera vai mais longe do que o alcance de costume.
+			this.camera.near = this.far * .05;
+			this.camera.far = Math.max(2000, this.far * 2.5);
+			this.controls.minDistance = this.far * .35;
+			this.controls.maxDistance = this.far * 1.6;
+			this.controls.rotateSpeed = Math.min(1, h / (w * .65));
+			if (before && !this.posed) this.shift(cover / 2);
+			else this.face(this.side || 'front', false);
+			this.controls.update();
+			this.draw();
+		}
+
+		shift(x) {
+			const {clientWidth: w, clientHeight: h} = this.box;
+			this.moved = x;
+			this.camera.setViewOffset(w, h, x, 0, w, h);
+		}
+
+		face(side, smooth = true) {
+			this.side = side;
+			this.posed = true;
+			if (this.far) this.glide({to: this.center, theta: (side === 'back' ? Math.PI : 0) - .22, phi: Math.PI / 2 - .07, radius: this.far, slide: this.on.cover() / 2}, smooth);
+		}
+
+		/* Leva a câmera até um rack, no mesmo enquadramento de quando ele está sozinho, e afasta os outros.
+		   "cover" é a largura do resumo dele. No fim, "done" recebe a imagem, que fica na tela até o rack abrir. */
+		fly(id, cover, done) {
+			const {T} = this, {clientWidth: w, clientHeight: h} = this.box, at = this.cells.findIndex((cell) => cell.id === id), {rack, x} = this.cells[at], names = namesWidth(w, cover);
+			this.leaving = true;
+			this.controls.enabled = false;
+			this.over = null;
+			this.outline();
+			this.controls.minDistance = 0;
+			this.controls.maxDistance = Infinity;
+			this.glide({to: rack.center.clone().add(new T.Vector3(x, 0, 0)), theta: -.2, phi: Math.PI / 2 - .07, radius: rackFar(rack, this.half, (w - cover - names) / h), slide: (cover + names) / 2}, true, (k) => {
+				this.cells.forEach((cell, i) => { if (i !== at) { cell.rack.scene.position.x = cell.x + Math.sign(i - at) * 420 * k; cell.rack.scene.visible = k < 1; } });
+			}, () => {
+				const still = document.createElement('canvas'), {domElement} = this.renderer;
+				still.width = domElement.width;
+				still.height = domElement.height;
+				this.renderer.render(this.scene, this.camera);
+				still.getContext('2d').drawImage(domElement, 0, 0);
+				done(still);
+			});
+		}
+
+		glide(end, smooth, also, done) {
+			cancelAnimationFrame(this.turning);
+			const {T} = this, from = this.controls.target.clone(), start = new T.Spherical().setFromVector3(this.camera.position.clone().sub(from)), slide = this.moved ?? 0;
+			const turn = ((end.theta - start.theta + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+			const put = (k) => {
+				const mix = (a, b) => a + (b - a) * k;
+				this.controls.target.lerpVectors(from, end.to, k);
+				this.shift(mix(slide, end.slide));
+				this.camera.position.setFromSpherical(new T.Spherical(mix(start.radius, end.radius), mix(start.phi, end.phi), start.theta + turn * k)).add(this.controls.target);
+				this.controls.update();
+				also?.(k);
+				this.draw();
+			};
+			if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { put(1); done?.(); return; }
+			const began = performance.now(), step = (now) => {
+				if (this.dead) return;
+				const k = Math.min(1, Math.max(0, now - began) / 700);
+				put(1 - (1 - k) ** 3);
+				if (k < 1) this.turning = requestAnimationFrame(step); else done?.();
+			};
+			this.turning = requestAnimationFrame(step);
+		}
+
+		/* LEDs de muitos equipamentos piscam ao mesmo tempo: junta as mudanças em até dez imagens por segundo. */
+		calm() { if (this.camera) this.soon ??= setTimeout(() => { this.soon = null; this.draw(); }, 100); }
+
+		/* Depois de cada desenho, diz onde fica o nome de cada rack: em cima dele. */
+		draw() {
+			this.frame ??= requestAnimationFrame(() => {
+				this.frame = null;
+				if (this.dead || !this.camera || this.preparing) return;
+				this.renderer.render(this.scene, this.camera);
+				const {T} = this, {clientWidth: w, clientHeight: h} = this.box, spot = (x, y, z) => new T.Vector3(x, y, z).project(this.camera);
+				this.on.place(this.cells.map(({id, x, rack}) => {
+					const all = [-1, 1].flatMap((side) => [CASE.front, CASE.front - rack.deep].map((z) => spot(x + side * CASE.half, rack.high, z))), xs = all.map((one) => (one.x + 1) / 2 * w);
+					return {id, x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (1 - Math.max(...all.map(({y}) => y))) / 2 * h, wide: Math.max(...xs) - Math.min(...xs)};
+				}));
+			});
+		}
+
+		close() {
+			clearTimeout(this.soon);
+			for (const {rack} of this.cells) {
+				rack.dead = true;
+				for (const unit of rack.units.values()) { unit.dead = true; clearTimeout(unit.timer); }
+			}
+			super.close();
+		}
+	}
+
 	const guess = (data) => Object.keys(MODELS).find((name) => MODELS[name].match.test(data.about || '')) || Object.keys(MODELS).find((name) => MODELS[name].fits?.(data)) || null;
 
 	/* O que mais importa do equipamento: CPU, memória, temperatura e tempo ligado. Os nomes mudam de um template para outro.
@@ -2859,5 +3066,5 @@
 		return result;
 	};
 
-	window.BbDevice = {warm, vitals, MODELS, PORTS, PARTS, View, Rack, RACK, PIECES, stack, slots, fit, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
+	window.BbDevice = {warm, vitals, MODELS, PORTS, PARTS, View, Rack, Row, RACK, PIECES, stack, slots, fit, isPort, portOf, partItems, twins, health, partHealth, supplyOf, guess};
 })();

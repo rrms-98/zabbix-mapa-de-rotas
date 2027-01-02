@@ -94,6 +94,7 @@
 		keys: '<circle cx="4.5" cy="5" r="1.5"/><circle cx="4.5" cy="10" r="1.5"/><circle cx="4.5" cy="15" r="1.5"/><path d="M9 5h8M9 10h8M9 15h8"/>',
 		services: '<path d="M3 14C5 4 15 4 17 14" stroke-dasharray="3 2.6"/><circle cx="3" cy="15.5" r="1.6"/><circle cx="17" cy="15.5" r="1.6"/>',
 		traffic: '<path d="M6 4v12M2.8 12.8 6 16l3.200-3.200M14 16V4M10.800 7.200 14 4l3.200 3.200"/>',
+		row: '<path d="M2 3h4v14H2zM8 3h4v14H8zM14 3h4v14h-4zM2 7h4M8 7h4M14 7h4M2 11h4M8 11h4M14 11h4"/>',
 		rack: '<path d="M4 2v16M16 2v16M4 5h12v3H4M4 11h12v3H4"/>',
 		device: '<rect x="2" y="6.500" width="16" height="7"/><path d="M5 10h.01M8 10h.01M11 10h4"/>',
 		eye: '<path d="M2 10s3-5.500 8-5.500S18 10 18 10s-3 5.500-8 5.500S2 10 2 10z"/><circle cx="10" cy="10" r="2.4"/>',
@@ -3168,13 +3169,12 @@
 				const focus = bar.contains(document.activeElement) && document.activeElement.dataset.host, now = this.objects.get(place.objectid) || place;
 				const racks = this.racksOf(now), all = this.hostStates(now).filter(({host_name}) => host_name);
 				// Com vários racks, só os equipamentos do rack aberto ficam no topo.
-				const here = current === null ? this.rackOf(now, rackid) : this.rackOf(now, all.find(({hostid}) => String(hostid) === String(current))?.r), list = all.filter(({r}) => this.rackOf(now, r) === here);
+				const here = rackid === 'row' ? rackid : current === null ? this.rackOf(now, rackid) : this.rackOf(now, all.find(({hostid}) => String(hostid) === String(current))?.r), list = all.filter(({r}) => this.rackOf(now, r) === here);
 				bar.replaceChildren(...racks.length < 2 ? [tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), el('span', {}, 'Rack'))]
-					: racks.map(({id, name}) => {
+					: [tab('row', here === 'row', 'Ver todos os racks deste local', () => this.openRow(now), icon('row'), el('span', {}, 'Todos os racks')), ...racks.map(({id, name}) => {
 						const state = this.rackState(now, id), node = tab('rack:' + id, current === null && id === here, state === 'ok' ? 'Sem alertas' : STATES[state].label, () => this.openRack(now, id), icon('rack'), el('span', {}, name), el('i', {style: 'background:' + STATES[state].color}));
-						node.classList.add('bb-rack-tab');
 						return node;
-					}),
+					})],
 					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.host_name))));
 				bar.hidden = !list.length && racks.length < 2;
 				if (focus) bar.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
@@ -3249,7 +3249,7 @@
 
 		/* Resumo do rack, no espaço ao lado do desenho: totais, tráfego somado, sensores do local, equipamentos e alertas.
 		   "facts" é o que o Zabbix informou de cada host; "space" diz os U ocupados; "zoom" aproxima de um host. */
-		rackOverview(place, list, facts, {space, zoom}) {
+		rackOverview(place, list, facts, {space, zoom, title = 'Tráfego total do rack', rows = null}) {
 			const now = () => this.objects.get(place.objectid) || place, edit = this.config.can_edit && this.mode === 'view';
 			const HOUR = 3600000, sums = el('p', {class: 'bb-over-facts'}), chart = el('section', {class: 'bb-over-flow bb-flow'}), ambient = el('section'), table = el('section');
 			const node = el('aside', {class: 'bb-rack-part bb-rack-over', hidden: true, 'aria-label': 'Resumo do rack'}, chart, ambient, table);
@@ -3278,7 +3278,7 @@
 				return {from: past.from, to: Math.max(to, past.to), in: end('in'), out: end('out')};
 			}, {height: 196, ranges: false, rich: true});
 			plot.hours = 24;
-			chart.append(el('div', {class: 'bb-over-top'}, el('h5', {title: 'Soma das portas físicas. O tráfego entre dois equipamentos deste rack conta nos dois.'}, 'Tráfego total do rack'), sums), plot.top, plot.body);
+			chart.append(el('div', {class: 'bb-over-top'}, el('h5', {title: 'Soma das portas físicas. O tráfego entre dois equipamentos daqui conta nos dois.'}, title), sums), plot.top, plot.body);
 
 			const card = (title, ...more) => el('div', {class: 'bb-over-top'}, el('h5', {}, title), ...more);
 			// Um alerta em uma linha: a bolinha tem a cor da gravidade.
@@ -3368,7 +3368,8 @@
 				}
 				drawAmbient();
 				const held = table.contains(document.activeElement) && document.activeElement.dataset.host, states = this.hostStates(now());
-				table.replaceChildren(card('Equipamentos'), ...list.length ? [] : [el('p', {class: 'bb-muted'}, 'Este rack ainda está vazio. Traga um equipamento de outro rack em Organizar > Mudar de rack, ou escolha o rack dele em Editar local.')], ...list.map((host) => {
+				if (rows) table.replaceChildren(card('Racks'), ...rows({flowOf, alertsOf}));
+				else table.replaceChildren(card('Equipamentos'), ...list.length ? [] : [el('p', {class: 'bb-muted'}, 'Este rack ainda está vazio. Traga um equipamento de outro rack em Organizar > Mudar de rack, ou escolha o rack dele em Editar local.')], ...list.map((host) => {
 					const data = facts.get(host.hostid), flow = flowOf(data), vitals = data ? BbDevice.vitals(data.parts) : [], vital = (title) => vitals.find((one) => one.title === title), state = states.find(({hostid}) => hostid === host.hostid)?.state || 'unknown', open = alertsOf(host.hostid);
 					const name = el('button', {type: 'button', title: 'Aproximar de ' + host.host_name}, el('i', {style: 'background:' + STATES[state].color}), el('span', {}, host.host_name));
 					name.dataset.host = host.hostid;
@@ -3383,13 +3384,173 @@
 		}
 
 		/* Os equipamentos de um ponto juntos, no rack em 3D. Um clique abre o equipamento sozinho. */
-		openRack(place, rackid = null, goal = null) {
+		/* Modelo do desenho: o que a pessoa escolheu ou o que o Zabbix informa. */
+		rackModel(facts, hostid) {
+			const data = facts.get(hostid);
+			return [data && BbDevice.guess(data), data?.model, this.devices[hostid]].find((name) => name in BbDevice.MODELS) || null;
+		}
+
+		rackReader(facts, {hostid, model, unit}) { return this.deviceReader(hostid, () => ({data: facts.get(hostid), model, unit})); }
+
+		/* O que entra no desenho de um rack. Pilha: cada unidade é um equipamento. */
+		rackItems(list, facts) {
+			return list.flatMap((host) => {
+				const model = this.rackModel(facts, host.hostid), units = model && facts.has(host.hostid) ? this.rackReader(facts, {hostid: host.hostid, model}).units() : [];
+				return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, kit: BbDevice.fit(model, facts.get(host.hostid)), name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
+			});
+		}
+
+		pieceItems(all) { return all.map((piece) => ({key: 'piece:' + piece.id, hostid: 'piece:' + piece.id, name: piece.name || BbDevice.PIECES[piece.type].name, u: piece.u, piece})); }
+
+		/* Passa para o desenho a situação de agora: portas, LEDs, fontes e placas. */
+		rackPaint(view, items, facts, stateNow) {
+			for (const item of items) {
+				if (item.piece) continue;
+				const data = facts.get(item.hostid), color = STATES[stateNow(item.hostid).state].color;
+				if (!data || !item.model) { view.show(item.key, {states: new Map(), color}); continue; }
+				const kit = BbDevice.fit(item.model, data);
+				if (kit.sign !== item.kit.sign) view.units.get(item.key).refit(kit);
+				item.kit = kit;
+				const {states, traffic, itemsOf} = this.rackReader(facts, item), supply = (slot) => data.supply?.[`${item.unit}:${slot.id}`] || BbDevice.supplyOf(itemsOf(slot).items);
+				view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(item.kit).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
+			}
+		}
+
+		/* Todos os racks de um local em fileira, com o resumo do local inteiro. Um clique leva ao rack. */
+		openRow(place) {
 			this.closeDevice?.();
+			const now = () => this.objects.get(place.objectid) || place, racks = this.racksOf(place), list = this.hostsOf(place).filter(({host_name}) => host_name), facts = new Map();
+			let view = null, closed = false, side = 'front', cells = [], leaving = false, done = 0, fresh = false;
+			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando os racks…'), names = el('div', {class: 'bb-rack-names bb-row-names'}), legend = el('div', {class: 'bb-device-legend bb-rack-legend'}, el('span', {}, 'Clique num rack para abrir. Arraste para girar.'));
+			const edit = this.config.can_edit && this.mode === 'view', tools = el('div', {}), gear = this.gearMenu(tools, 'Opções do local'), time = el('span', {class: 'bb-muted'}), hosts = this.hostsBar(place, null, 'row');
+			const faces = BbUi.choices({kind: 'segments', label: 'Face', value: side, options: {front: 'Frente', back: 'Traseira'}, onchange: (value) => { side = value; view?.face(value); }});
+			const mine = (id) => this.hostStates(now()).filter(({host_name, r}) => host_name && this.rackOf(now(), r) === id);
+			const space = (id) => { const rack = view?.ready && view.rack(id); return rack ? {size: rack.frameNow.size, free: rack.frameNow.size - rack.inside().reduce((sum, block) => sum + block.size, 0)} : null; };
+			const choose = (id) => {
+				if (leaving) return;
+				if (!view?.ready) { this.openRack(now(), id); return; }
+				leaving = true;
+				// O mesmo lugar que o resumo do rack vai ocupar, para a imagem não pular na troca.
+				const wide = box.clientWidth, cover = innerWidth > 900 ? Math.min(wide * .56, 980) : 0;
+				over.node.hidden = names.hidden = true;
+				view.fly(id, cover, (still) => { if (!closed) this.openRack(now(), id, null, still); });
+			};
+			const over = this.rackOverview(place, list, facts, {
+				title: 'Tráfego total do local',
+				space: () => { const all = racks.map(({id}) => space(id)).filter(Boolean); return all.length ? {size: all.reduce((sum, one) => sum + one.size, 0), free: all.reduce((sum, one) => sum + one.free, 0)} : null; },
+				rows: ({flowOf, alertsOf}) => racks.map(({id, name}) => {
+					const own = mine(id), flows = own.map(({hostid}) => flowOf(facts.get(hostid))), sum = (key) => flows.map((one) => one[key]).filter(Number.isFinite).reduce((a, b) => (a ?? 0) + b, null);
+					const used = space(id), ports = sum('ports'), open = own.flatMap(({hostid, host_name}) => alertsOf(hostid).map((alert) => ({...alert, host_name}))).sort((a, b) => b.severity - a.severity || a.age - b.age);
+					const node = el('button', {type: 'button', title: 'Abrir ' + name}, el('i', {style: 'background:' + STATES[this.rackState(now(), id)].color}), el('span', {}, name));
+					node.dataset.host = 'rack:' + id;
+					const rate = (role, arrow) => el('span', {class: 'bb-flow-' + role}, el('i', {}, arrow), sum(role) === null ? '–' : TrafficChart.bps(sum(role)));
+					return el('div', {class: 'bb-over-row', onclick: () => choose(id)}, node, meter('Equipamentos', {value: String(own.length)}), meter('Livre', used && {value: `${used.free} U`, share: (used.size - used.free) / used.size * 100, level: 'ok'}),
+						meter('Com link', ports ? {value: `${sum('up')} de ${ports}`, share: sum('up') / ports * 100, level: 'ok'} : null), el('span', {class: 'bb-over-rates'}, rate('in', '↓'), rate('out', '↑')),
+						open.length > 0 && el('div', {class: 'bb-over-alerts'}, open.slice(0, 2).map((alert) => alertRow({...alert, name: `${alert.host_name}: ${alert.name}`})), open.length > 2 && el('span', {class: 'bb-muted'}, `e mais ${open.length - 2}`)));
+				})
+			});
+			const change = () => { const object = this.objects.get(place.objectid); close(); if (object) this.objectForm(clone(object)); };
+			tools.replaceChildren(...edit ? [el('h5', {}, 'Para todos'), racks.length < 8 && this.gearOption('rack', 'Adicionar rack', () => this.openRack(now(), '', {add: true}), 'Outro rack neste mesmo local'),
+				this.gearOption('sensor', 'Sensores do local', () => { gear.close(); over.editSensors(); }, 'Temperatura e energia no resumo'), this.gearOption('edit', 'Editar local', change, 'Nome, lugar e equipamentos')].filter(Boolean) : []);
+			gear.hidden = !edit;
+			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Racks de ' + place.name, tabindex: '-1'},
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
+					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
+				el('div', {class: 'bb-rack-main bb-row-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend), over.node));
+			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
+				if (gear.close()) return true;
+				if (over.editing) { over.cancel(); node.focus({preventScroll: true}); return true; }
+				return false;
+			});
+			node.addEventListener('pointerdown', gear.outside);
+			const read = async () => {
+				const queue = [...list], work = async () => {
+					for (let host; !closed && (host = queue.shift());) {
+						try {
+							const data = await this.readDevice(host.hostid);
+							facts.set(host.hostid, data);
+							this.keepFact(host.hostid, data);
+							BbDevice.warm(this.config.device, [this.rackModel(facts, host.hostid)]);
+						}
+						catch (e) { facts.delete(host.hostid); }
+						done++;
+						if (!view && !closed) state.textContent = `Lendo os equipamentos… ${done} de ${list.length}`;
+					}
+				};
+				await Promise.all([work(), work(), work(), work()]);
+				fresh = true;
+			};
+			const stateNow = (hostid) => this.hostStates(now()).find((one) => one.hostid === hostid) || {state: 'unknown', problems: []};
+			const paint = () => {
+				if (closed || leaving) return;
+				hosts.refresh();
+				over.draw();
+				const seen = [...facts.values()][0];
+				time.textContent = !list.length ? '' : !seen ? 'Sem atualização' : fresh ? 'Atualizado às ' + seen.time : `Dados das ${seen.time}, atualizando…`;
+				const held = names.contains(document.activeElement) && document.activeElement.dataset.rack;
+				names.replaceChildren(...racks.map(({id, name}) => {
+					const count = mine(id).reduce((sum, {problems}) => sum + problems.length, 0), worst = this.rackState(now(), id);
+					return el('button', {type: 'button', 'data-rack': 'r:' + id, title: 'Abrir ' + name, onclick: () => choose(id)}, el('strong', {}, name), el('span', {}, el('i', {style: 'background:' + STATES[worst].color}), !mine(id).length ? 'Vazio' : count ? plural(count, 'alerta', 'alertas') : worst === 'ok' ? 'Sem alertas' : STATES[worst].label));
+				}));
+				if (held) names.querySelector(`[data-rack="${held}"]`)?.focus({preventScroll: true});
+				if (!view?.ready) return;
+				for (const {id, items} of cells) {
+					this.rackPaint(view.rack(id), items, facts, stateNow);
+					for (const {key, hostid, piece} of items) if (!piece) { const {state} = stateNow(hostid); view.flag(id, key, ['down', 'high'].includes(state) ? STATES[state].color : null); }
+				}
+				view.draw();
+			};
+			const cellsNow = () => racks.map(({id, ...frame}) => ({id, frame, items: this.rackItems(mine(id), facts).concat(this.pieceItems((now().info?.pieces || []).filter(({rack}) => this.rackOf(now(), rack) === id)))}));
+			const build = () => {
+				if (closed || leaving) return;
+				cells = cellsNow();
+				over.node.hidden = false;
+				const mine = view = new BbDevice.Row(box, cells, this.config.device, {pick: (id) => { if (id !== null) choose(id); }, hover() {}, blink: () => this.anim.enabled,
+					cover: () => !over.node.hidden && getComputedStyle(over.node).position === 'absolute' ? over.node.offsetWidth : 0,
+					place: (spots) => { for (const {id, x, y, wide} of spots) { const label = names.querySelector(`[data-rack="r:${id}"]`); if (label) { label.classList.toggle('bb-row-thin', wide < 100); label.style.maxWidth = Math.max(60, wide + 8) + 'px'; label.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(44, y - 8))}px) translate(-50%, -100%)`; } } }});
+				paint();
+				return mine.load((part) => { if (view === mine) state.textContent = `Carregando os racks… ${Math.round(part * 100)}%`; }).then(() => {
+					if (closed || view !== mine) return;
+					view.ready = true;
+					state.hidden = true;
+					if (side === 'back') view.face('back', false);
+					paint();
+				});
+			};
+			const failed = (e) => { console.error(e); if (!closed) state.textContent = 'Não foi possível abrir os racks em 3D neste navegador. Abra cada rack ou equipamento pelo topo.'; };
+			// Local inteiro: são mais equipamentos por vez, então lê com a metade da frequência.
+			const timer = setInterval(async () => {
+				if (document.hidden || !view?.ready || leaving) return;
+				await Promise.all([read(), over.read()]);
+				paint();
+			}, REFRESH * 2);
+			this.root.append(back);
+			node.focus();
+			this.warmRack(place);
+			const last = list.map(({hostid}) => [hostid, this.lastFact(hostid)]), known = last.every(([, data]) => data), reading = read();
+			over.read().then(() => { if (!closed && !leaving && !over.editing) over.draw(); });
+			if (known) {
+				for (const [hostid, data] of last) if (!facts.has(hostid)) facts.set(hostid, data);
+				build().catch(failed);
+			}
+			reading.then(() => {
+				if (closed || leaving) return;
+				const parts = (all) => all.flatMap(({items}) => items.filter(({piece}) => !piece).map(({key, model}) => key + model)).join();
+				if (known && parts(cellsNow()) === parts(cells)) return paint();
+				view?.close();
+				state.hidden = false;
+				return build();
+			}).catch(failed);
+		}
+
+		openRack(place, rackid = null, goal = null, still = null) {
 			const racks = this.racksOf(place);
-			// Sem rack escolhido, abre o que está pior.
-			rackid = rackid === null ? (['down', 'high'].map((state) => racks.find(({id}) => this.rackState(place, id) === state)).find(Boolean) || racks[0]).id : this.rackOf(place, rackid);
+			// Local com vários racks e nenhum escolhido: mostra a fileira.
+			if (rackid === null && racks.length > 1) { this.openRow(place); return; }
+			this.closeDevice?.();
+			rackid = this.rackOf(place, rackid);
 			const mine = (r) => this.rackOf(this.objects.get(place.objectid) || place, r) === rackid, {name: rackName} = racks.find(({id}) => id === rackid);
-			const {MODELS} = BbDevice, list = this.hostsOf(place).filter(({host_name, r}) => host_name && mine(r)), facts = new Map();
+			const list = this.hostsOf(place).filter(({host_name, r}) => host_name && mine(r)), facts = new Map();
 			let view = null, closed = false, side = 'front', items = [];
 			const box = el('div', {class: 'bb-device-view'}), state = el('div', {class: 'bb-device-state', role: 'status'}, 'Carregando o rack…'), names = el('div', {class: 'bb-rack-names'});
 			const legend = el('div', {class: 'bb-device-legend bb-rack-legend'}), tools = el('div', {}), gear = this.gearMenu(tools, 'Opções do rack'), setup = el('div', {class: 'bb-rack-setup', hidden: true}), sorter = el('div', {class: 'bb-rack-sorter', hidden: true});
@@ -3419,7 +3580,7 @@
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': racks.length > 1 ? `${rackName} de ${place.name}` : 'Rack de ' + place.name, tabindex: '-1'},
 				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
-				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), sorter, over.node, aside));
+				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, still, box, names, state, legend, hint), sorter, over.node, aside));
 			const unsaved = () => {
 				if (!sorting?.dirty()) return false;
 				this.message('Salve ou cancele a organização do rack antes de sair.', true);
@@ -3434,10 +3595,11 @@
 				if (over.editing) { over.cancel(); node.focus({preventScroll: true}); return true; }
 				if (part) { setPart(null); return true; }
 				if (view?.near) { zoom(); return true; }
+				if (racksNow().length > 1) { this.openRow(this.objects.get(place.objectid) || place); return true; }
 				return false;
 			});
 			node.addEventListener('pointerdown', gear.outside);
-			const allPieces = () => (this.objects.get(place.objectid) || place).info?.pieces || [], piecesNow = () => allPieces().filter(({rack}) => mine(rack)), pieceItems = (all) => all.map((piece) => ({key: 'piece:' + piece.id, hostid: 'piece:' + piece.id, name: piece.name || BbDevice.PIECES[piece.type].name, u: piece.u, piece}));
+			const allPieces = () => (this.objects.get(place.objectid) || place).info?.pieces || [], piecesNow = () => allPieces().filter(({rack}) => mine(rack)), pieceItems = (all) => this.pieceItems(all);
 			const open = (key) => { const {hostid, host_name, unit} = items.find((item) => item.key === key); this.openDevice(hostid, host_name, unit); };
 			// Embaixo: o equipamento de que a câmera se aproximou, ou a dica do que fazer.
 			const drawTools = () => {
@@ -3611,7 +3773,7 @@
 					const [{id: first, ...frame}, ...racks] = rest, pieces = allPieces().map(({rack, ...piece}) => rack && rack !== first ? {...piece, rack} : piece);
 					await saveRacks({frame, racks, pieces, spot: Object.fromEntries(Object.entries(spotNow(now)).filter(([, id]) => id !== first))});
 				}
-				if (!closed) this.openRack(this.objects.get(place.objectid) || place, '');
+				if (!closed) this.openRack(this.objects.get(place.objectid) || place);
 				this.message('Rack removido.');
 			};
 			const openSetup = (fresh = false) => {
@@ -3834,11 +3996,7 @@
 				await Promise.all([work(), work(), work(), work()]);
 				fresh = true;
 			};
-			const modelOf = (hostid) => {
-				const data = facts.get(hostid);
-				return [data && BbDevice.guess(data), data?.model, this.devices[hostid]].find((name) => name in MODELS) || null;
-			};
-			const reader = ({hostid, model, unit}) => this.deviceReader(hostid, () => ({data: facts.get(hostid), model, unit}));
+			const modelOf = (hostid) => this.rackModel(facts, hostid), reader = (item) => this.rackReader(facts, item);
 			const paint = () => {
 				if (closed) return;
 				hosts.refresh();
@@ -3852,16 +4010,7 @@
 						el('span', {}, problems.length ? plural(problems.length, 'alerta', 'alertas') : state === 'ok' ? 'Sem alertas' : STATES[state].label));
 				}));
 				if (!view?.ready) return;
-				for (const item of items) {
-					if (item.piece) continue;
-					const data = facts.get(item.hostid), color = STATES[stateNow(item.hostid).state].color;
-					if (!data || !item.model) { view.show(item.key, {states: new Map(), color}); continue; }
-					const kit = BbDevice.fit(item.model, data);
-					if (kit.sign !== item.kit.sign) view.units.get(item.key).refit(kit);
-					item.kit = kit;
-					const {states, traffic, itemsOf} = reader(item), supply = (slot) => data.supply?.[`${item.unit}:${slot.id}`] || BbDevice.supplyOf(itemsOf(slot).items);
-					view.show(item.key, {states: states(), traffic: traffic(), color, dc: new Set(BbDevice.slots(item.kit).filter((slot) => slot.type === 'power' && supply(slot) === 'dc').map(({id}) => id))});
-				}
+				this.rackPaint(view, items, facts, stateNow);
 				view.draw();
 				drawPart();
 			};
@@ -3882,11 +4031,7 @@
 			}, REFRESH);
 			this.root.append(back);
 			node.focus();
-			// Pilha: cada unidade é um equipamento no rack.
-			const itemsNow = () => list.flatMap((host) => {
-				const model = modelOf(host.hostid), units = model && facts.has(host.hostid) ? reader({hostid: host.hostid, model}).units() : [];
-				return (units.length ? units : [0]).map((unit, i) => ({...host, key: `${host.hostid}:${unit}`, unit, model, kit: BbDevice.fit(model, facts.get(host.hostid)), name: units.length > 1 ? `${host.host_name} (unidade ${unit})` : host.host_name}));
-			});
+			const itemsNow = () => this.rackItems(list, facts);
 			const build = () => {
 				if (closed) return;
 				items = itemsNow().concat(pieceItems(piecesNow()));
@@ -3931,7 +4076,9 @@
 					if (side === 'back') view.face('back', false);
 					drawTools();
 					paint();
-					if (goal) { const {host, peer} = goal; goal = null; goPeer(host, peer); }
+					still?.remove();
+					if (goal?.add) { goal = null; openSetup(true); }
+					else if (goal) { const {host, peer} = goal; goal = null; goPeer(host, peer); }
 				});
 			};
 			const failed = (e) => {

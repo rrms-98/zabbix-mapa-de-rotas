@@ -806,6 +806,12 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-rack-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .bb-rack-row small { display: block; }
 .bb-rack-row label { display: flex; align-items: center; gap: 6px; }
+.bb-rack-main.bb-row-main { --over: min(44%, 760px); }
+.bb-device-stage > canvas { position: absolute; inset: 0 0 44px; width: 100%; height: calc(100% - 44px); }
+#bbmap .bb-row-names button { flex-direction: column; gap: 0; width: max-content; height: auto; padding: 2px 6px; line-height: 18px; text-align: center; }
+.bb-row-names strong { max-width: 100%; }
+.bb-row-names span { display: flex; align-items: center; gap: 6px; }
+.bb-row-thin span { font-size: 0; }
 .bb-rack-row { flex-wrap: wrap; }
 .bb-rack-row > span:first-child { flex: 1 0 45%; }
 .bb-rack-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 0; border-bottom: 1px solid var(--bb-line); }

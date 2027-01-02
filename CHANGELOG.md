@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 01/01/2027
 
+- **2.07** — Local com vários racks abre com todos em fileira, em 3D e com os equipamentos completos, e o resumo do local ao lado: tráfego, sensores, alertas e a situação de cada rack. Um clique aproxima e abre o rack; **Esc** ou **Todos os racks** volta. O equipamento com problema aparece contornado na cor do alerta.
 - **2.06** — Vários racks no mesmo local, até 8. Em **Opções**, **Adicionar rack** cria outro e **Configurar o rack** muda o nome ou remove. Cada rack tem a própria aba no topo, com a cor do pior alerta, e o próprio resumo. **Organizar** leva equipamentos e peças de um rack para outro. Um local aceita até 60 equipamentos.
 
 ## 31/12/2026
