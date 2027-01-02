@@ -2,6 +2,12 @@
 
 As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **Exportar**.
 
+## 02/01/2027
+
+- **2.08** — Mover no rack sem abrir o **Organizar**: **Ctrl** + clique num equipamento, segure e arraste até o U. Grava ao soltar e oferece **Desfazer**.
+  Nome do rack: aparece numa placa em cima dele, no 3D, e na aba do topo. Agora também vale para local com um rack só, em **Opções** > **Configurar o rack**.
+  Fonte Huawei ETP4890 em 3D, no rack e sozinha: os retificadores entram conforme a quantidade que o Zabbix lê e os LEDs seguem o estado. Tensão da rede, tensão e corrente de saída, uso e autonomia aparecem no topo e em gráficos.
+
 ## 01/01/2027
 
 - **2.07** — Local com vários racks abre com todos em fileira, em 3D e com os equipamentos completos, e o resumo do local ao lado: tráfego, sensores, alertas e a situação de cada rack. Um clique aproxima e abre o rack; **Esc** ou **Todos os racks** volta. O equipamento com problema aparece contornado na cor do alerta.

@@ -65,13 +65,14 @@ class MapDevice extends Base {
 		$ports = [];
 		$parts = [];
 		$battery = self::batteryItems($items);
+		$power = self::powerItems($items);
 		$texts = [];
 		$optical = [];
 		$cards = [];
 		$pons = [];
 
 		foreach ($items as $itemid => $item) {
-			if (isset($battery[$itemid])) {
+			if (isset($battery[$itemid]) || isset($power[$itemid])) {
 				continue;
 			}
 			// OLT Huawei: o que é de uma placa ou de uma PON, separado pelo slot e pela porta.
@@ -105,6 +106,11 @@ class MapDevice extends Base {
 
 			$kind = isset($optical[$itemid]) ? null : self::partKind($item);
 
+			// Na fonte de -48 V quase todo item fala de energia: fora os lidos acima, só interessa a saúde.
+			if ($power && $kind !== 'health') {
+				$kind = null;
+			}
+
 			if ($kind !== null && count($parts) < self::MAX_PARTS) {
 				$parts[$itemid] = $kind;
 			}
@@ -131,7 +137,7 @@ class MapDevice extends Base {
 
 		$triggers = $this->loadTriggers($hostid);
 		$problems = self::problemsByItem($triggers);
-		$used = $parts + $battery + $texts + array_intersect_key($problems, $items);
+		$used = $parts + $battery + $power + $texts + array_intersect_key($problems, $items);
 		foreach (array_merge($cards, array_values($pons)) as $itemids) {
 			$used += array_fill_keys($itemids, true);
 		}
@@ -179,13 +185,16 @@ class MapDevice extends Base {
 		// 0: nunca houve queda. Quem já leu devolve o consumo no pedido, para não procurar de novo.
 		$sent = $this->getInput('load', '');
 		$load = !$battery ? null : (is_numeric($sent) && $sent >= 0 && $sent <= 1000 ? (float) $sent : round(self::usualLoad($battery, $items) ?? 0, 2));
-		$list = array_merge(self::batteryState($battery, $items, $values, $problems, $load), $list);
+		$list = array_merge(self::batteryState($battery, $items, $values, $problems, $load), self::powerState($power, $items, $values, $problems), $list);
 
 		// O modelo costuma estar no inventário ou na descrição do sistema.
 		$about = array_values(array_filter((array) $hosts[0]['inventory'], 'is_string'));
 		if ($battery) {
 			// Ela não informa o modelo por SNMP: quem diz são os itens dos templates da R311.
 			$about[] = 'ZTE ZXESM R311';
+		}
+		if (self::isEtp4890($power, $values)) {
+			$about[] = 'Huawei ETP4890';
 		}
 		foreach (array_keys($texts) as $itemid) {
 			if (isset($values[$itemid])) {
@@ -279,6 +288,137 @@ class MapDevice extends Base {
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Itens de uma fonte de -48 V da Huawei (controladora SMU com retificadores): item => [leitura, número]. Há dois templates em uso.
+	 * O número é o do módulo ou do circuito; 0 é do conjunto.
+	 */
+	public static function powerItems(array $items): array {
+		$names = [
+			'huawei.ac.phase.a.voltage' => 'ac', 'huawei.ac.input.breaker.status' => 'ac_state', 'huawei.ac.availability.24h' => 'ac_day',
+			'huawei.dc.voltage' => 'dc', 'huawei.dc.current' => 'amps', 'huawei.dc.power' => 'watts',
+			'huawei.battery.charge.status' => 'cells', 'huawei.battery.runtime.estimated' => 'hold',
+			'huawei.rectifier.count' => 'count', 'huawei.rectifier.group.capacity' => 'capacity', 'huawei.rectifier.group.load' => 'load', 'huawei.rectifier.group.load.n1' => 'load_n1',
+			'huawei.monitor.status' => 'smu', 'huawei.monitor.software' => 'version', 'huawei.site.alarm.status' => 'site', 'huawei.alarms.active.count' => 'alarms',
+			'system.ac' => 'ac', 'system.dc' => 'dc', 'system.corrente.dc' => 'amps', 'system.retificadores' => 'count'
+		];
+		$module = ['status' => 'state', 'current' => 'amps', 'power' => 'watts', 'temperature' => 'temp', 'ac.voltage' => 'ac', 'voltage' => 'dc', 'efficiency' => 'efficiency', 'serial' => 'serial', 'rated.current' => 'rated'];
+		$result = [];
+		$keys = [];
+		$modules = [];
+
+		foreach ($items as $itemid => $item) {
+			$key = $item['key_'];
+
+			if (isset($names[$key])) {
+				$result[$itemid] = [$names[$key], 0];
+				$keys[$key] = true;
+			}
+			elseif (preg_match('/^huawei\.rectifier\.([a-z.]+)\[(\d+)\]$/', $key, $match) && isset($module[$match[1]])) {
+				// O índice do SNMP não segue a ordem dos módulos: o número está no nome, como "Rectifier2".
+				$modules[$itemid] = ['rectifier.'.$module[$match[1]], preg_match('/Rectifier\s*(\d+)/i', $item['name'], $found) ? (int) $found[1] : 0, (int) $match[2]];
+			}
+			elseif (preg_match('/^huawei\.battery\.string\.soc\[(\d+)\]$/', $key, $match)) {
+				$result[$itemid] = ['soc', (int) $match[1]];
+			}
+			elseif (preg_match('/^huawei\.lvd\.status\[(\d+)\]$/', $key, $match)) {
+				$result[$itemid] = ['lvd', (int) $match[1]];
+			}
+		}
+
+		if (!isset($keys['huawei.rectifier.count'], $keys['huawei.dc.voltage']) && !isset($keys['system.retificadores'], $keys['system.dc'], $keys['system.ac'], $keys['system.corrente.dc'])) {
+			return [];
+		}
+
+		// Sem o número no nome vale a ordem dos índices.
+		$order = array_values(array_unique(array_column($modules, 2)));
+		sort($order);
+
+		foreach ($modules as $itemid => [$read, $n, $index]) {
+			$result[$itemid] = [$read, $n ?: array_search($index, $order, true) + 1];
+		}
+
+		return $result;
+	}
+
+	/** Leituras da fonte de -48 V, por peça do desenho: distribuição (feed), retificadores e controladora (smu). */
+	private static function powerState(array $power, array $items, array $values, array $problems): array {
+		$titles = [
+			'ac_state' => ['feed', 'Rede elétrica', ''], 'ac' => ['feed', 'Tensão da rede', 'V'], 'ac_day' => ['feed', 'Com energia em 24 h', '%'],
+			'dc' => ['feed', 'Tensão de saída', 'V'], 'amps' => ['feed', 'Corrente de saída', 'A'], 'watts' => ['feed', 'Potência de saída', 'W'],
+			'cells' => ['feed', 'Baterias', ''], 'soc' => ['feed', 'Carga da bateria', '%'], 'hold' => ['feed', 'Autonomia', ''], 'lvd' => ['feed', '', ''],
+			'rectifier.state' => ['rectifier', 'estado', ''], 'rectifier.amps' => ['rectifier', 'corrente de saída', 'A'], 'rectifier.watts' => ['rectifier', 'potência de saída', 'W'],
+			'rectifier.dc' => ['rectifier', 'tensão de saída', 'V'], 'rectifier.ac' => ['rectifier', 'tensão da rede', 'V'], 'rectifier.temp' => ['rectifier', 'temperatura', '°C'],
+			'rectifier.efficiency' => ['rectifier', 'eficiência nominal', '%'], 'rectifier.rated' => ['rectifier', 'corrente nominal', 'A'], 'rectifier.serial' => ['rectifier', 'número de série', ''],
+			'count' => ['smu', 'Retificadores instalados', ''], 'load' => ['smu', 'Uso dos retificadores', '%'], 'load_n1' => ['smu', 'Uso se um retificador parar', '%'], 'capacity' => ['smu', 'Capacidade dos retificadores', 'A'],
+			'smu' => ['smu', 'Controladora', ''], 'site' => ['smu', 'Estado geral', ''], 'alarms' => ['smu', 'Alarmes na controladora', ''], 'version' => ['smu', 'Versão do software', '']
+		];
+		$result = [];
+
+		foreach ($titles as $read => [$kind, $title, $units]) {
+			$itemids = array_keys(array_filter($power, static fn(array $one): bool => $one[0] === $read));
+			usort($itemids, static fn($a, $b): int => [$power[$a][1], $a] <=> [$power[$b][1], $b]);
+
+			foreach ($itemids as $itemid) {
+				$item = $items[$itemid];
+				$n = $power[$itemid][1];
+				$value = $values[$itemid]['lastvalue'] ?? null;
+				$alerts = $problems[$itemid] ?? [];
+
+				if ($value !== null) {
+					$number = (float) $value;
+					$value = match (true) {
+						$read === 'hold' => $number > 0 ? self::hours($number) : null,
+						$units === 'W' => round($number).' W',
+						$units !== '' => round($number, 1).' '.$units,
+						in_array($read, ['count', 'alarms']) => (string) (int) $number,
+						in_array($read, ['version', 'rectifier.serial']) => mb_substr(trim($value), 0, 60),
+						// 255: a controladora não sabe dizer. 254: um alarme que já acabou.
+						(int) $number === 255 => null,
+						(int) $number === 254 => 'Normal',
+						default => mb_strtoupper(mb_substr($text = self::text($item, $value), 0, 1)).mb_substr($text, 1)
+					};
+				}
+				// O que a controladora não informa não ocupa a lista, a não ser que tenha alerta.
+				if (($value === null || $value === '') && !$alerts) {
+					continue;
+				}
+
+				$name = match ($read) {
+					'lvd' => trim(preg_replace('/:.*$/u', '', $item['name'])),
+					'soc' => $title.(count($itemids) > 1 ? ' '.$n : ''),
+					default => $kind === 'rectifier' ? 'Retificador '.$n.': '.$title : $title
+				};
+				$result[] = ['name' => $name, 'value' => $value] + self::reading($itemid, $items, $values, $problems) + ['kind' => $kind, 'read' => $read] + ($kind === 'rectifier' ? ['n' => $n] : []);
+			}
+		}
+
+		return $result;
+	}
+
+	private static function hours(float $hours): string {
+		$minutes = (int) round($hours * 60);
+
+		return $minutes >= 60 ? intdiv($minutes, 60).' h'.($minutes % 60 ? ' '.($minutes % 60).' min' : '') : $minutes.' min';
+	}
+
+	/** A controladora não diz o modelo da fonte. A ETP4890 tem até 3 módulos de 30 A; as maiores usam módulos de 50 A. */
+	private static function isEtp4890(array $power, array $values): bool {
+		$now = [];
+
+		foreach ($power as $itemid => [$read]) {
+			$now[$read] ??= (float) ($values[$itemid]['lastvalue'] ?? 0);
+		}
+
+		$count = $now['count'] ?? 0;
+
+		if ($count < 1 || $count > 3) {
+			return false;
+		}
+
+		// O outro template, feito para ela, não lê a capacidade.
+		return isset($now['capacity']) ? $now['capacity'] / $count >= 25 && $now['capacity'] / $count <= 35 : true;
 	}
 
 	/**

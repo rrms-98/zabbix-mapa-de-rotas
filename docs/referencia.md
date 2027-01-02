@@ -83,6 +83,7 @@ Todos podem ser trocados em cada rota. O módulo só aponta diferença a partir 
 |---|---|
 | Huawei | S6730-H24X6C, S6730-H48X6C, S6730-H24X4Y4C, S6730-S24X6Q, S6720-50L-HI-48S, S6720-54C-EI-48S-DC |
 | Huawei (OLT) | SmartAX MA5800-X7 |
+| Huawei (fonte -48 V) | ETP4890 (2U, até 3 retificadores de 30 A) |
 | Datacom | DM4370, DM4050 24GX+6XS |
 | MikroTik | RB4011iGS+RM (sem Wi-Fi) |
 | ZTE | ZXESM R311 (bateria de lítio, 3U) |
@@ -104,6 +105,22 @@ O chassi é fixo e as placas entram conforme os itens do host. O módulo reconhe
 | `huawei.pon.sfp.tx`, `temp`, `class` | Módulo óptico da PON |
 
 A placa sai do desenho quando o estado dela fica mais de 3 minutos sem leitura enquanto o das outras continua chegando. Se a OLT inteira parar de responder, o desenho mantém as últimas placas.
+
+### Fonte Huawei ETP4890
+
+A controladora não informa o modelo da fonte por SNMP: o módulo a reconhece pelas chaves e pelo tamanho dos módulos.
+
+| Leitura | Chaves aceitas |
+|---|---|
+| Tensão da rede | `huawei.ac.phase.a.voltage`, `system.ac` |
+| Tensão e corrente de saída | `huawei.dc.voltage`, `huawei.dc.current`, `system.dc`, `system.corrente.dc` |
+| Quantidade de retificadores | `huawei.rectifier.count`, `system.retificadores` |
+| Capacidade e uso | `huawei.rectifier.group.capacity`, `huawei.rectifier.group.load`, `huawei.rectifier.group.load.n1` |
+| Energia e baterias | `huawei.dc.power`, `huawei.ac.input.breaker.status`, `huawei.ac.availability.24h`, `huawei.battery.charge.status`, `huawei.battery.string.soc[...]`, `huawei.battery.runtime.estimated` (horas), `huawei.lvd.status[...]` |
+| Cada retificador | `huawei.rectifier.status[...]`, `current`, `power`, `voltage`, `ac.voltage`, `temperature`, `efficiency`, `rated.current`, `serial`. O número vem do nome do item, como `Rectifier2` |
+| Controladora | `huawei.monitor.status`, `huawei.monitor.software`, `huawei.site.alarm.status`, `huawei.alarms.active.count` |
+
+Para ser lida como fonte, o host precisa ter `huawei.rectifier.count` e `huawei.dc.voltage`, ou as quatro chaves `system.`. Com a capacidade informada, o desenho da ETP4890 só entra sozinho com até 3 módulos de cerca de 30 A. Outras fontes da Huawei com as mesmas chaves podem receber o desenho à mão. Estado 255 (desconhecido) não é mostrado.
 
 ### Bateria ZTE ZXESM R311
 

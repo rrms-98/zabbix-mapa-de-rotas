@@ -9,14 +9,18 @@
 		charge: [['in', 'Carga da bateria', 'Carga']],
 		temp: [['out', 'Temperatura', 'Temperatura']],
 		amps: [['in', 'Corrente', 'Corrente']],
-		volts: [['in', 'Tensão de saída', 'Saída'], ['out', 'Tensão da bateria', 'Bateria']]
+		volts: [['in', 'Tensão de saída', 'Saída'], ['out', 'Tensão da bateria', 'Bateria']],
+		mains: [['in', 'Tensão da rede', 'Rede']],
+		load: [['in', 'Uso dos retificadores', 'Uso']]
 	};
-	// Leituras da bateria. "low": o que interessa é o menor valor do período, e não o maior.
+	// Leituras da bateria e da fonte. "low": o que interessa é o menor valor do período, e não o maior.
 	const READS = {
 		charge: {title: 'Carga', unit: '%', low: true, scale: () => [0, 100]},
 		temp: {title: 'Temperatura', unit: '°C', scale: (lo, hi) => around(lo, hi, 4)},
 		amps: {title: 'Corrente', unit: 'A', scale: (lo, hi) => [0, roundTop(hi, 1)]},
-		volts: {title: 'Tensão', unit: 'V', low: true, scale: (lo, hi) => around(lo, hi, 4)}
+		volts: {title: 'Tensão', unit: 'V', low: true, scale: (lo, hi) => around(lo, hi, 4)},
+		mains: {title: 'Tensão da rede', unit: 'V', low: true, scale: (lo, hi) => around(lo, hi, 10)},
+		load: {title: 'Uso', unit: '%', scale: () => [0, 100]}
 	};
 	// Faixa dos valores com folga, em números inteiros e com o meio também inteiro.
 	const around = (lo, hi, least) => {

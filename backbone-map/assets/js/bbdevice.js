@@ -176,6 +176,11 @@
 			label: 'ZTE ZXESM R311 (bateria)', match: /ZXESM[ -]?R311/i, make: 'r311', tilt: .24, turn: -.3, lens: 12, fill: .8, front: 21.2, note: 'A traseira está sem detalhes no desenho.', blocks: [], plug: (data) => batteryLights(data),
 			parts: [{type: 'battery', n: 1, title: 'Bateria', box: [-22.04, 22.04, -6.46, 6.46, 24.96], flat: 24.96, shade: .12}]
 		},
+		// Os retificadores entram conforme a quantidade que o Zabbix lê; gaveta vazia vira tampa.
+		'ETP4890': {
+			label: 'Huawei ETP4890 (fonte -48 V)', match: /ETP4890/i, make: 'etp4890', tint: .6, tilt: .26, turn: -.3, lens: 12, fill: 1, front: 21.2, screws: [3.91, -3.71], blocks: [], parts: [], plug: (data) => etpModules(data),
+			note: 'O Zabbix não informa a gaveta de cada retificador: o desenho segue a ordem dos números.'
+		},
 		// Sem arquivo 3D: a caixa é desenhada aqui. Neste as portas ímpares ficam em cima.
 		'InstantOn-1930-48G': {
 			label: 'Instant On 1930 48G', match: /Instant ?On 1930 48G|JL68[56]A/i, size: [44.2, 4.4, 25.7], title: ['Instant On', 'Switch Series 1930'],
@@ -209,7 +214,7 @@
 		// Só o número, como "Porta 5" ou "5".
 		N: {plain: /^(?:porta |port )?(\d+)$/i, name: 'Porta '}
 	};
-	const PARTS = {power: 'Fonte', fan: 'Ventilador', card: 'Placa', battery: 'Bateria'};
+	const PARTS = {power: 'Fonte', fan: 'Ventilador', card: 'Placa', battery: 'Bateria', feed: 'Distribuição', rectifier: 'Retificador', smu: 'Controladora'};
 	const isPort = (type) => !!PORTS[type];
 
 	/* Peças do modelo, uma por porta, fonte ou ventilador. */
@@ -261,7 +266,8 @@
 	};
 
 	/* Número da fonte ou do ventilador no nome do item: "POWER Card 0/PWR2" é a 2 e "Fonte 0/5" é a 5. */
-	const partNumber = ({name, kind}) => {
+	const partNumber = ({name, kind, n}) => {
+		if (n) return n;
 		const words = kind === 'fan' ? 'fan|ventilador|ventoinha|cooler' : 'pwr|psu|power|fonte';
 		const near = [...name.matchAll(new RegExp(`(?:${words})\\D{0,10}?(?:\\d+/)*(\\d+)`, 'gi'))].pop();
 		const first = near || name.match(/(\d+)(?!.*\d)/);
@@ -297,7 +303,7 @@
 	const health = (items) => {
 		if (items.some(({problems}) => problems.length)) return 'down';
 		const words = items.map(({value}) => String(value ?? '').toLowerCase());
-		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|sem energia|n[ãa]o fornec|\bdown\b|\boffline\b|alarm|critical|unregist/.test(word))) return 'down';
+		if (words.some((word) => /abnormal|anormal|fail|falha|fault|not ?suppl|notsupply|absent|ausente|sem fornecer|sem energia|n[ãa]o fornec|sem comunica|em prote[cç]|cortado|falta de fase|tens[ãa]o (alta|baixa)|\bdown\b|\boffline\b|alarm|critical|unregist/.test(word))) return 'down';
 		return words.some((word) => /^(normal|ok|up|on|online|(des)?carregando|suppl(y|ied)|fornecendo|presente?|registered|active|ativ[oa]|good|running)\b/.test(word)) ? 'ok' : null;
 	};
 
@@ -1531,6 +1537,16 @@
 		}
 		return all;
 	};
+	/* Brilho em volta de um LED aceso. */
+	const haloOf = (T) => {
+		const shade = document.createElement('canvas'), c = shade.getContext('2d'), fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+		shade.width = shade.height = 64;
+		fade.addColorStop(0, 'rgba(255, 255, 255, .8)');
+		fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+		c.fillStyle = fade;
+		c.fillRect(0, 0, 64, 64);
+		return new T.CanvasTexture(shade);
+	};
 	/* ZTE ZXESM R311, bateria de lítio de 48 V e 100 Ah, modelada pelas fotos do fabricante: 44,2 x 40 x 13,05 cm. As orelhas ficam
 	   recuadas: a frente avança 3,6 cm além do trilho. "lit": LEDs acesos agora, os mesmos do aparelho. */
 	const R311 = {face: 24.8, soc: [-.72, -1.3, -1.88, -2.46], led: -17.5, run: 1.42, alm: .42};
@@ -1628,13 +1644,7 @@
 		sticker(front, 3.1, 2, 20.15, 4.95, .012, (q) => { q.rect(-1.55, 1.55, -1, 1, '#eceded'); warn(q, -.8, .05, .55); qr(q, .15, -.62, 1.25); });
 		sticker(front, 3.3, 1.75, 20.1, -5.25, .012, (q) => { q.rect(-1.65, 1.65, -.875, .875, '#eceded'); qr(q, -1.5, -.62, 1.2); for (let i = 0; i < 4; i++) q.rect(-.1, 1.3 - i % 2 * .4, .45 - i * .34, .56 - i * .34, '#4a4d50'); });
 		// LEDs. Os de carga acendem de baixo para cima, como no aparelho.
-		const shade = document.createElement('canvas'), c = shade.getContext('2d'), fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-		shade.width = shade.height = 64;
-		fade.addColorStop(0, 'rgba(255, 255, 255, .8)');
-		fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
-		c.fillStyle = fade;
-		c.fillRect(0, 0, 64, 64);
-		const halo = new T.CanvasTexture(shade), lamp = (y, color, glow) => {
+		const halo = haloOf(T), lamp = (y, color, glow) => {
 			block(front, glow ? new T.MeshBasicMaterial({color, toneMapped: false}) : std('#55595c', .35, .1), R311.led - .2, R311.led + .2, y - .09, y + .09, -.02, .03);
 			if (glow) put(front, new T.PlaneGeometry(1.15, .8), new T.MeshBasicMaterial({color: glow, map: halo, transparent: true, depthWrite: false}), R311.led, y, .04);
 		};
@@ -1716,7 +1726,249 @@
 		const lit = {run: Number.isFinite(charge) && state !== 'Offline', alm: parts.some(({problems}) => problems.length) || [...parts].some(({value, twin, age}) => !twin && value === 'Em alarme' && age <= 900), soc: Number.isFinite(charge) ? Math.min(4, Math.ceil(charge / 25)) : 0};
 		return {lit, sign: JSON.stringify(lit)};
 	};
-	const MAKERS = {datacom, datacom4050, ma5800x7, rb4011, r311};
+	/* Huawei ETP4890, fonte de -48 V e 90 A, modelada por fotos: 44,2 x 25,5 x 8,61 cm. À esquerda a entrada de energia, os disjuntores e os
+	   bornes; à direita, três gavetas de retificador e a controladora. "lit": LEDs acesos agora; "count": retificadores no lugar. */
+	const ETP = {bays: [[1, 11.4, .05, 4.22], [11.75, 22.04, .05, 4.22], [11.75, 22.04, -4.22, -.05]], smu: [1, 11.4, -4.22, -.05], feed: [-18.5, .72, -4.22, 4.22]};
+	const etp4890 = (T, {lit = {}, count = 3}) => {
+		const W = 44.2, H = 8.61, DEPTH = 25.5, half = W / 2, top = H / 2, REAR_Z = FRONT - DEPTH, turn = Math.PI / 2, all = new T.Group(), front = new T.Group();
+		const {std, round, path, circle, put, block, sheet, paint, nickel, zinc, pin, gold, plastic, pinned, hollow, dull, rough, white, ink} = datacomKit(T, W, H, 60);
+		const green = std('#2f9e4f', .5), amber = '#f0a51e', square = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+		const font = '"Segoe UI", "Noto Sans", Arial', word = (p, text, x, y, size, color = white, align = 'center', bold = false) => p.text(text, x, y, size, color, align, bold, font);
+		const halo = haloOf(T);
+		const screw = (group, x, y, z, r = .24, material = pinned) => {
+			put(group, new T.CylinderGeometry(r * .82, r, r * .35, 24), material, x, y, z).rotation.x = turn;
+			for (const [a, b] of [[r * 1.1, r * .2], [r * .2, r * 1.1]]) put(group, new T.BoxGeometry(a, b, .02), plastic, x, y, z + r * .18);
+		};
+		// Imagem colada: etiqueta ou serigrafia de uma peça.
+		const sticker = (group, w, h, x, y, z, draw, S = 90, clear = false) => { const p = painter(T, w, h, S); draw(p); return put(group, new T.PlaneGeometry(w, h), std('#fff', .6, 0, {map: p.map(), transparent: clear}), x, y, z); };
+		const warn = (p, x, y, r) => { p.path([[x - r, y - r * .8], [x + r, y - r * .8], [x, y + r * .95]], '#f0b400', '#1b1c1e'); word(p, '!', x, y - r * .12, r * 1.15, '#1b1c1e', 'center', true); };
+		const led = (x, y, z, color) => {
+			put(front, new T.CylinderGeometry(.1, .12, .08, 20), color ? new T.MeshBasicMaterial({color, toneMapped: false}) : std('#55595c', .35, .1), x, y, z).rotation.x = turn;
+			if (color) put(front, new T.PlaneGeometry(.75, .75), new T.MeshBasicMaterial({color, map: halo, transparent: true, depthWrite: false}), x, y, z + .05);
+		};
+		// Muitas peças iguais, desenhadas de uma vez.
+		const many = (group, geometry, material, spots) => {
+			const mesh = new T.InstancedMesh(geometry, material, spots.length), at = new T.Matrix4();
+			spots.forEach(([x, y, z], i) => mesh.setMatrixAt(i, at.makeTranslation(x, y, z)));
+			mesh.computeBoundingBox();
+			mesh.computeBoundingSphere();
+			group.add(mesh);
+		};
+
+		/* ----- painel da esquerda: serigrafia ----- */
+		const LEFT = .84, skin = new T.ShapeGeometry(path(T.Shape, square(-half + .06, LEFT, -top + .06, top - .06))), {position, uv} = skin.attributes, p = painter(T, W, H, 60);
+		for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / W + .5, position.getY(i) / H + .5);
+		const breakers = [[-14.9, 2.55, 'BATT', '80'], [-7.85, 2.62, 'LOAD3', '40'], [-7.85, .72, 'LOAD4', '40'], [-2.3, 2.62, 'LOAD1', '10'], [-2.3, .72, 'LOAD2', '30']];
+		p.rect(-half, half, -top, top, ink);
+		word(p, 'ETP4890', -18.2, 3.92, .5, white, 'left', true);
+		for (const x of [-14.9, -7.85, -2.3]) { word(p, 'ON', x - .62, 3.95, .36); word(p, 'OFF', x + .62, 3.95, .36); }
+		breakers.forEach(([x, y, name, amps], i) => { const side = i > 2 ? 1.72 : -1.72, align = i > 2 ? 'left' : 'right'; word(p, name, x + side, y + .22, .36, white, align); word(p, amps + 'A', x + side, y - .24, .36, white, align); });
+		for (const [x, a, b] of [[-17.5, 'BATT-', 'LOAD1-'], [-13.18, 'LOAD2-', 'LOAD3- LOAD4-'], [-8.86, 'BATT+', 'LOAD1+'], [-4.54, 'LOAD2+', 'LOAD3+ LOAD4+']]) for (const [k, text] of [[0, a], [2.16, b]]) { p.rect(x + k + .08, x + k + 2.02, -3.72, -3.68, white); word(p, text, x + k + 1.05, -3.97, text.length > 7 ? .24 : .32); }
+		word(p, '⏚', -19.15, 3.72, .72);
+		put(front, skin, std('#fff', .62, .25, {map: p.map(), bumpMap: rough(8, 1.6), bumpScale: .5}), 0, 0, .012);
+		for (const [x, y] of [[-11.3, 2.5], [-11.3, .8], [-5.1, .2]]) screw(front, x, y, .05, .17);
+		// Frestas de ventilação embaixo do disjuntor da bateria.
+		for (let i = 0; i < 4; i++) { const slit = sheet(front, round(T.Shape, -15.8, -14, .18 + i * .24, .3 + i * .24, .05), [], .02, std('#050506', 1), .03, 0); slit.renderOrder = 1; }
+
+		/* ----- disjuntores, com a tecla inclinada para o lado ligado ----- */
+		for (const [x, y] of breakers) {
+			const tall = .84;
+			sheet(front, round(T.Shape, x - 1.5, x + 1.5, y - tall, y + tall, .1), [round(T.Path, x - 1.12, x + 1.12, y - .6, y + .6, .06)], .42, plastic, .46, .04);
+			block(front, dull, x - 1.14, x + 1.14, y - .62, y + .62, .02, .1);
+			const key = new T.Group(), body = std('#17181b', .38, .05);
+			// Duas metades: a do ON, apertada, e a do OFF, mais para fora.
+			for (const side of [-1, 1]) {
+				const wing = new T.Group();
+				put(wing, new T.BoxGeometry(1.06, 1.12, .5), body);
+				sticker(wing, 1, .98, 0, 0, .256, (q) => {
+					word(q, side < 0 ? 'ON' : 'OFF', side * .2, 0, .33, white, 'center', true);
+					if (side < 0) q.rect(.24, .32, -.24, .24, white); else q.dot(-.32, 0, .12, '#17181b', white);
+				}, 90, true);
+				wing.rotation.y = side < 0 ? .2 : .1;
+				wing.position.set(side * .53, 0, side < 0 ? .1 : .18);
+				key.add(wing);
+			}
+			key.position.set(x, y, .12);
+			front.add(key);
+			for (const side of [-1, 1]) screw(front, x + side * 1.31, y, .5, .12);
+		}
+
+		/* ----- bornes verdes: 16 polos, com a alavanca em cima e a entrada do fio embaixo ----- */
+		const poles = Array.from({length: 16}, (none, i) => -17 + i * 1.08), B0 = -3.5, B1 = -.42;
+		sheet(front, path(T.Shape, square(-17.56, -.24, B0, B1)), poles.flatMap((x) => [circle(T.Path, x, -2.55, .38), round(T.Path, x - .3, x + .3, -1.62, -.72, .06)]), 1, green, 1.25, .03);
+		block(front, std('#0c2013', .9), -17.5, -.3, B0 + .05, B1 - .05, .03, .2);
+		many(front, new T.BoxGeometry(.52, .74, .34), std('#1c6a36', .55), poles.map((x) => [x, -1.17, .72]));
+		many(front, new T.BoxGeometry(.3, .16, .06), zinc, poles.map((x) => [x, -1.3, .9]));
+		many(front, new T.BoxGeometry(.5, .34, .5), zinc, poles.map((x) => [x, -2.72, .42]));
+		many(front, new T.BoxGeometry(.06, B1 - B0 - .06, .16), std('#27883f', .5), Array.from({length: 17}, (none, i) => [-17.54 + i * 1.08, (B0 + B1) / 2, 1.3]));
+		many(front, new T.BoxGeometry(.72, .1, .1), std('#45b866', .5), poles.map((x) => [x, -2.02, 1.28]));
+
+		/* ----- entrada de energia: bornes L1, L2, L3 e N atrás da capa transparente ----- */
+		const A = [-22.75, -18.78, -4.24, 3.16], lines = [1.55, -.05, -1.65, -3.25];
+		block(front, plastic, A[0] + .25, A[1] - .2, A[2] + .1, A[3] - .7, 0, .8);
+		lines.forEach((y, i) => {
+			block(front, nickel, A[0] + .55, A[0] + 2.15, y - .5, y + .5, .8, 1);
+			put(front, new T.CylinderGeometry(.42, .42, .22, 28), zinc, A[0] + 1.35, y, 1.1).rotation.x = turn;
+			screw(front, A[0] + 1.35, y, 1.28, .36, zinc);
+			if (i) block(front, plastic, A[0] + .25, A[1] - .2, y + .74, y + .86, .8, 1.9);
+		});
+		const glass = std('#dfe6ea', .1, .05, {transparent: true, opacity: .2, depthWrite: false}), cover = put(front, new T.BoxGeometry(A[1] - A[0], A[3] - A[2], 2.5), glass, (A[0] + A[1]) / 2, (A[2] + A[3]) / 2, 1.27);
+		cover.renderOrder = 2;
+		const rim = std('#eef2f4', .15, .05, {transparent: true, opacity: .5, depthWrite: false});
+		for (const x of [A[0], A[1]]) block(front, rim, x - .04, x + .04, A[2], A[3], 2.46, 2.56);
+		for (const y of [A[2], A[3]]) block(front, rim, A[0], A[1], y - .04, y + .04, 2.46, 2.56);
+		put(front, new T.CylinderGeometry(.26, .26, .14, 24), zinc, -21.4, -.85, 2.56).rotation.x = turn;
+		sticker(front, 1.15, 7, -19.5, -.58, 2.54, (q) => { q.rect(-.575, .575, -3.5, 3.5, '#eceded'); ['L1', 'L2', 'L3', 'N'].forEach((text, i) => word(q, text, 0, lines[i] + .58, .62, '#1b1c1e')); });
+		sticker(front, 1.3, 1.15, -21, 2.42, 2.54, (q) => { q.rect(-.65, .65, -.575, .575, amber); warn(q, 0, 0, .42); });
+		// Parafuso de terra do gabinete.
+		put(front, new T.CylinderGeometry(.5, .5, .1, 32), zinc, -20.35, 3.68, .07).rotation.x = turn;
+		put(front, new T.CylinderGeometry(.38, .38, .24, 6), zinc, -20.35, 3.68, .2).rotation.x = turn;
+		screw(front, -20.35, 3.68, .36, .28, nickel);
+
+		/* ----- gavetas ----- */
+		const well = ([x0, x1, y0, y1], depth) => put(front, new T.BoxGeometry(x1 - x0, y1 - y0, depth), std('#0b0c0d', .9, 0, {side: T.BackSide}), (x0 + x1) / 2, (y0 + y1) / 2, -depth / 2 + .004);
+		const rectifier = ([x0, x1, y0, y1], now) => {
+			// Grade oval em colmeia, com o ventilador atrás.
+			const gx = (x0 + x1) / 2 + .55, gy = (y0 + y1) / 2 - .16, gw = 3.75, gh = 1.42, hole = () => round(T.Path, gx - gw, gx + gw, gy - gh, gy + gh, 1.3);
+			sheet(front, round(T.Shape, x0 + .05, x1 - .05, y0 + .03, y1 - .03, .06), [hole()], .3, paint, .1, .03);
+			const cells = [], R = .235, dx = .47, dy = .407;
+			for (let j = -3; j <= 3; j++) for (let i = -8; i <= 8; i++) {
+				const x = gx + i * dx + (j % 2 ? dx / 2 : 0), y = gy + j * dy, out = Math.max(0, Math.abs(x - gx) - gw + 1.3), up = Math.max(0, Math.abs(y - gy) - gh + 1.3);
+				if (Math.hypot(out, up) > 1.3 - R) continue;
+				cells.push(path(T.Path, [0, 1, 2, 3, 4, 5].map((k) => [x + R * .84 * Math.sin(k * Math.PI / 3), y + R * .84 * Math.cos(k * Math.PI / 3)])));
+			}
+			sheet(front, round(T.Shape, gx - gw + .02, gx + gw - .02, gy - gh + .02, gy + gh - .02, 1.28), cells, .1, std('#1a1b1e', .5, .3), -.02, .012);
+			const ring = put(front, new T.TorusGeometry(gh - .1, .09, 10, 40), pinned, gx, gy, -.5), fan = new T.Group();
+			ring.scale.z = 2;
+			put(fan, new T.CylinderGeometry(.52, .52, .3, 28), plastic).rotation.x = turn;
+			for (let k = 0; k < 7; k++) { const arm = new T.Group(); put(arm, new T.BoxGeometry(.5, .95, .04), pinned, 0, .9, 0).rotation.y = .6; arm.rotation.z = k * Math.PI * 2 / 7; fan.add(arm); }
+			fan.position.set(gx, gy, -.65);
+			front.add(fan);
+			sticker(front, 2.9, .8, x0 + 1.6, y1 - .5, .115, (q) => { word(q, 'HUAWEI', -1.35, .15, .4, white, 'left', true); word(q, 'R4830G', -1.35, -.22, .3, white, 'left'); }, 90, true);
+			[['⏻', now?.run && '#35ff72'], ['△', now?.alm && '#ffc21a'], ['!', now?.bad && '#ff3b30']].forEach(([mark, color], i) => {
+				const y = y1 - 1.45 - i * .68;
+				led(x0 + 1.05, y, .13, color);
+				sticker(front, .5, .5, x0 + .5, y, .115, (q) => { word(q, mark, 0, 0, .34); }, 90, true);
+			});
+			// Alavanca que prende o módulo, com a etiqueta clara.
+			block(front, plastic, x1 - .5, x1 - .2, y0 + .35, y1 - .35, .1, .34);
+			block(front, pinned, x1 - .5, x1 - .2, y1 - 1.05, y1 - .75, .34, .46);
+			sticker(front, .26, 1.1, x1 - .35, y0 + 1.1, .345, (q) => { q.rect(-.13, .13, -.55, .55, '#e9ebec'); for (let i = 0; i < 9; i++) q.rect(-.09, .09, -.45 + i * .1, -.41 + i * .1, '#2a2b2e'); });
+		};
+		ETP.bays.forEach((bay, i) => {
+			const [x0, x1, y0, y1] = bay;
+			well(bay, 2.9);
+			if (i < count) { rectifier(bay, lit.modules?.[i]); return; }
+			sheet(front, round(T.Shape, x0 + .05, x1 - .05, y0 + .03, y1 - .03, .06), [], .2, paint, .08, .03);
+			sheet(front, round(T.Shape, x0 + 1, x1 - 1, y0 + .9, y1 - .9, .2), [], .05, paint, .15, .03);
+			for (const x of [x0 + .5, x1 - .5]) screw(front, x, (y0 + y1) / 2, .14);
+		});
+
+		/* ----- controladora: visor, botões, LEDs, bornes de alarme e as portas de rede ----- */
+		const [s0, s1, s2, s3] = ETP.smu, lcd = [s0 + 1.6, s0 + 5.6, s3 - 2.15, s3 - .7], jacks = [[s1 - 1.3, s3 - .98], [s1 - 1.3, s3 - 2.24]];
+		well(ETP.smu, 2.9);
+		sheet(front, round(T.Shape, s0 + .05, s1 - .05, s2 + .03, s3 - .03, .06), [path(T.Path, square(...lcd)), ...jacks.map(([x, y]) => path(T.Path, square(x - .78, x + .78, y - .6, y + .6)))], .3, paint, .1, .03);
+		block(front, std('#8fa08c', .25, 0, {emissive: '#4d5c49', emissiveIntensity: .35}), ...lcd, -.12, -.06);
+		sheet(front, path(T.Shape, square(lcd[0] - .02, lcd[1] + .02, lcd[2] - .02, lcd[3] + .02)), [path(T.Path, square(lcd[0] + .18, lcd[1] - .18, lcd[2] + .16, lcd[3] - .16))], .05, plastic, 0, 0);
+		const pane = block(front, glass, ...lcd, .03, .05);
+		pane.renderOrder = 2;
+		[['▲', 0, 0], ['ESC', 1, 0], ['▼', 0, 1], ['↵', 1, 1]].forEach(([text, i, j]) => {
+			const x = s0 + 6.25 + i * .82, y = s3 - 1.05 - j * .76;
+			sheet(front, round(T.Shape, x - .32, x + .32, y - .29, y + .29, .09), [], .16, std('#c9cdd0', .5, .1), .26, .03);
+			sticker(front, .5, .44, x, y, .295, (q) => { q.rect(-.25, .25, -.22, .22, '#c9cdd0'); word(q, text, 0, 0, text.length > 1 ? .19 : .3, '#1b1c1e', 'center', true); });
+		});
+		sticker(front, 2.8, .56, s0 + 1.55, s3 - .36, .115, (q) => { word(q, 'HUAWEI', -1.3, 0, .38, white, 'left', true); word(q, 'SMU', .55, 0, .3, white, 'left'); }, 90, true);
+		[lit.smu?.run && '#35ff72', lit.smu?.alm && '#ffc21a', lit.smu?.bad && '#ff3b30'].forEach((color, i) => led(s0 + .75, s3 - .95 - i * .55, .13, color));
+		['DIN1 DIN2', 'ALM1 ALM2', 'ALM3 ALM4'].forEach((text, i) => {
+			const x0 = s0 + .55 + i * 2.1, y = s2 + .72;
+			sticker(front, 1.95, .34, x0 + .95, y + .68, .115, (q) => { word(q, text, 0, 0, .26); }, 90, true);
+			block(front, std('#d9dbd6', .6), x0, x0 + 1.9, y - .42, y + .42, .1, .62);
+			many(front, new T.BoxGeometry(.3, .28, .02), std('#1b1c1e', .8), [0, 1, 2, 3].map((k) => [x0 + .26 + k * .46, y - .17, .625]));
+			many(front, new T.CylinderGeometry(.1, .1, .03, 14).rotateX(turn), zinc, [0, 1, 2, 3].map((k) => [x0 + .26 + k * .46, y + .2, .625]));
+		});
+		for (const k of [0, 1]) { const x = s0 + 6.95 + k * .76; block(front, std('#e6e0cc', .6), x - .34, x + .34, s2 + .38, s2 + 1.02, .1, .5); block(front, plastic, x - .24, x + .24, s2 + .48, s2 + .9, .49, .51); }
+		sticker(front, 1.7, .34, s0 + 7.33, s2 + 1.24, .115, (q) => { word(q, 'TEMP  GATE', 0, 0, .26); }, 90, true);
+		jacks.forEach(([x, y], i) => {
+			sheet(front, path(T.Shape, square(x - .8, x + .8, y - .62, y + .62)), [path(T.Path, outline({shape: 'rj45'}, 1.2, .96, !i).map(([a, b]) => [x + a, y + b]))], .3, nickel, .16, .025);
+			put(front, new T.BoxGeometry(1.24, 1, 1.3), hollow, x, y, -.6);
+			for (let k = 0; k < 8; k++) block(front, gold, x - .41 + k * .11, x - .37 + k * .11, y + (i ? .2 : -.36), y + (i ? .36 : -.2), -.5, .02);
+		});
+		sticker(front, 2.1, .36, s1 - 1.1, s2 + .9, .115, (q) => { word(q, 'RS485/CAN  FE', 0, 0, .25); }, 90, true);
+		front.position.z = FRONT;
+		all.add(front);
+
+		/* ----- gabinete: 3 cm ocos na frente, para as gavetas, e atrás, para a grade ----- */
+		const shell = std('#2a2b2e', .62, .25, {bumpMap: rough(9, 6), bumpScale: .5});
+		sheet(all, path(T.Shape, square(-half, half, -top, top)), [...ETP.bays, ETP.smu].map((bay) => path(T.Path, square(...bay))), 2.96, paint, FRONT, .02);
+		block(all, shell, -half, half, -top, top, REAR_Z + 3, FRONT - 2.98);
+		sheet(all, path(T.Shape, square(-half, half, -top, top)), [path(T.Path, square(-half + .12, half - .12, -top + .12, top - .12))], 2.96, paint, REAR_Z + 3, .02);
+
+		/* ----- traseira, montada de frente para quem olha e depois virada: chapa furada, com as placas dos módulos atrás ----- */
+		const back = new T.Group(), mesh = [];
+		// Quatro folhas iguais de colmeia: uma geometria só.
+		const LW = 9.9, LH = 7.6, leaf = path(T.Shape, square(-LW / 2, LW / 2, -LH / 2, LH / 2));
+		for (let j = 0; j < 12; j++) for (let i = 0; i < (j % 2 ? 13 : 14); i++) { const x = -4.55 + i * .7 + (j % 2 ? .35 : 0), y = -3.33 + j * .606; mesh.push(path(T.Path, [0, 1, 2, 3, 4, 5].map((k) => [x + .29 * Math.sin(k * Math.PI / 3), y + .29 * Math.cos(k * Math.PI / 3)]))); }
+		leaf.holes.push(...mesh);
+		const plate = new T.ExtrudeGeometry(leaf, {depth: .1, bevelEnabled: false}), xs = [-16.5, -6.6, 6.6, 16.5];
+		for (const x of xs) put(back, plate, paint, x, 0, -.1);
+		sheet(back, path(T.Shape, square(-half + .05, half - .05, -top + .05, top - .05)), [path(T.Path, square(-21.45, -1.65, -LH / 2, LH / 2)), path(T.Path, square(1.65, 21.45, -LH / 2, LH / 2))], .1, paint, 0, 0);
+		for (const [x, y] of [[0, 2.6], [0, -2.6], [-21.7, 0], [21.7, 0]]) screw(back, x, y, .05, .26);
+		const board = std('#1d5a38', .7), coil = std('#c9992a', .5, .2), lump = std('#c8ccc8', .6), deep = std('#0a0b0c', 1);
+		block(back, deep, -half + .15, half - .15, -top + .15, top - .15, -2.97, -2.9);
+		for (const [x, y] of [[-16.3, 2.1], [-6.6, 2.1], [-16.3, -2.1]]) {
+			block(back, board, x - 4.6, x + 4.6, y - 1.5, y - 1.38, -2.8, -.5);
+			for (const k of [-3.2, -.4]) { put(back, new T.TorusGeometry(.55, .26, 10, 24), coil, x + k, y - .6, -1.3); block(back, plastic, x + k + .9, x + k + 1.9, y - 1.38, y - .1, -1.8, -1); }
+			many(back, new T.CylinderGeometry(.3, .3, 1, 18), lump, [1.9, 2.7, 3.5, 4.2].map((k) => [x + k, y - .86, -1.3]));
+		}
+		// Barramento e fios da distribuição, atrás dos disjuntores.
+		for (const y of [1.6, -.6]) block(back, nickel, 3, 20, y, y + .5, -2, -1.85);
+		for (let i = 0; i < 7; i++) { const wire = put(back, new T.CylinderGeometry(.17, .17, 6.4, 12), std(['#15171a', '#234a8c', '#a3281f'][i % 3], .6), 4.5 + i * 2.3, -.2, -1.5); wire.rotation.z = i % 2 ? .12 : -.1; }
+		back.rotation.y = Math.PI;
+		back.position.z = REAR_Z;
+		all.add(back);
+
+		/* ----- tampa: avisos à esquerda e dados à direita; rebites nas laterais ----- */
+		const lid = new T.Group();
+		sticker(lid, 5.4, 1.9, -18.2, 1.9, 0, (q) => { q.rect(-2.7, 2.7, -.95, .95, '#f3f3f1'); q.rect(-2.7, 2.7, .5, .95, '#f08a1c'); warn(q, -2, -.2, .45); for (let i = 0; i < 4; i++) q.rect(-1.3, 2.4 - i % 2 * .6, .16 - i * .26, .24 - i * .26, '#6a6d70'); });
+		for (const [x, w] of [[7.2, 7.4], [15.6, 7.8]]) sticker(lid, w, 3.2, x, 2.7, 0, (q) => { q.rect(-w / 2, w / 2, -1.6, 1.6, '#e4e5e3'); word(q, 'HUAWEI', -w / 2 + .3, 1.1, .55, '#26282a', 'left', true); word(q, 'ETP4890 · -48 V · 90 A', -w / 2 + .3, .45, .4, '#26282a', 'left'); for (let i = 0; i < 4; i++) q.rect(-w / 2 + .3, w / 2 - 1 - i % 2, -.1 - i * .36, -.02 - i * .36, '#6a6d70'); });
+		for (const x of [-20.5, -7, 7, 20.5]) screw(lid, x, 24, .02, .26);
+		lid.rotation.x = -turn;
+		lid.position.set(0, top + .03, FRONT);
+		all.add(lid);
+		for (const side of [-1, 1]) {
+			const wall = new T.Group();
+			for (const z of [-9, -3, 3, 9]) for (const y of [-3.2, 3.2]) screw(wall, z, y, .02, .24);
+			sheet(wall, round(T.Shape, -6, 6, -1.6, 1.6, .3), Array.from({length: 11}, (none, i) => round(T.Path, -5.35 + i, -4.95 + i, -1.2, 1.2, .18)), .05, paint, .06, .02);
+			put(wall, new T.PlaneGeometry(11.4, 2.8), deep, 0, 0, .006);
+			wall.rotation.y = side * turn;
+			wall.position.set(side * (half + .02), 0, FRONT - DEPTH / 2);
+			all.add(wall);
+			/* ----- orelhas ----- */
+			const span = (a, b) => [side * a, side * b].sort((m, n) => m - n), [h0, h1] = span(22.75, 23.75);
+			sheet(all, round(T.Shape, ...span(half - .05, 24.1), -4.25, 4.25, .25), [3.91, -3.71].map((y) => round(T.Path, h0, h1, y - .3, Math.min(4.2, y + .3), .28)), .2, paint, FRONT, .02);
+			block(all, paint, ...span(half, half + .14), -4, 4, FRONT - 3, FRONT);
+		}
+		sticker(all, 1, 2.6, 23.25, 0, FRONT + .012, (q) => { q.rect(-.5, .5, -1.3, 1.3, '#e4e5e3'); for (let i = 0; i < 8; i++) q.rect(-.38, .38 - i % 3 * .15, 1 - i * .28, 1.1 - i * .28, '#4a4d50'); });
+		return all;
+	};
+	/* Os retificadores que estão na ETP4890 e os LEDs de agora, pelo que o Zabbix leu. Leitura velha não acende nada. */
+	const etpModules = (data) => {
+		const parts = (data?.parts || []).filter(({kind}) => ['feed', 'rectifier', 'smu'].includes(kind)), fresh = parts.filter(({value, age}) => value !== null && age <= 900);
+		const told = parseInt(parts.find(({read}) => read === 'count')?.value, 10), numbers = parts.filter(({kind}) => kind === 'rectifier').map(({n}) => n);
+		const count = Math.min(3, Math.max(told || 0, ...numbers) || 3), alarm = (list) => list.some(({problems}) => problems.length);
+		const modules = Array.from({length: count}, (none, i) => {
+			const own = parts.filter(({kind, n}) => kind === 'rectifier' && n === i + 1), state = fresh.find(({read, n}) => read === 'rectifier.state' && n === i + 1)?.value, off = /falha|comunica|desligado/i.test(state || '');
+			return {run: fresh.length > 0 && !off, bad: off, alm: alarm(own) || !!state && !off && state !== 'Normal'};
+		});
+		const site = fresh.find(({read}) => read === 'site')?.value, smu = {run: fresh.length > 0, bad: false, alm: alarm(parts) || site === 'Alarmado' || parseInt(fresh.find(({read}) => read === 'alarms')?.value, 10) > 0};
+		const lit = {modules, smu}, z = FRONT + .36, box = ([x0, x1, y0, y1], at = z) => [x0 + .05, x1 - .05, y0 + .03, y1 - .03, at];
+		return {lit, count, sign: JSON.stringify(lit), parts: [
+			{type: 'feed', n: 1, title: 'Distribuição de energia', box: box(ETP.feed, FRONT + .5), flat: FRONT + .5, shade: .12},
+			...modules.map((none, i) => ({type: 'rectifier', n: i + 1, title: `Retificador ${i + 1}`, box: box(ETP.bays[i]), flat: z, shade: .12})),
+			{type: 'smu', n: 1, title: 'Controladora', box: box(ETP.smu), flat: z, shade: .12}
+		]};
+	};
+	const MAKERS = {datacom, datacom4050, ma5800x7, rb4011, r311, etp4890};
 
 	/* Estúdio para os modelos com metal: reflexos de luz suave e sombra no chão. */
 	const studio = (T, renderer, scene, bounds) => {
@@ -1929,6 +2181,9 @@
 			await prepare(this);
 		}
 
+		/* Com Ctrl (ou Command) apertado, o mouse pega o equipamento em vez de girar. Só no rack de quem pode editar. */
+		grabs(e) { return (e.ctrlKey || e.metaKey) && !!this.on.free?.(); }
+
 		/* Câmera, giro e mouse. */
 		look({T, OrbitControls}) {
 			this.camera = new T.PerspectiveCamera(this.model.lens ?? 20, 2, 1, 2000);
@@ -1947,12 +2202,12 @@
 			canvas.addEventListener('pointerdown', (e) => { from = [e.clientX, e.clientY]; });
 			canvas.addEventListener('pointerup', (e) => {
 				// Girar também termina em "soltar": só conta como clique se o mouse quase não andou.
-				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5) { this.posed = this.wasPosed; this.on.pick(this.at(e), e); }
+				if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 5 && !this.grabs(e)) { this.posed = this.wasPosed; this.on.pick(this.at(e), e); }
 				from = null;
 			});
 			canvas.addEventListener('pointermove', (e) => {
 				const id = e.buttons ? null : this.at(e);
-				canvas.style.cursor = !id ? 'grab' : this.sorting && id !== 'door' ? 'ns-resize' : 'pointer';
+				canvas.style.cursor = !id ? 'grab' : (this.sorting || this.grabs(e)) && id !== 'door' ? 'ns-resize' : 'pointer';
 				this.hover(id, e);
 			});
 			canvas.addEventListener('pointerleave', (e) => this.hover(null, e));
@@ -2232,6 +2487,7 @@
 
 	const RACK_U = 4.445, RACK = {size: 44, kind: 'closed', front: 'glass', back: 'mesh', sides: true};
 	// Armário de 60 cm: o centro é o zero em x, os trilhos da frente ficam no zero em z e o primeiro U começa em cima da base.
+	const SIGN = 7; // altura da placa com o nome, em cima do rack
 	const CASE = {half: 30, base: 9, top: 6, front: 8, rail: 22.5};
 
 	/* U de baixo de cada equipamento: Map(item => U), ou null se não couber. items: [{size: altura em U, u: posição ou nada}].
@@ -2311,7 +2567,7 @@
 
 	/* À direita do rack fica o espaço dos nomes. "cover": largura que o resumo ocupa. */
 	const namesWidth = (w, cover) => { const free = w - cover; return cover ? free >= 620 ? 300 : free >= 440 ? 210 : 0 : w >= 960 ? 340 : w >= 640 ? 230 : 0; };
-	const rackFar = ({high, deep}, half, aspect) => Math.max(high * 1.08 / 2 / half, 55 / (half * aspect)) + deep / 2;
+	const rackFar = ({high, deep, title}, half, aspect) => Math.max((high * 1.08 + (title ? SIGN * 2 : 0)) / 2 / half, 55 / (half * aspect)) + deep / 2;
 
 	/* Rack com vários equipamentos. Cada um é um View sem câmera própria, dentro de um grupo que é levado para o lugar dele.
 	   items: [{key, hostid, name, model: nome em MODELS ou nada, u, piece: {type, size, name} se não for equipamento}]. frame: como RACK.
@@ -2326,6 +2582,7 @@
 			this.lent = false; // aberta só para ver um equipamento de perto
 			this.bare = {doors: false, sides: false}; // tirados só nesta tela
 			this.near = null;
+			this.title = ''; // nome na placa em cima do rack
 		}
 
 		async load(progress) {
@@ -2440,10 +2697,10 @@
 			return best;
 		}
 
-		/* Com "sorting" ligado, arrastar um equipamento muda o U dele em vez de girar o rack. */
+		/* Com "sorting" ligado, ou com Ctrl, arrastar um equipamento muda o U dele em vez de girar o rack. */
 		sort() {
 			const canvas = this.renderer.domElement, {T} = this, ray = new T.Raycaster();
-			let plane = null, first = 0, from = 0;
+			let plane = null, first = 0, from = 0, shut = false;
 			const height = (e) => {
 				const area = canvas.getBoundingClientRect(), hit = new T.Vector3();
 				ray.setFromCamera(new T.Vector2((e.clientX - area.left) / area.width * 2 - 1, 1 - (e.clientY - area.top) / area.height * 2), this.camera);
@@ -2451,7 +2708,7 @@
 			};
 			// Na fase de captura: tem de chegar antes do controle que gira a câmera.
 			this.box.addEventListener('pointerdown', (e) => {
-				if (!this.sorting || this.held || e.button) return;
+				if (!(this.sorting || this.grabs(e)) || this.held || e.button) return;
 				const block = this.blocks.get(this.placed.find(({key}) => key === this.at(e))?.hostid);
 				if (!block) return;
 				const back = this.camera.position.z < this.center.z, z = back ? -Math.max(...block.units.map(({depth}) => depth)) : 0;
@@ -2469,6 +2726,8 @@
 				if (!this.held) return;
 				const now = height(e), u = now !== null && this.vacant(this.held.hostid, from + Math.round((now - first) / RACK_U));
 				if (!u || u === this.held.at) return;
+				// Porta fechada esconderia o equipamento: abre enquanto ele anda.
+				if (!this.opened && this.doors[this.side || 'front'] && !this.bare.doors) { shut = true; this.set({opened: true}); }
 				this.lift(this.held, u);
 				this.on.moved(this.held.hostid, u, false);
 			}, true);
@@ -2478,6 +2737,7 @@
 				this.held = null;
 				this.controls.enabled = true;
 				this.outline();
+				if (shut) { shut = false; this.set({opened: false}); }
 				if (at !== from) this.on.moved(hostid, at, true);
 			};
 			for (const name of ['pointerup', 'pointercancel']) this.box.addEventListener(name, drop, true);
@@ -2496,7 +2756,7 @@
 
 		/* Monta o rack com este tamanho e estas portas e põe os equipamentos no lugar. Devolve false se não couberem. */
 		arrange(frame) {
-			const {T} = this, spots = stack(this.inside(), frame.size), high = this.high;
+			const {T} = this, spots = stack(this.inside(), frame.size), high = this.high, signed = !!this.sign;
 			if (!spots) return false;
 			this.frameNow = {...frame};
 			if (this.shell) { this.shell.removeFromParent(); this.drop(this.shell); }
@@ -2518,10 +2778,11 @@
 				}
 			}
 			this.cabinet(frame);
+			this.nameplate(frame);
 			this.dress();
 			this.center = new T.Vector3(0, this.high / 2, CASE.front - this.deep / 2);
 			// Do mesmo tamanho, a câmera fica onde a pessoa deixou.
-			if (this.camera) { if (high !== this.high) { this.far = null; this.resize(); } else this.outline(); }
+			if (this.camera) { if (high !== this.high || signed !== !!this.sign) { this.far = null; this.resize(); } else this.outline(); }
 			return true;
 		}
 
@@ -2577,6 +2838,27 @@
 					for (const [w, h] of [[.36, .08], [.08, .36]]) put(tray, new T.BoxGeometry(w, h, .02), slot, x, at, z + .255);
 				}
 			}
+		}
+
+		/* Placa com o nome do rack, em pé em cima dele e legível dos dois lados. */
+		nameplate({kind}) {
+			this.sign = null;
+			if (!this.title) return;
+			const {T} = this, {std, round, put, block, sheet} = tools(T), sign = this.sign = new T.Group(), pen = document.createElement('canvas').getContext('2d');
+			pen.font = 'bold 100px Arial, sans-serif';
+			// Nome comprido: a placa cresce até a largura do rack e depois a letra diminui.
+			const long = pen.measureText(this.title).width / 100, size = Math.min(4, 52 / long), w = Math.max(18, long * size + 5), h = SIGN - 1.2, near = kind === 'closed' ? CASE.front - 1 : -.4;
+			const p = painter(T, w, h, 36), black = std('#26282b', .6, .3);
+			p.rect(-w / 2, w / 2, -h / 2, h / 2, '#26282b');
+			p.text(this.title, 0, -.1, size, '#f2f4f5', 'center', true);
+			sheet(sign, round(T.Shape, -w / 2, w / 2, -h / 2, h / 2, .2), [], .5, black, 0, .04);
+			for (const side of [-1, 1]) {
+				const face = put(sign, new T.PlaneGeometry(w - .2, h - .2), std('#fff', .6, .1, {map: p.map()}), 0, 0, side > 0 ? .1 : -.68);
+				if (side < 0) face.rotation.y = Math.PI;
+				block(sign, black, side * (w / 2 - 3) - .4, side * (w / 2 - 3) + .4, -h / 2 - .8, -h / 2 + .4, -.5, -.1);
+			}
+			sign.position.set(0, this.high + .8 + h / 2, near);
+			this.shell.add(sign);
 		}
 
 		/* Trilhos numerados, estrutura e, no armário fechado, laterais e portas. */
@@ -2849,6 +3131,7 @@
 		constructor(box, cells, paths, on) {
 			super(box, {lens: 14}, 'row', paths, on);
 			this.cells = cells.map(({id, items, frame}) => ({id, rack: new Rack(box, items, frame, paths, {...on, change() {}})}));
+			cells.forEach(({frame}, i) => { this.cells[i].rack.title = frame.name || ''; });
 		}
 
 		async load(progress) {
@@ -2866,6 +3149,8 @@
 				rack.scene = new T.Group();
 				rack.draw = () => this.calm();
 				rack.stand(made[i]);
+				// O nome já está escrito em cima: a placa só aparece ao entrar no rack.
+				if (rack.sign) rack.sign.visible = false;
 				this.scene.add(rack.scene);
 				const box = new T.BoxGeometry(CASE.half * 2 + 1, rack.high, rack.deep + 1), hit = cell.hit = new T.Mesh(box, new T.MeshBasicMaterial({visible: false}));
 				hit.position.copy(rack.center);
@@ -2951,6 +3236,7 @@
 		fly(id, cover, done) {
 			const {T} = this, {clientWidth: w, clientHeight: h} = this.box, at = this.cells.findIndex((cell) => cell.id === id), {rack, x} = this.cells[at], names = namesWidth(w, cover);
 			this.leaving = true;
+			if (rack.sign) rack.sign.visible = true;
 			this.controls.enabled = false;
 			this.over = null;
 			this.outline();
@@ -3024,7 +3310,7 @@
 	   Com várias placas vale a pior. "level" é a cor: alerta aberto no item, uso alto ou temperatura no limite. */
 	const vitals = (parts) => {
 		const LIMIT = /limit|threshold|m[áa]xim/i, number = (text) => parseFloat(String(text).replace(',', '.'));
-		const items = parts.filter(({kind, value, read, twin}) => (kind === 'health' || (read === 'temp' && !twin)) && value !== null);
+		const items = parts.filter(({kind, value, read, twin}) => (kind === 'health' || ((read === 'temp' || read === 'rectifier.temp') && !twin)) && value !== null);
 		const worst = (list) => ['down', 'high'].find((level) => list.some((one) => one.level === level)) || 'ok';
 		const late = ({age}) => age !== null && age > 3600;
 		const result = [];
@@ -3045,6 +3331,15 @@
 				return {item, n, level: n < bad ? 'down' : n < low || item.problems.length ? 'high' : 'ok'};
 			}), ({n}) => Math.round(n) + ' %', ({n}) => ({share: n}));
 		}
+		// Fonte de -48 V. Abaixo de 48 V a energia já vem das baterias.
+		const feed = (read, title, level, more) => add(title, parts.filter((part) => part.read === read && ['feed', 'smu'].includes(part.kind) && part.value !== null).map((item) => {
+			const n = number(item.value);
+			return {item, n, level: level(n) || (item.problems.length ? 'high' : 'ok')};
+		}), ({item}) => item.value.replace('.', ','), more);
+		feed('ac', 'Rede', (n) => n < 90 && 'down');
+		feed('dc', 'Saída', (n) => n < 45 ? 'down' : n < 48 && 'high');
+		feed('amps', 'Corrente', () => null);
+		feed('load', 'Uso', (n) => n >= 90 ? 'down' : n >= 80 && 'high', ({n}) => ({share: n}));
 		use('CPU', /\bcpu\b|processador|processor/i);
 		use('Memória', /mem[óo]r/i);
 
