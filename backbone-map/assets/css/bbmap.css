@@ -650,20 +650,43 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-top { display: flex; align-items: center; gap: 4px 10px; padding: 0 12px 0 var(--side); min-height: 56px; box-sizing: border-box; border-bottom: 1px solid var(--bb-line); }
 /* O painel e o cartão do mapa voltam quando o equipamento é fechado. */
 #bbmap:has(> .bb-device-back) :is(.bb-panel, .bb-card-tip) { visibility: hidden; }
-.bb-device-name { flex: 0 1 auto; min-width: 0; padding: 6px 0; }
+.bb-device-name { flex: 0 0 auto; max-width: min(34%, 440px); min-width: 0; padding: 6px 0; }
 .bb-device-top > .bb-segments { flex: none; margin-left: auto; }
-.bb-device-name strong { display: block; font-size: 17px; line-height: 22px; overflow-wrap: anywhere; }
-.bb-device-hosts { position: relative; flex: 0 1 auto; align-self: stretch; display: flex; flex-wrap: wrap; margin: 0 0 -1px 14px; padding-left: 15px; }
-.bb-device-hosts::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 1px; background: var(--bb-line); }
-.bb-device-hosts[hidden] { display: none; }
-#bbmap .bb-device-hosts button { position: relative; display: flex; align-items: center; gap: 8px; min-height: 38px; height: auto; margin: 0; padding: 0 14px; background: none; border: 0; border-radius: 0; color: var(--bb-muted); font: inherit; line-height: 18px; cursor: pointer; overflow-wrap: anywhere; transition: color .12s, background-color .12s; }
-#bbmap .bb-device-hosts button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: transparent; }
-#bbmap .bb-device-hosts button:hover { background: var(--bb-hover); color: var(--bb-text); }
-#bbmap .bb-device-hosts button[aria-pressed=true] { color: var(--bb-text); font-weight: bold; }
-#bbmap .bb-device-hosts button[aria-pressed=true]::after { background: var(--bb-link); }
-#bbmap .bb-device-hosts button:focus-visible { outline-offset: -3px; }
+.bb-device-name strong { display: block; overflow: hidden; font-size: 17px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-device-extra > .bb-muted { white-space: nowrap; }
+.bb-device-extra > .bb-muted + .bb-muted:not(:empty)::before { content: '·'; margin: 0 5px 0 -7px; }
+/* Abas dos racks e menus do topo: uma linha só, na altura inteira do topo. Os menus abrem sem efeito: com o 3D ocupando a máquina, ele atrasava. */
+.bb-device-nav { position: relative; flex: 1 1 0; align-self: stretch; display: flex; min-width: 0; margin: 0 0 -1px 10px; padding-left: 11px; }
+.bb-device-nav::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 1px; background: var(--bb-line); }
+.bb-device-nav[hidden], .bb-nav-drop[hidden], .bb-nav-menu[hidden], .bb-nav-menu .bb-search[hidden], #bbmap .bb-device-hosts button[hidden] { display: none; }
+.bb-device-hosts { flex: 0 1 auto; display: flex; min-width: 0; overflow: hidden; }
+.bb-nav-drop { position: relative; flex: none; display: flex; }
+.bb-nav-hosts { margin-left: 11px; padding-left: 10px; }
+.bb-nav-hosts::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 1px; background: var(--bb-line); }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open) { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 220px; min-height: 38px; height: auto; margin: 0; padding: 0 14px; background: none; border: 0; border-radius: 0; color: var(--bb-muted); font: inherit; line-height: 18px; white-space: nowrap; cursor: pointer; transition: color .12s, background-color .12s; }
+#bbmap .bb-nav-hosts .bb-nav-open { max-width: 300px; }
+:is(.bb-device-hosts button, .bb-nav-open) > span:not(.bb-svg) { overflow: hidden; text-overflow: ellipsis; }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: transparent; transition: background-color .12s; }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open):hover, #bbmap .bb-nav-open[aria-expanded=true] { background: var(--bb-hover); color: var(--bb-text); }
+#bbmap .bb-device-hosts .bb-nav-here { color: var(--bb-text); }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open)[aria-pressed=true] { background: color-mix(in srgb, var(--bb-link) 9%, transparent); color: var(--bb-text); font-weight: bold; }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open)[aria-pressed=true]::after { background: var(--bb-link); }
+#bbmap :is(.bb-device-hosts button, .bb-nav-open):focus-visible { outline-offset: -3px; }
 .bb-device-hosts [aria-pressed=true] .bb-svg { color: var(--bb-link); }
-.bb-device-hosts i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bb-nav-open b { color: var(--bb-text); }
+.bb-nav-open .bb-svg { flex: none; width: 14px; height: 14px; transition: transform .15s; }
+.bb-nav-open[aria-expanded=true] .bb-svg { transform: rotate(180deg); }
+.bb-nav-menu { position: absolute; z-index: 7; top: calc(100% + 1px); left: 0; width: 330px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px 0; background: var(--bb-bg); border: 1px solid var(--bb-line); border-radius: 2px; box-shadow: 0 12px 32px rgba(0, 0, 0, .4); }
+.bb-nav-menu .bb-search { margin: 6px 12px 8px; }
+.bb-nav-rows { max-height: min(60vh, 440px); overflow-y: auto; }
+.bb-nav-none { padding: 8px 16px; }
+#bbmap .bb-nav-item { display: flex; align-items: flex-start; gap: 12px; width: 100%; height: auto; margin: 0; padding: 7px 16px; background: none; border: 0; border-radius: 0; color: var(--bb-text); font: inherit; line-height: 18px; text-align: left; white-space: normal; cursor: pointer; }
+#bbmap .bb-nav-item:is(:hover, :focus-visible) { background: var(--bb-hover); outline-offset: -2px; }
+#bbmap .bb-nav-item[aria-current] { background: color-mix(in srgb, var(--bb-link) 9%, transparent); font-weight: bold; }
+.bb-nav-item > i { margin-top: 5px; }
+.bb-nav-item > .bb-svg { flex: none; width: 16px; height: 16px; margin: 1px -2px 0 0; color: var(--bb-link); }
+.bb-nav-item > span:not(.bb-svg) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bb-nav-item small { display: block; font-size: 12px; font-weight: normal; line-height: 16px; color: var(--bb-muted); }
 .bb-rack-names { position: absolute; inset: 0 0 44px; overflow: hidden; pointer-events: none; }
 #bbmap .bb-rack-names button { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; max-width: var(--names, 226px); min-height: 0; height: 22px; margin: 0; padding: 0 6px; background: none; border: 0; color: #1f2c33; white-space: nowrap; font: inherit; line-height: 18px; text-align: left; cursor: pointer; pointer-events: auto; }
 #bbmap .bb-rack-names button[hidden] { display: none; }
@@ -923,7 +946,7 @@ main.bb-main { padding: 0; margin: 0; min-width: 0; width: auto; }
 .bb-device-use > span { flex: 1; max-width: 160px; height: 7px; background: var(--bb-line); }
 .bb-device-use i { display: block; height: 100%; border-radius: 0; }
 @media (max-width: 1280px) { .bb-gear-open > span:nth-child(2) { display: none; } }
-@media (max-width: 1000px) { .bb-device-top { flex-wrap: wrap; } .bb-device-name { flex: 1; } .bb-device-hosts { order: 1; flex: 1 0 100%; margin-left: -14px; padding-left: 0; } .bb-device-hosts::before { display: none; } }
+@media (max-width: 1000px) { .bb-device-top { flex-wrap: wrap; } .bb-device-name { flex: 1; } .bb-device-name { max-width: none; } .bb-device-nav { order: 1; flex: 1 0 100%; margin-left: -14px; padding-left: 0; } .bb-device-nav::before { display: none; } }
 @media (prefers-reduced-motion: reduce) { .bb-device-menu { animation: none; } }
 @media (max-width: 560px) { .bb-device-top { position: relative; flex-wrap: wrap; } .bb-device-name { flex-basis: 100%; padding-right: 40px; box-sizing: border-box; } .bb-device-top > :last-child { position: absolute; top: 10px; right: 10px; } }
 @media (max-width: 700px) { .bb-device-tip, .bb-device-table th:nth-child(2):nth-last-child(5), .bb-device-table td:nth-child(2):nth-last-child(5) { display: none; } }

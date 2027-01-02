@@ -4,6 +4,7 @@ As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **E
 
 ## 02/01/2027
 
+- **2.10** — Topo da janela do rack e do equipamento sempre em uma linha, com qualquer quantidade de equipamentos. As abas ficam só para os racks; as que não cabem vão para **Mais**. Os equipamentos passam para o menu **Equipamentos**, com a situação, o U e os alertas de cada um, os com problema primeiro, e busca quando são mais de 8.
 - **2.09** — Mover equipamentos entre racks. Com todos os racks em fileira, **Ctrl** + clique num equipamento ou numa peça, segure e arraste até o U do outro rack; ou use o botão **Mover equipamentos**, que dispensa o **Ctrl**. Dentro do rack, com o equipamento aproximado, **Mudar de rack** leva sem arrastar. Grava na hora e oferece **Desfazer**, que agora fica mais tempo na tela.
 - **2.08** — Mover no rack sem abrir o **Organizar**: **Ctrl** + clique num equipamento, segure e arraste até o U. Grava ao soltar e oferece **Desfazer**.
   Nome do rack: aparece numa placa em cima dele, no 3D, e na aba do topo. Agora também vale para local com um rack só, em **Opções** > **Configurar o rack**.

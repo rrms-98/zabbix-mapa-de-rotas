@@ -3167,53 +3167,128 @@
 			return el('button', {type: 'button', class: 'bb-device-option', onclick: run}, icon(name), el('span', {}, el('span', {class: 'bb-option-name'}, text), note && el('small', {}, note)));
 		}
 
-		/* Engrenagem no topo da janela, com as configurações dentro. "menu" fica com hidden quando está fechado. */
-		gearMenu(menu, label) {
-			menu.classList.add('bb-device-menu');
+		/* Menu que abre embaixo de um botão do topo. "onopen" monta o conteúdo na hora. */
+		dropMenu(kind, opener, menu, onopen = null) {
 			menu.hidden = true;
-			const show = (on) => { menu.hidden = !on; gear.setAttribute('aria-expanded', String(on)); };
-			const gear = el('button', {type: 'button', class: 'bb-gear-open', title: label, 'aria-label': label, 'aria-expanded': 'false', onclick: () => {
+			opener.setAttribute('aria-expanded', 'false');
+			const show = (on) => { menu.hidden = !on; opener.setAttribute('aria-expanded', String(on)); };
+			opener.addEventListener('click', () => {
+				if (menu.hidden) onopen?.();
 				show(menu.hidden);
-				if (!menu.hidden) menu.querySelector('button')?.focus({preventScroll: true});
-			}}, icon('settings'), el('span', {}, 'Opções'), icon('close'));
+				if (!menu.hidden) menu.querySelector('input, button')?.focus({preventScroll: true});
+			});
 			// As setas andam pelas opções, como em qualquer menu.
 			menu.addEventListener('keydown', (e) => {
-				const all = [...menu.querySelectorAll('button')], step = {ArrowDown: 1, ArrowUp: -1}[e.key], at = all.indexOf(document.activeElement);
+				const all = [...menu.querySelectorAll('input, button')], step = {ArrowDown: 1, ArrowUp: -1}[e.key], at = all.indexOf(document.activeElement);
 				if (!step || at < 0) return;
 				e.preventDefault();
 				all[(at + step + all.length) % all.length].focus();
 			});
-			const node = el('div', {class: 'bb-device-gear'}, gear, menu);
-			node.close = () => { if (menu.hidden) return false; if (menu.contains(document.activeElement)) gear.focus({preventScroll: true}); show(false); return true; };
+			const node = el('div', {class: kind}, opener, menu);
+			node.close = () => { if (menu.hidden) return false; if (menu.contains(document.activeElement)) opener.focus({preventScroll: true}); show(false); return true; };
 			node.addEventListener('focusout', (e) => { if (e.relatedTarget && !node.contains(e.relatedTarget)) show(false); });
 			// O desenho em 3D não recebe foco: o clique fora também fecha.
 			node.outside = (e) => { if (!node.contains(e.target)) show(false); };
 			return node;
 		}
 
-		/* Equipamentos de um local no topo da janela: o rack e um botão para cada um. "current": o host aberto, ou nada no rack. */
+		/* Engrenagem no topo da janela, com as configurações dentro. "menu" fica com hidden quando está fechado. */
+		gearMenu(menu, label) {
+			menu.classList.add('bb-device-menu');
+			return this.dropMenu('bb-device-gear', el('button', {type: 'button', class: 'bb-gear-open', title: label, 'aria-label': label}, icon('settings'), el('span', {}, 'Opções'), icon('close')), menu);
+		}
+
+		/* Topo da janela, sempre numa linha: uma aba por rack e um menu com os equipamentos. "current": o host aberto, ou nada no rack. */
 		hostsBar(place, current = null, rackid = null) {
-			const bar = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Equipamentos do local'});
-			const tab = (key, on, title, open, ...content) => el('button', {type: 'button', 'data-host': key, 'aria-pressed': String(on), title, onclick: () => {
-				if (on) return;
-				open();
-				this.root.querySelector(`.bb-device-hosts [data-host="${key}"]`)?.focus({preventScroll: true});
-			}}, ...content);
+			const dot = (state) => el('i', {style: 'background:' + STATES[state].color}), says = (state) => state === 'ok' ? 'Sem alertas' : STATES[state].label;
+			const worst = (states) => ['down', 'high', 'ok'].find((state) => states.includes(state)) || 'unknown';
+			const tabs = el('div', {class: 'bb-device-hosts', role: 'group', 'aria-label': 'Racks do local'});
+			const go = (key, open) => { open(); this.root.querySelector(`.bb-device-nav [data-host="${key}"]`)?.focus({preventScroll: true}); };
+			let all = [], shown = [], racks = [], here = '', now = place;
+
+			const moreList = el('div', {class: 'bb-nav-menu'}), moreOpen = el('button', {type: 'button', class: 'bb-nav-open'});
+			const more = this.dropMenu('bb-nav-drop', moreOpen, moreList, () => moreList.replaceChildren(...all.filter(({node}) => node.hidden).map(({key, name, state, empty, open}) =>
+				el('button', {type: 'button', class: 'bb-nav-item', onclick: () => go(key, open)}, icon(state ? 'rack' : 'row'), el('span', {}, el('span', {class: 'bb-option-name'}, name), state && el('small', {}, empty ? 'Sem equipamentos' : says(state))), state && !empty && dot(state)))));
+
+			const find = el('input', {type: 'text', placeholder: 'Buscar equipamento', 'aria-label': 'Buscar equipamento', oninput: () => drawList(), onkeydown: (e) => { if (e.key !== 'Enter') return; e.preventDefault(); rows.querySelector('button')?.click(); }});
+			const search = el('div', {class: 'bb-search'}, icon('search'), find), rows = el('div', {class: 'bb-nav-rows'});
+			const pickOpen = el('button', {type: 'button', class: 'bb-nav-open', 'data-host': current ?? 'hosts', 'aria-pressed': String(current !== null)});
+			const pick = this.dropMenu('bb-nav-drop bb-nav-hosts', pickOpen, el('div', {class: 'bb-nav-menu'}, search, rows), () => { find.value = ''; drawList(); });
+			const drawList = () => {
+				const plain = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), wanted = plain(find.value.trim()), held = rows.contains(document.activeElement) && document.activeElement.dataset.one;
+				const rank = ({state}) => ['down', 'high', 'ok', 'unknown'].indexOf(state);
+				const nodes = shown.filter(({host_name}) => plain(host_name).includes(wanted))
+					.sort((a, b) => rank(a) - rank(b) || b.problems.length - a.problems.length || (b.u || 0) - (a.u || 0) || a.host_name.localeCompare(b.host_name, 'pt-BR', {numeric: true}))
+					.map((one) => {
+						const on = String(one.hostid) === String(current), alerts = one.problems.length;
+						const where = [here === 'row' && racks.length > 1 && racks.find(({id}) => id === this.rackOf(now, one.r)).name, one.u ? 'U ' + one.u : one.u === 0 && 'Fora do rack', alerts ? plural(alerts, 'alerta', 'alertas') : says(one.state)].filter(Boolean);
+						return el('button', {type: 'button', class: 'bb-nav-item', 'data-one': one.hostid, ...on && {'aria-current': 'true'}, onclick: () => on ? pick.close() : go(one.hostid, () => this.openDevice(one.hostid, one.host_name))},
+							dot(one.state), el('span', {}, el('span', {class: 'bb-option-name'}, one.host_name), el('small', {}, where.join(' · '))));
+					});
+				rows.replaceChildren(...nodes.length ? nodes : [el('div', {class: 'bb-muted bb-nav-none'}, 'Nenhum equipamento encontrado.')]);
+				if (held) rows.querySelector(`[data-one="${held}"]`)?.focus({preventScroll: true});
+			};
+
+			const bar = el('div', {class: 'bb-device-nav'}, tabs, more, pick);
+			const drops = [more, pick];
+			for (const drop of drops) {
+				// Esc fecha só o menu, não a janela.
+				drop.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drop.close()) e.stopPropagation(); });
+				// Perto da borda direita, o menu anda para a esquerda até caber.
+				drop.firstChild.addEventListener('click', () => {
+					const menu = drop.lastChild, area = this.root.getBoundingClientRect();
+					menu.style.left = '0px';
+					if (!menu.hidden) menu.style.left = Math.min(0, area.right - 8 - menu.getBoundingClientRect().right) + 'px';
+				});
+			}
+			const outside = (e) => { if (!bar.isConnected) document.removeEventListener('pointerdown', outside, true); else for (const drop of drops) drop.outside(e); };
+			document.addEventListener('pointerdown', outside, true);
+
+			/* As abas que não cabem vão para o "Mais". A do rack aberto fica sempre à vista. */
+			const fit = () => {
+				if (!bar.clientWidth) return;
+				for (const {node} of all) node.hidden = false;
+				more.hidden = true;
+				const width = (node) => node.getBoundingClientRect().width, style = getComputedStyle(bar);
+				let room = bar.clientWidth - parseFloat(style.paddingLeft) - (pick.hidden ? 0 : width(pick)), used = all.reduce((sum, {node}) => sum + width(node), 0);
+				if (used > room) {
+					more.hidden = false;
+					moreOpen.replaceChildren(el('span', {}, 'Mais'), dot('unknown'), icon('close'));
+					room -= width(more);
+					for (const {node, pinned} of [...all].reverse()) if (used > room && !pinned) { used -= width(node); node.hidden = true; }
+					const states = all.filter(({node, state, empty}) => node.hidden && state && !empty).map(({state}) => state);
+					moreOpen.replaceChildren(el('span', {}, 'Mais'), states.length ? dot(worst(states)) : '', icon('close'));
+				}
+				if (more.hidden) more.close();
+			};
 			bar.refresh = () => {
-				const focus = bar.contains(document.activeElement) && document.activeElement.dataset.host, now = this.objects.get(place.objectid) || place;
-				const racks = this.racksOf(now), all = this.hostStates(now).filter(({host_name}) => host_name);
-				// Com vários racks, só os equipamentos do rack aberto ficam no topo.
-				const here = rackid === 'row' ? rackid : current === null ? this.rackOf(now, rackid) : this.rackOf(now, all.find(({hostid}) => String(hostid) === String(current))?.r), list = all.filter(({r}) => this.rackOf(now, r) === here);
-				bar.replaceChildren(...racks.length < 2 ? [tab('rack', current === null, 'Ver os equipamentos juntos, no rack', () => this.openRack(now), icon('rack'), el('span', {}, now.info?.frame?.name || 'Rack'))]
-					: [tab('row', here === 'row', 'Ver todos os racks deste local', () => this.openRow(now), icon('row'), el('span', {}, 'Todos os racks')), ...racks.map(({id, name}) => {
-						const state = this.rackState(now, id), node = tab('rack:' + id, current === null && id === here, state === 'ok' ? 'Sem alertas' : STATES[state].label, () => this.openRack(now, id), icon('rack'), el('span', {}, name), el('i', {style: 'background:' + STATES[state].color}));
-						return node;
-					})],
-					...list.map((one) => tab(one.hostid, String(one.hostid) === String(current), one.state === 'ok' ? 'Sem alertas' : STATES[one.state].label, () => this.openDevice(one.hostid, one.host_name), el('i', {style: 'background:' + STATES[one.state].color}), el('span', {}, one.host_name))));
-				bar.hidden = !list.length && racks.length < 2;
-				if (focus) bar.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
+				const focus = tabs.contains(document.activeElement) && document.activeElement.dataset.host;
+				now = this.objects.get(place.objectid) || place;
+				racks = this.racksOf(now);
+				const hosts = this.hostStates(now).filter(({host_name}) => host_name);
+				here = rackid === 'row' ? rackid : this.rackOf(now, current === null ? rackid : hosts.find(({hostid}) => String(hostid) === String(current))?.r);
+				// Num rack, só os equipamentos dele; na fileira, os do local inteiro.
+				shown = here === 'row' ? hosts : hosts.filter(({r}) => this.rackOf(now, r) === here);
+				all = racks.length < 2 ? [{key: 'rack', name: now.info?.frame?.name || 'Rack', on: current === null, pinned: true, title: 'Ver os equipamentos juntos, no rack', open: () => this.openRack(now)}]
+					: [{key: 'row', name: 'Todos os racks', on: here === 'row', pinned: here === 'row', title: 'Ver todos os racks deste local', open: () => this.openRow(now)}, ...racks.map(({id, name}) => {
+						const state = this.rackState(now, id), empty = !hosts.some(({r}) => this.rackOf(now, r) === id);
+						return {key: 'rack:' + id, name, on: current === null && id === here, pinned: id === here, state, empty, title: `${name}: ${empty ? 'sem equipamentos' : says(state).toLowerCase()}`, open: () => this.openRack(now, id)};
+					})];
+				for (const one of all) one.node = el('button', {type: 'button', 'data-host': one.key, 'aria-pressed': String(one.on), class: one.pinned ? 'bb-nav-here' : '', title: one.title, onclick: () => { if (!one.on) go(one.key, one.open); }},
+					icon(one.key === 'row' ? 'row' : 'rack'), el('span', {}, one.name), one.state && !one.empty && dot(one.state));
+				tabs.replaceChildren(...all.map(({node}) => node));
+				const name = current !== null && shown.find(({hostid}) => String(hostid) === String(current))?.host_name;
+				pick.hidden = !shown.length;
+				pickOpen.title = name ? `${name}: trocar de equipamento` : 'Ver a lista de equipamentos';
+				pickOpen.replaceChildren(...shown.length ? [dot(name ? shown.find(({host_name}) => host_name === name).state : worst(shown.map(({state}) => state))), el('span', {}, name || 'Equipamentos'), name ? '' : el('b', {}, String(shown.length)), icon('close')] : []);
+				search.hidden = shown.length <= 8;
+				if (pickOpen.getAttribute('aria-expanded') === 'true') drawList();
+				bar.hidden = !shown.length && racks.length < 2;
+				fit();
+				if (focus) tabs.querySelector(`[data-host="${focus}"]`)?.focus({preventScroll: true});
 			};
 			bar.refresh();
+			new ResizeObserver(fit).observe(bar);
 			return bar;
 		}
 
@@ -3489,7 +3564,7 @@
 				this.gearOption('sensor', 'Sensores do local', () => { gear.close(); over.editSensors(); }, 'Temperatura e energia no resumo'), this.gearOption('edit', 'Editar local', change, 'Nome, lugar e equipamentos')].filter(Boolean) : []);
 			gear.hidden = !edit;
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Racks de ' + place.name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {title: place.name}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
 				el('div', {class: 'bb-rack-main bb-row-main'}, el('div', {class: 'bb-device-stage'}, box, names, state, legend, hint), over.node));
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => {
@@ -3670,7 +3745,7 @@
 				if (now) this.objectForm(clone(now));
 			};
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': racks.length > 1 ? `${rackName} de ${place.name}` : 'Rack de ' + place.name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {title: place.name}, place.name), el('div', {class: 'bb-device-extra'}, el('span', {class: 'bb-muted'}, plural(list.length, 'equipamento', 'equipamentos')), time)), hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => { if (!unsaved()) close(); }}, icon('stop'))),
 				setup, el('div', {class: 'bb-rack-main'}, el('div', {class: 'bb-device-stage'}, still, box, names, state, legend, hint), sorter, over.node, aside));
 			const unsaved = () => {
@@ -4293,7 +4368,7 @@
 			}, 'Nome, lugar e equipamentos');
 			const gear = change && this.gearMenu(el('div', {}, change), 'Opções do equipamento');
 			const node = el('div', {class: 'bb-device', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Equipamento ' + name, tabindex: '-1'},
-				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {}, name), extra), place && hosts, faces, gear,
+				el('div', {class: 'bb-device-top'}, el('div', {class: 'bb-device-name'}, el('strong', {title: name}, name), extra), place && hosts, faces, gear,
 					el('button', {type: 'button', class: 'bb-icon', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => close()}, icon('stop'))),
 				sums, tabs, stage, info);
 			const {back, close} = this.deviceWindow(node, () => { closed = true; clearInterval(timer); view?.close(); }, () => gear && gear.close());
