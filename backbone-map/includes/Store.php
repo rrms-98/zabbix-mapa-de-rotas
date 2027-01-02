@@ -19,7 +19,9 @@ class Store {
 	private const MAX_POINTS = 200000;
 	private const MAX_LINKS = 20;
 	private const MAX_SITES = 60;
-	private const MAX_HOSTS = 20;
+	private const MAX_HOSTS = 60;
+	private const MAX_RACKS = 8;
+	private const MAX_PIECES = 240;
 	private const MAX_PATHS = 16;
 
 	private const ANIMATION = [
@@ -176,11 +178,25 @@ class Store {
 			$result['rack'] = $rack ?: null;
 		}
 
+		// Em que rack está cada equipamento: [hostid => id do rack]. Quem não está aqui fica no primeiro.
+		if (array_key_exists('spot', $info)) {
+			$spot = $info['spot'] ?? [];
+
+			if (!is_array($spot) || count($spot) > self::MAX_HOSTS) {
+				throw new Exception('Rack do equipamento inválido.');
+			}
+			foreach ($spot as $hostid => $rackid) {
+				self::id($hostid);
+				self::rackId($rackid);
+			}
+			$result['spot'] = $spot ?: null;
+		}
+
 		// Peças sem monitoramento do rack: DIO, patch panel, bandeja...
 		if (array_key_exists('pieces', $info)) {
 			$pieces = $info['pieces'] ?? [];
 
-			if (!is_array($pieces) || count($pieces) > 60) {
+			if (!is_array($pieces) || count($pieces) > self::MAX_PIECES) {
 				throw new Exception('Peças do rack inválidas.');
 			}
 			$result['pieces'] = array_map(static function($piece): array {
@@ -192,7 +208,7 @@ class Store {
 				}
 
 				return ['id' => $piece['id'], 'type' => $piece['type'], 'size' => $piece['size'], 'u' => $piece['u'],
-					'name' => self::text($piece['name'] ?? '', 60)];
+					'name' => self::text($piece['name'] ?? '', 60)] + (empty($piece['rack']) ? [] : ['rack' => self::rackId($piece['rack'])]);
 			}, array_values($pieces)) ?: null;
 		}
 
@@ -206,20 +222,22 @@ class Store {
 
 		// O rack do ponto: tamanho, modelo, portas e laterais.
 		if (array_key_exists('frame', $info)) {
-			$frame = $info['frame'];
+			$result['frame'] = $info['frame'] === null ? null : self::frame($info['frame']);
+		}
 
-			if ($frame !== null) {
-				$doors = ['glass', 'mesh', 'none'];
+		// Os outros racks do local, na ordem em que aparecem.
+		if (array_key_exists('racks', $info)) {
+			$racks = $info['racks'] ?? [];
 
-				if (!is_array($frame) || !is_int($frame['size'] ?? null) || $frame['size'] < 4 || $frame['size'] > 60
-						|| !in_array($frame['kind'] ?? null, ['closed', 'open'], true)
-						|| !in_array($frame['front'] ?? null, $doors, true) || !in_array($frame['back'] ?? null, $doors, true)
-						|| !is_bool($frame['sides'] ?? null)) {
-					throw new Exception('Rack inválido.');
-				}
-				$frame = array_intersect_key($frame, array_flip(['size', 'kind', 'front', 'back', 'sides']));
+			if (!is_array($racks) || count($racks) >= self::MAX_RACKS) {
+				throw new Exception('Um local aceita até '.self::MAX_RACKS.' racks.');
 			}
-			$result['frame'] = $frame;
+			$racks = array_map(static fn($rack): array => ['id' => self::rackId($rack['id'] ?? null)] + self::frame($rack), array_values($racks));
+
+			if (count(array_unique(array_column($racks, 'id'))) != count($racks)) {
+				throw new Exception('Rack repetido.');
+			}
+			$result['racks'] = $racks ?: null;
 		}
 
 		// Serviço: tipo, número (VC ID, VRF) e o nome dos locais que não têm host.
@@ -243,6 +261,31 @@ class Store {
 		else {
 			self::deleteInfo($objectid);
 		}
+	}
+
+	private static function rackId($id): string {
+		if (!is_string($id) || !preg_match('/^[a-z][a-z0-9]{0,15}$/D', $id)) {
+			throw new Exception('Rack inválido.');
+		}
+
+		return $id;
+	}
+
+	/**
+	 * Um rack: tamanho, modelo, portas, laterais e, se informado, o nome.
+	 */
+	private static function frame($frame): array {
+		$doors = ['glass', 'mesh', 'none'];
+
+		if (!is_array($frame) || !is_int($frame['size'] ?? null) || $frame['size'] < 4 || $frame['size'] > 60
+				|| !in_array($frame['kind'] ?? null, ['closed', 'open'], true)
+				|| !in_array($frame['front'] ?? null, $doors, true) || !in_array($frame['back'] ?? null, $doors, true)
+				|| !is_bool($frame['sides'] ?? null)) {
+			throw new Exception('Rack inválido.');
+		}
+		$name = self::text($frame['name'] ?? '', 40);
+
+		return array_intersect_key($frame, array_flip(['size', 'kind', 'front', 'back', 'sides'])) + ($name === '' ? [] : ['name' => $name]);
 	}
 
 	/**

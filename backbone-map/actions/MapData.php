@@ -72,19 +72,22 @@ class MapData extends Base {
 			if (!empty($info['hosts'])) {
 				$object['hosts'] = array_map(
 					static fn($hostid): array => ['hostid' => (string) $hostid, 'host_name' => $hosts[$hostid]['name'] ?? null,
-						'u' => $info['rack'][$hostid] ?? null],
+						'u' => $info['rack'][$hostid] ?? null] + (isset($info['spot'][$hostid]) ? ['r' => $info['spot'][$hostid]] : []),
 					array_values(array_filter([$object['hostid'], ...$info['hosts']]))
 				);
 			}
 			elseif ($object['hostid'] && isset($info['rack'][$object['hostid']])) {
 				$object['u'] = $info['rack'][$object['hostid']];
 			}
+			if (empty($info['hosts']) && $object['hostid'] && isset($info['spot'][$object['hostid']])) {
+				$object['r'] = $info['spot'][$object['hostid']];
+			}
 			if (!empty($info['env'])) {
 				$object['env'] = array_map(
 					static fn($hostid): array => ['hostid' => (string) $hostid, 'host_name' => $hosts[$hostid]['name'] ?? null], $info['env']
 				);
 			}
-			unset($info['hosts'], $info['rack'], $info['env']);
+			unset($info['hosts'], $info['rack'], $info['spot'], $info['env']);
 
 			$object['info'] = (object) $info;
 			$object['type'] = (int) $object['type'];

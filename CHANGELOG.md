@@ -2,6 +2,10 @@
 
 As versões mais novas vêm primeiro. Antes de atualizar, faça um backup em **Exportar**.
 
+## 01/01/2027
+
+- **2.06** — Vários racks no mesmo local, até 8. Em **Opções**, **Adicionar rack** cria outro e **Configurar o rack** muda o nome ou remove. Cada rack tem a própria aba no topo, com a cor do pior alerta, e o próprio resumo. **Organizar** leva equipamentos e peças de um rack para outro. Um local aceita até 60 equipamentos.
+
 ## 31/12/2026
 
 - **2.05** — Rack mais rápido: o 3D é baixado enquanto o Zabbix responde (e já ao clicar no local), a montagem dos equipamentos ficou bem mais leve e, ao reabrir, o rack aparece com a última leitura enquanto a nova chega.

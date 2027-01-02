@@ -9,7 +9,7 @@ use API;
  */
 class MapRack extends Base {
 
-	private const MAX_HOSTS = 20;
+	private const MAX_HOSTS = 60;
 	private const MAX_SENSORS = 6;
 	private const MAX_READS = 3; // de cada tipo, por host
 	private const FRESH = 3600;
